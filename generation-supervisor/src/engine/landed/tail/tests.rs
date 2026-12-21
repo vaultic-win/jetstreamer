@@ -287,10 +287,9 @@ fn matching_independent_peers_automatically_release_without_review() -> Result<(
 }
 
 #[test]
-fn differing_digest_same_length_requires_exact_review_and_fresh_peers() -> Result<()> {
+fn differing_digest_same_length_retires_automatically_only_with_fresh_peers() -> Result<()> {
     let f = Fixture::new(b"changed", 15)?;
     let pin = f.approval()?;
-    assert!(f.blocked().contains("Review local obsolescence"));
     assert!(
         f.run(Some(&sha("unrelated")), &|_| panic!(), |_| panic!())
             .is_err()
@@ -298,7 +297,7 @@ fn differing_digest_same_length_requires_exact_review_and_fresh_peers() -> Resul
     for k in [259, 260, 261] {
         let error = f
             .run(
-                Some(&pin),
+                None,
                 &|n| {
                     let mut row = f.inspect(n)?;
                     if n == k {
@@ -312,7 +311,7 @@ fn differing_digest_same_length_requires_exact_review_and_fresh_peers() -> Resul
         assert!(error.to_string().contains("changed"), "{error}");
         assert!(f.output.join("epoch-260.jet").exists());
     }
-    f.run(Some(&pin), &|n| f.inspect(n), |_| Ok(()))?;
+    f.run(None, &|n| f.inspect(n), |_| Ok(()))?;
     assert!(!f.output.exists());
     let gates: String = f.db.conn.query_row(
         "SELECT json_extract(data,'$.proofs') FROM storage_artifacts WHERE id=?",
@@ -322,6 +321,27 @@ fn differing_digest_same_length_requires_exact_review_and_fresh_peers() -> Resul
     let gates: Value = serde_json::from_str(&gates)?;
     assert_eq!(gates["Obsolete"], pin);
     assert!(gates["RecoveryProved"].is_null());
+    Ok(())
+}
+
+#[test]
+fn different_sizes_retire_the_local_cohort_in_either_order() -> Result<()> {
+    for bytes in [&b"x"[..], &b"larger public object"[..]] {
+        let f = Fixture::new(bytes, 15)?;
+        let digest = f.approval()?;
+        f.run(None, &|n| f.inspect(n), |_| Ok(()))?;
+        assert!(!f.output.exists());
+        assert_eq!(
+            fs::read(f.tmp.path().join("independent/epoch-260.jet"))?,
+            bytes
+        );
+        let actual: String = f.db.conn.query_row(
+            "SELECT json_extract(data,'$.proofs.Obsolete') FROM storage_artifacts WHERE id=?",
+            [f.db.epoch(259)?.artifacts[2].to_string()],
+            |r| r.get(0),
+        )?;
+        assert_eq!(actual, digest);
+    }
     Ok(())
 }
 
@@ -428,13 +448,13 @@ fn count_disagreement_or_replaced_sidecar_cannot_produce_a_disposition() -> Resu
 }
 
 #[test]
-fn interrupted_obsolete_removal_survives_successor_compaction_and_needs_original_authority()
--> Result<()> {
+fn interrupted_automatic_removal_survives_successor_compaction_and_rechecks_authority() -> Result<()>
+{
     thread_local! {static CALLS:Cell<u32>=const {Cell::new(0)};}
     let mut f = Fixture::new(b"independent", 15)?;
     let pin = f.approval()?;
     let err = f
-        .run(Some(&pin), &|n| f.inspect(n), |_| {
+        .run(None, &|n| f.inspect(n), |_| {
             ensure!(CALLS.replace(1) == 0, "interrupt after intent");
             Ok(())
         })
@@ -474,13 +494,12 @@ fn interrupted_obsolete_removal_survives_successor_compaction_and_needs_original
     body["parent"] = parent;
     save(&body)?;
     assert_eq!(pin, f.approval()?);
-    assert!(f.blocked().contains("Review local obsolescence"));
     assert!(
         f.run(Some(&pin), &|_| bail!("offline"), |_| Ok(()))
             .is_err()
     );
     assert!(f.output.join("epoch-259.jet").exists());
-    f.run(Some(&pin), &|n| f.inspect(n), |_| Ok(()))?;
+    f.run(None, &|n| f.inspect(n), |_| Ok(()))?;
     assert!(!f.output.exists());
     assert!(f.tmp.path().join("independent/epoch-260.jet").exists());
     Ok(())
@@ -533,7 +552,7 @@ fn expired_cut_after_rehash_preserves_only_the_exact_remainder_scan() -> Result<
     let pin = f.approval()?;
     let c = &f.db.conn;
     let err = f
-        .run(Some(&pin), &|n| f.inspect(n), |_| {
+        .run(None, &|n| f.inspect(n), |_| {
             ensure!(CALLS.replace(1) == 0, "interrupted");
             Ok(())
         })
@@ -604,5 +623,38 @@ fn a_new_successor_claim_during_the_final_process_check_blocks_the_first_unlink(
         .execute("UPDATE tickets SET result='{}' WHERE id='late'", [])?;
     f.run(None, &|n| f.inspect(n), |_| Ok(()))?;
     assert!(!f.output.exists());
+    Ok(())
+}
+
+#[test]
+fn historical_receipts_cannot_override_an_enrollment_or_claim() -> Result<()> {
+    let f = Fixture::new(b"different", 15)?;
+    let db = &f.db;
+    let mut e = db.epoch(260)?;
+    e.imported = true;
+    assert!(!historical_candidate(db, &e)?);
+    e.prior_verified = false;
+    assert!(!historical_candidate(db, &e)?);
+    db.conn
+        .execute("DELETE FROM settings WHERE k='prior_delivery:260'", [])?;
+    assert!(historical_candidate(db, &e)?);
+    for case in 0..5 {
+        let mut bad = e.clone();
+        match case {
+            0 => bad.held = true,
+            1 => bad.landed = Some(now()),
+            2 => bad.artifacts.push(Uuid::new_v4()),
+            3 => bad.phase = Phase::Reconcile,
+            _ => bad.imported = false,
+        }
+        assert!(!historical_candidate(db, &bad)?);
+    }
+    evidence(
+        &db.conn,
+        260,
+        "confirmed_r2_corruption",
+        &json!({"alarm":true}),
+    )?;
+    assert!(!historical_candidate(db, &e)?);
     Ok(())
 }

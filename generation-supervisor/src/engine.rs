@@ -103,7 +103,7 @@ pub struct Release {
     pub trace_sender: Option<executor::TraceSender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip: Option<crate::tip::capture::Grant>,
-    /// Explicit local-only disposition of one reviewed, superseded private
+    /// Optional restriction to one reviewed, superseded private
     /// batch member. Never grants publication or peer ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_tail_obsolete_sha256: Option<String>,

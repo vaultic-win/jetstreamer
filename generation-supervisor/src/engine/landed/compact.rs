@@ -298,6 +298,9 @@ pub(super) fn run(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Resul
         for table in ["turns", "tickets", "effects", "events", "evidence"] {
             c.execute(&format!("DELETE FROM {table} WHERE epoch=?"), [n])?;
         }
+        if let Some(tail) = &permit.tail {
+            evidence(c, n, "private_tail_retired", &tail.compact_record())?;
+        }
         let mut done = Epoch::new(n, at);
         done.version = e.version.checked_add(1).context("epoch version overflow")?;
         done.phase = Phase::Landed;

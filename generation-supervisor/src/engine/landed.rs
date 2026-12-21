@@ -158,7 +158,10 @@ impl Permit<'_> {
             let pin = tail.obsolete.as_ref();
             let release = self.release()?;
             ensure!(
-                release.private_tail_obsolete_sha256.as_ref() == pin
+                release
+                    .private_tail_obsolete_sha256
+                    .as_ref()
+                    .is_none_or(|p| Some(p) == pin)
                     && !release.exclusive.contains(&(n + 1)),
                 "obsolete private member authorization changed"
             );
@@ -173,7 +176,14 @@ impl Permit<'_> {
         let c = &self.db.conn;
         let n = self.archive.epoch;
         ensure!(
-            self.links == links(c, &self.delivery, &self.archive, &self.proof)?,
+            self.links
+                == links(
+                    c,
+                    &self.delivery,
+                    &self.archive,
+                    &self.proof,
+                    self.tail.as_ref()
+                )?,
             "changed archive boundary"
         );
         if let Some(tail) = &self.tail {
@@ -214,6 +224,7 @@ fn links(
     delivery: &Value,
     archive: &replay::Archive,
     hash: &str,
+    tail: Option<&tail::Checked>,
 ) -> Result<[String; 2]> {
     let n = archive.epoch;
     let endpoint = r2::checked_saved(c, delivery, n, Some(&archive.path))?;
@@ -224,7 +235,7 @@ fn links(
             && delivery["pair"]["archive"]["length"] == archive.bytes,
         "reader disagrees with local archive"
     );
-    verified_links(c, delivery, &endpoint, n, hash)
+    verified_links_with(c, delivery, &endpoint, n, hash, tail)
 }
 
 fn verified_links(
@@ -233,6 +244,17 @@ fn verified_links(
     endpoint: &Value,
     n: u64,
     hash: &str,
+) -> Result<[String; 2]> {
+    verified_links_with(c, delivery, endpoint, n, hash, None)
+}
+
+fn verified_links_with(
+    c: &Connection,
+    delivery: &Value,
+    endpoint: &Value,
+    n: u64,
+    hash: &str,
+    tail: Option<&tail::Checked>,
 ) -> Result<[String; 2]> {
     let (left, right) = landing_links::finalized(endpoint, n)?;
     let side = |first: u64, link: Option<Value>| -> Result<String> {
@@ -252,6 +274,21 @@ fn verified_links(
                 (0..1800).contains(&(now() - cut)),
                 "stale adjacent delivery inventory"
             );
+            if peer.is_none()
+                && first == n
+                && let Some(tail) = tail
+            {
+                // Only the local private-output permit has checked this
+                // independent successor and both sides of the cohort.
+                let link = &tail.boundaries[0];
+                ensure!(
+                    link["left"] == n
+                        && link["right"] == n + 1
+                        && link["edge"] == compact::edge(endpoint, "terminal")?,
+                    "unrelated private boundary"
+                );
+                return evidence(c, n, "boundary", link);
+            }
             peer.with_context(|| format!("missing finalized link {first}/{}", first + 1))
         }
     };
@@ -311,7 +348,7 @@ fn retire_bound(
     } else {
         None
     };
-    let links = links(c, &delivery, &archive, &proof)?;
+    let links = links(c, &delivery, &archive, &proof, tail.as_ref())?;
     let permit = Permit {
         db,
         authority,

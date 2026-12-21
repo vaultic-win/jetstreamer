@@ -3,7 +3,9 @@
 use super::*;
 mod archived;
 mod hash;
+mod tail_peers;
 pub(crate) use archived::{checked_saved, save_delivery_evidence, saved_documents};
+pub(crate) use tail_peers::TailPeers;
 
 type Documents<'a> = dyn Fn(&Bound) -> Result<Vec<u8>> + 'a;
 fn document(resolve: &Documents<'_>, pin: &Bound) -> Result<Value> {
@@ -78,6 +80,7 @@ fn bound(v: &Value) -> Result<Bound> {
 fn read(b: &Bound) -> Result<Value> {
     Ok(serde_json::from_slice(&b.read()?)?)
 }
+#[cfg(test)]
 fn evidence(v: &Value) -> Result<Value> {
     read(&bound(v)?)
 }
@@ -109,9 +112,44 @@ fn blockhash(v: &Value) -> Result<&str> {
     Ok(value)
 }
 
+// Archived landings move six receipt files into the journal. Their plans,
+// qualifications and finalized RPC inputs must still resolve on disk. Only
+// the sealed historical neighbor packet owns private copies of those inputs.
+#[derive(Clone, Copy)]
+enum Reader<'a> {
+    Running,
+    Historical,
+    Tail(&'a TailPeers),
+}
+
+impl Reader<'_> {
+    fn read(self, pin: &Bound) -> Result<Value> {
+        match self {
+            Self::Tail(packet) => serde_json::from_slice(&packet.read(pin)?).map_err(Into::into),
+            _ => read(pin),
+        }
+    }
+
+    fn check_refs(self, refs: &Value) -> Result<()> {
+        let Self::Tail(packet) = self else {
+            return checked_list(refs);
+        };
+        let list = refs.as_array().context("missing peer RPC inputs")?;
+        ensure!(list.len() == 8, "wrong peer RPC inputs");
+        for entry in list {
+            packet.read(&bound(entry)?)?;
+        }
+        Ok(())
+    }
+}
+
 fn verifier_args(d: &Delivery, plan: &Value, threads: u64) -> Result<Vec<String>> {
+    full_args(d, plan, threads, Reader::Running)
+}
+
+fn full_args(d: &Delivery, plan: &Value, threads: u64, reader: Reader<'_>) -> Result<Vec<String>> {
     let n = d.epoch;
-    let expected = evidence(&plan["epoch_expectations"][n.to_string()])?;
+    let expected = reader.read(&bound(&plan["epoch_expectations"][n.to_string()])?)?;
     let first = n * SLOTS;
     let last = first + SLOTS - 1;
     let parent = expected["parent_slot"].as_u64().context("parent")?;
@@ -123,7 +161,7 @@ fn verifier_args(d: &Delivery, plan: &Value, threads: u64) -> Result<Vec<String>
     let parent_hash = blockhash(&expected["parent_blockhash"])?;
     let tail_hash = blockhash(&expected["terminal_blockhash"])?;
     let refs = &expected["independent_evidence"];
-    checked_list(refs)?;
+    reader.check_refs(refs)?;
     let mut args = vec![
         absolute(&d.directory.join(archive_key(n)?))?.into(),
         "--full".into(),
@@ -144,8 +182,8 @@ fn verifier_args(d: &Delivery, plan: &Value, threads: u64) -> Result<Vec<String>
         );
     } else {
         let slot = s["slot"].as_u64().context("unproved skipped tail")?;
-        let req = evidence(&s["request"])?;
-        let response = evidence(&s["response"])?;
+        let req = reader.read(&bound(&s["request"])?)?;
+        let response = reader.read(&bound(&s["response"])?)?;
         let members = refs.as_array().context("boundary evidence")?;
         ensure!(
             expected["schema"] == "horizon-current-reader-epoch-expectation-v2"
@@ -586,7 +624,15 @@ pub(super) fn validate_acceptances(
     dir: &Path,
     local: &Value,
 ) -> Result<()> {
-    validate_documents(d, receipt, remote, dir, local, true, &Bound::read)
+    validate_documents(
+        d,
+        receipt,
+        remote,
+        dir,
+        local,
+        Reader::Running,
+        &Bound::read,
+    )
 }
 
 fn validate_documents(
@@ -595,11 +641,11 @@ fn validate_documents(
     remote: &Value,
     dir: &Path,
     local: &Value,
-    running_reader: bool,
+    reader: Reader<'_>,
     resolve: &Documents<'_>,
 ) -> Result<()> {
-    let plan = read(&d.reader_plan)?;
-    let q = evidence(&plan["qualification"])?;
+    let plan = reader.read(&d.reader_plan)?;
+    let q = reader.read(&bound(&plan["qualification"])?)?;
     let commit = plan["reader_commit"].as_str().context("reader commit")?;
     let threads = plan["threads"].as_u64().context("reader threads")?;
     ensure!(
@@ -651,7 +697,7 @@ fn validate_documents(
     );
     // A historical boundary reuses already accepted executable pins.
     // Rehash those binaries for real acceptance and retirement.
-    if running_reader {
+    if matches!(reader, Reader::Running) {
         checked_list(&q["source_build_evidence"])?;
         for key in ["full_verifier", "pipeline"] {
             let b = bound(&q[key])?;
@@ -667,7 +713,7 @@ fn validate_documents(
             && local["reader_plan"] == json!(d.reader_plan)
             && local["full_verifier"] == plan["full_verifier"]
             && local["full_exit_code"] == 0
-            && local["full_invocation"] == json!(verifier_args(d, &plan, threads)?)
+            && local["full_invocation"] == json!(full_args(d, &plan, threads, reader)?)
             && local["minimum_thread_stack_bytes"] == q["minimum_thread_stack_bytes"],
         "local verification mismatch"
     );
@@ -685,29 +731,9 @@ fn validate_documents(
             && remote["local_playback"] == local["local_playback"],
         "remote verification mismatch"
     );
-    let compared = &remote["compared_reader_paths"];
-    let paths = compared
-        .as_array()
-        .context("missing reader recheck scope")?;
-    ensure!(
-        COMMON_INPUTS.iter().all(|p| paths.contains(&json!(p)))
-            && (paths.contains(&json!("jetstreamer-utils"))
-                || UTILITY_INPUTS
-                    .iter()
-                    .all(|p| paths.contains(&json!(format!("jetstreamer-utils/{p}"))))),
-        "incomplete reader recheck"
-    );
-    for (proof, field) in [
-        (local, "fetched_branch_commit"),
-        (remote, "fetched_branch_commit_before_sidecar"),
-    ] {
-        ensure!(
-            proof[field].as_str().is_some_and(|s| lower_hex(s, 40))
-                && proof["source_equivalence"]["schema"]
-                    == "horizon-reader-byte-identical-source-v1"
-                && proof["source_equivalence"]["compared_paths"] == *compared,
-            "reader inputs changed or require independent qualification"
-        );
+    match reader {
+        Reader::Tail(packet) => packet.review(d.epoch, local, remote)?,
+        Reader::Running | Reader::Historical => check_reader_scope(local, remote)?,
     }
     let public = &remote["remote_playback"];
     ensure!(
@@ -742,6 +768,34 @@ fn validate_documents(
     Ok(())
 }
 
+fn check_reader_scope(local: &Value, remote: &Value) -> Result<()> {
+    let compared = &remote["compared_reader_paths"];
+    let paths = compared
+        .as_array()
+        .context("missing reader recheck scope")?;
+    ensure!(
+        COMMON_INPUTS.iter().all(|p| paths.contains(&json!(p)))
+            && (paths.contains(&json!("jetstreamer-utils"))
+                || UTILITY_INPUTS
+                    .iter()
+                    .all(|p| paths.contains(&json!(format!("jetstreamer-utils/{p}"))))),
+        "incomplete reader recheck"
+    );
+    for (proof, field) in [
+        (local, "fetched_branch_commit"),
+        (remote, "fetched_branch_commit_before_sidecar"),
+    ] {
+        ensure!(
+            proof[field].as_str().is_some_and(|s| lower_hex(s, 40))
+                && proof["source_equivalence"]["schema"]
+                    == "horizon-reader-byte-identical-source-v1"
+                && proof["source_equivalence"]["compared_paths"] == *compared,
+            "reader inputs changed or require independent qualification"
+        );
+    }
+    Ok(())
+}
+
 /// Read a boundary from an already committed controller delivery. This does
 /// not grant landing credit, execute a reader or require an archive inode.
 /// Both peers must be undisputed and in the same enrolled destination.
@@ -758,6 +812,16 @@ fn checked_documents(
     epoch: u64,
     archive: Option<&Path>,
     resolve: &Documents<'_>,
+) -> Result<Value> {
+    check_with_reader(proof, epoch, archive, resolve, Reader::Historical)
+}
+
+fn check_with_reader(
+    proof: &Value,
+    epoch: u64,
+    archive: Option<&Path>,
+    resolve: &Documents<'_>,
+    reader: Reader<'_>,
 ) -> Result<Value> {
     campaign(epoch)?;
     let destination: Destination = serde_json::from_value(proof["destination"].clone())?;
@@ -802,7 +866,7 @@ fn checked_documents(
         "local verification was for a different output"
     );
     d.args(true)?;
-    validate_documents(&d, &r, &remote, reports, &local, false, resolve)?;
+    validate_documents(&d, &r, &remote, reports, &local, reader, resolve)?;
     let stream: [u8; 32] = serde_json::from_value(
         local["local_playback"]["report"]["report"]["stream_digest"].clone(),
     )?;
@@ -810,8 +874,8 @@ fn checked_documents(
         proof["stream_digest"] == hex::encode(stream),
         "changed delivery digest"
     );
-    let plan = read(&d.reader_plan)?;
-    evidence(&plan["epoch_expectations"][epoch.to_string()])
+    let plan = reader.read(&d.reader_plan)?;
+    reader.read(&bound(&plan["epoch_expectations"][epoch.to_string()])?)
 }
 
 fn verify_local(

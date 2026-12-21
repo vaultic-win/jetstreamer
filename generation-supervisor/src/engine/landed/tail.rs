@@ -20,7 +20,8 @@ struct Report {
     canonical_updates: Option<u64>,
     comparison: Comparison,
     blockers: Vec<String>,
-    // Only a fully qualified, different copy may be proposed for review.
+    // Document the exact verified inputs to automatic local disposition.
+    historical_peers_sha256: Option<&'static str>,
     obsolete_review: Option<Value>,
     obsolete_review_sha256: Option<String>,
     #[serde(skip)]
@@ -32,11 +33,21 @@ pub(crate) struct Checked {
     inventory_at: i64,
     pub(crate) local: replay::TailMember,
     peers: [r2::Pair; 2],
-    boundaries: [Value; 2],
+    pub(super) boundaries: [Value; 2],
+    historical_peers_sha256: Option<&'static str>,
     pub(crate) obsolete: Option<String>,
 }
 
 impl Checked {
+    // Persist the retirement decision without retaining private paths.
+    pub(super) fn compact_record(&self) -> Value {
+        json!({"schema":"generation-supervisor-private-tail-retired-v1",
+            "epoch":self.local.epoch,"local_sha256":self.local.sha256,
+            "local_bytes":self.local.archive.length,"local_updates":self.local.updates,
+            "boundaries":self.boundaries,"obsolete":self.obsolete,
+            "historical_peers_sha256":self.historical_peers_sha256})
+    }
+
     pub(crate) fn check_disposition(&self) -> Result<()> {
         let pair = self.peers[0].classify()?;
         let identical = pair.archive_length == Some(self.local.archive.length)
@@ -67,8 +78,22 @@ impl Checked {
                 && get::<String>(c, "inventory_dest")?.as_ref() == Some(&destination.account),
             "private tail inventory stale or changed"
         );
+        if let Some(hash) = self.historical_peers_sha256 {
+            ensure!(hash == r2::TailPeers::SHA256, "private peer packet changed");
+            // Reopen the exact companion, even when resuming between unlinks.
+            r2::TailPeers::load()?;
+        }
         for pair in &self.peers {
             let n = pair.epoch;
+            if self.historical_peers_sha256.is_some() {
+                let e = db.epoch(n)?;
+                ensure!(
+                    !fence.existing_proofs.contains_key(&n) && historical_candidate(db, &e)?,
+                    "E{n} historical peer superseded or claimed"
+                );
+                held::idle(db, &e)?;
+                continue;
+            }
             let e = db.epoch(n)?;
             ensure!(
                 e.delivery_complete()
@@ -148,8 +173,8 @@ impl Report {
         );
         let checked = self.checked.context("incomplete private tail comparison")?;
         ensure!(
-            checked.obsolete.as_deref() == approved,
-            "{summary}Review local obsolescence with explain-private-tail. Missing or changed disposition"
+            approved.is_none() || checked.obsolete.as_deref() == approved,
+            "{summary}Disposition differs from the optional owner restriction"
         );
         Ok(checked)
     }
@@ -158,9 +183,13 @@ impl Report {
 // A private tail carries the exact previous terminal bank across the seam.
 // Its raw counter increment includes every emitted account update. Only the
 // already verified reader reports count here, never a progress estimate.
-fn updates(delivery: &Value) -> Result<u64> {
+fn updates(delivery: &Value, historical: Option<&r2::TailPeers>) -> Result<u64> {
     let local: r2::Bound = serde_json::from_value(delivery["local"].clone())?;
-    let doc: Value = serde_json::from_slice(&local.read()?)?;
+    let bytes = match historical {
+        Some(packet) => packet.read(&local)?,
+        None => local.read()?,
+    };
+    let doc: Value = serde_json::from_slice(&bytes)?;
     let report = &doc["local_playback"]["report"]["report"];
     ["transaction_updates", "orphan_updates", "epoch_updates"]
         .into_iter()
@@ -169,6 +198,36 @@ fn updates(delivery: &Value) -> Result<u64> {
                 .checked_add(report[k].as_u64().context("missing playback count")?)
                 .context("update count overflow")
         })
+}
+
+// The archived receipts can only witness the two untouched imports. They
+// never authorize work on those imports or replace a disputed local proof.
+fn historical_candidate(db: &State, e: &Epoch) -> Result<bool> {
+    let n = e.epoch;
+    let c = &db.conn;
+    Ok(matches!(n, 260 | 261)
+        && e.imported
+        && e.phase == Phase::ReadyPair
+        && e.delivery_complete()
+        && e.status.is_none()
+        && e.landed.is_none()
+        && !e.prior_verified
+        && e.artifacts.is_empty()
+        && get::<Value>(c, &format!("prior_delivery:{n}"))?.is_none()
+        && !c.query_row::<bool, _, _>(
+            "SELECT EXISTS(SELECT 1 FROM landings WHERE epoch=?1)
+          OR EXISTS(SELECT 1 FROM evidence WHERE epoch=?1 AND kind='confirmed_r2_corruption')",
+            [n],
+            |r| r.get(0),
+        )?)
+}
+
+fn historical_peer(packet: &r2::TailPeers, row: &r2::Observation) -> Result<Peer> {
+    let (proof, endpoint) = packet.verify(row)?;
+    let (left, _) =
+        landing_links::finalized_with(&endpoint, row.pair.epoch, &|pin| packet.read(pin))?;
+    ensure!(left.is_some(), "missing historical finalized parent");
+    Ok((proof, endpoint))
 }
 
 fn assess(db: &State, epoch: &Epoch, archive: &replay::Archive, resuming: bool) -> Result<Report> {
@@ -239,6 +298,7 @@ fn assess(db: &State, epoch: &Epoch, archive: &replay::Archive, resuming: bool) 
         comparison,
         canonical_updates: None,
         blockers: vec![],
+        historical_peers_sha256: None,
         obsolete_review: None,
         obsolete_review_sha256: None,
         checked: None,
@@ -252,6 +312,17 @@ fn assess(db: &State, epoch: &Epoch, archive: &replay::Archive, resuming: bool) 
             .blockers
             .push("Refresh stale authenticated inventory".into());
     }
+    let historical = if historical_candidate(db, &db.epoch(t)?)?
+        && historical_candidate(db, &db.epoch(t + 1)?)?
+    {
+        Some(
+            r2::TailPeers::load()
+                .context("missing or invalid historical E260/E261 delivery proofs")?,
+        )
+    } else {
+        None
+    };
+    report.historical_peers_sha256 = historical.as_ref().map(|_| r2::TailPeers::SHA256);
     let mut peers = [None, None, None];
     for (peer, row) in peers.iter_mut().zip(rows) {
         let k = row.pair.epoch;
@@ -272,6 +343,13 @@ fn assess(db: &State, epoch: &Epoch, archive: &replay::Archive, resuming: bool) 
             let e = db.epoch(k)?;
             if e.held || e.operation.is_some() || e.owner.is_some() || e.status.is_some() {
                 report.blockers.push(format!("E{k} held or still claimed"));
+            } else if k > n
+                && let Some(packet) = &historical
+            {
+                *peer =
+                    Some(historical_peer(packet, row).with_context(|| {
+                        format!("E{k} historical delivery proof did not verify")
+                    })?);
             } else if !e.prior_verified && e.phase != Phase::Landed {
                 report
                     .blockers
@@ -289,6 +367,16 @@ fn assess(db: &State, epoch: &Epoch, archive: &replay::Archive, resuming: bool) 
             }
         }
     }
+    if historical.is_some()
+        && let Some((_, endpoint)) = &peers[0]
+    {
+        // The original 259 acceptance has no right-side census. Require
+        // its own finalized parent as well as the two independent children.
+        ensure!(
+            landing_links::finalized(endpoint, n)?.0.is_some(),
+            "missing finalized E259 parent"
+        );
+    }
     let mut links = Vec::new();
     for (i, pair) in peers.windows(2).enumerate() {
         if let [Some(a), Some(b)] = pair {
@@ -302,7 +390,7 @@ fn assess(db: &State, epoch: &Epoch, archive: &replay::Archive, resuming: bool) 
     if report.comparison == Comparison::Different
         && let Some((delivery, _)) = &peers[1]
     {
-        match updates(delivery) {
+        match updates(delivery, historical.as_ref()) {
             Ok(count) => {
                 report.canonical_updates = Some(count);
                 if count != report.local.updates {
@@ -363,6 +451,7 @@ fn assess(db: &State, epoch: &Epoch, archive: &replay::Archive, resuming: bool) 
         local: report.local.clone(),
         peers: [rows[1].pair.clone(), rows[2].pair.clone()],
         boundaries,
+        historical_peers_sha256: report.historical_peers_sha256,
         obsolete: report.obsolete_review_sha256.clone(),
     });
     Ok(report)

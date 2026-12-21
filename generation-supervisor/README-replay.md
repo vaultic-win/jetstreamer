@@ -202,9 +202,9 @@ The planner reserves both outputs, a shared cache, the snapshot, indexes and log
 
 Only 259 enters the publisher and counts toward landings. Never sync this directory without an explicit epoch filter. The supervisor passes `--epochs 259-259`. The private copy of 260 supplies no public proof. Never use it to fill a missing R2 key or replace an independent delivery.
 
-For [local retirement of the shared output](README-storage.md#retire-the-private-epoch-260-copy), the campaign inventory must cover 259 through 261. Keep 260 outside `assigned` and `exclusive`. For each neighbor without a campaign landing, pin its independent delivery bundle by `path` and `sha256` in the config's `existing_proofs` under `"260"` or `"261"`. After 259 lands and its status clears, inspect the saved evidence with `explain-private-tail --epoch 259`.
+For [local retirement of the shared output](README-storage.md#retire-the-private-epoch-260-copy), the campaign inventory must cover 259 through 261. Keep 260 outside `assigned` and `exclusive`. The collector uses verified campaign landings or the destination's independent delivery bundles in `existing_proofs`. The original unclaimed imports can also use the sealed historical receipts described in the storage guide.
 
-Leave `private_tail_obsolete_sha256` out of the owner release for an exact length and SHA-256 match. A differing copy requires separate owner approval. If the owner approves the reported disposition, put the exact 64 lowercase hex digits from `assessment.obsolete_review_sha256` in that top-level release field. A missing or changed digest blocks retirement. Bind the new release under `ownership` in a new config and review its digest. Drain outstanding work before changing the approval. A running renewal must preserve it.
+Cleanup is automatic once the independent deliveries, links, local identities and remaining claims all check out. A difference in length or digest also requires matching account update totals. An owner can optionally restrict disposal to the exact `assessment.obsolete_review_sha256` by setting `private_tail_obsolete_sha256` on the owner release. This can only block a disposition. A running renewal must preserve the restriction.
 
 ## Authorize a release
 
