@@ -213,7 +213,7 @@ impl Metrics<'_> {
             jet: ".jet",
             car: ".car",
             snapshot: "Snapshot",
-            ratio: "CAR:JET",
+            ratio: "JET:CAR",
             anon: "Anon",
             file: "File",
             tps: "TPS",
@@ -230,20 +230,24 @@ impl Metrics<'_> {
     }
 }
 
-fn apparent_ratio(sizes: Option<(f64, u64)>) -> String {
-    match sizes {
-        Some((bytes, jet)) if jet > 0 => {
-            let v = bytes / jet as f64;
-            if v >= 999.995 {
-                ">999×".into()
-            } else if v < 0.005 {
-                "<0.01×".into()
-            } else {
-                format!("{v:.2}×")
-            }
-        }
-        _ => "—".into(),
+pub(super) fn jet_car_ratio(sizes: Option<(f64, u64)>) -> String {
+    let Some((car, jet)) = sizes.filter(|(car, jet)| car.is_finite() && *car > 0. && *jet > 0)
+    else {
+        return "—".into();
+    };
+    let ratio = jet as f64 / car;
+    if ratio >= 999.995 {
+        return ">999x".into();
     }
+    if ratio < 0.005 {
+        return "<0.01x".into();
+    }
+    let mut value = format!("{ratio:.2}");
+    if value.ends_with('0') {
+        value.pop();
+    }
+    value.push('x');
+    value
 }
 
 // Accumulate before rounding or pagination. A missing sample leaves the
@@ -322,7 +326,7 @@ impl LocalTotals {
                 jet: &jet,
                 car: &car,
                 snapshot: &snapshot,
-                ratio: &apparent_ratio(Some((self.replayed, self.written))),
+                ratio: &jet_car_ratio(Some((self.replayed, self.written))),
                 anon: &anon,
                 file: &file,
                 tps: &rate_label(self.rates[0], 0, self.estimated_tps),
@@ -685,13 +689,13 @@ impl View {
         if !self.fresh_replay_sample(e) {
             return None;
         }
-        planner::diagnostic_sizes(e).map(|sizes| apparent_ratio(Some(sizes)))
+        planner::diagnostic_sizes(e).map(|sizes| jet_car_ratio(Some(sizes)))
     }
 
     pub(super) fn diagnostic_summary(&self, e: &Epoch) -> String {
         let mut progress = self.diagnostic_progress(e);
         if let Some(ratio) = self.diagnostic_ratio(e) {
-            progress.push_str(&format!(" · CAR:JET {ratio}"));
+            progress.push_str(&format!(" · JET:CAR {ratio}"));
         }
         progress
     }
@@ -787,7 +791,7 @@ impl View {
         });
         let ratio = self
             .diagnostic_ratio(e)
-            .unwrap_or_else(|| apparent_ratio(sizes));
+            .unwrap_or_else(|| jet_car_ratio(sizes));
         let car = (e.car_bytes > 0).then_some(e.car_bytes);
         let bytes = [
             disk,
@@ -1234,7 +1238,7 @@ impl View {
                 info.push_str(&format!("  {exit}"));
             }
             if repairs {
-                // Prioritize the live slot and CAR:JET, or the next step and
+                // Prioritize the live slot and JET:CAR, or the next step and
                 // failure site. Ticket counts are always available in detail.
                 info.push_str(&format!("  {} open  {turns}", r.pending));
             }
@@ -1538,7 +1542,7 @@ mod metric_tests {
             snapshot: "5B",
             car: "6B",
             jet: "8B",
-            ratio: "9×",
+            ratio: "0.9x",
             anon: "—",
             file: "0B",
             tps: "123",
@@ -1563,7 +1567,7 @@ mod metric_tests {
                 ("Snapshot", metrics.snapshot),
                 (".car", metrics.car),
                 (".jet", metrics.jet),
-                ("CAR:JET", metrics.ratio),
+                ("JET:CAR", metrics.ratio),
                 ("Anon", metrics.anon),
                 ("File", metrics.file),
                 ("TPS", metrics.tps),
@@ -1954,7 +1958,7 @@ mod metric_tests {
                 let mut totals = LocalTotals::default();
                 let (item, _) = v.live_item(&e, 216, &mut totals);
                 let text = &item.rows[0];
-                assert!(text.contains("10.0%") && text.contains("2.40×"), "{text}");
+                assert!(text.contains("10.0%") && text.contains("0.42x"), "{text}");
                 if bps.is_some() {
                     assert!(text.contains(&throughput(bps)), "{text}");
                 }
@@ -2055,7 +2059,7 @@ mod metric_tests {
             "~50.0% est · public playback",
             "~66,667",
             "~240.00",
-            "2.40×",
+            "0.42x",
         ] {
             assert!(text.contains(s), "{s} missing in {text}");
         }
@@ -2068,7 +2072,7 @@ mod metric_tests {
             }
         }
         e.sample.jet_bytes = Some(e.archive_bytes - 1);
-        assert!(!row(&e, 216).0.rows[0].contains("2.40×"));
+        assert!(!row(&e, 216).0.rows[0].contains("0.42x"));
         e.sample.jet_bytes = Some(e.archive_bytes);
         let mut other = e.clone();
         other.operation = Some(Uuid::new_v4());
@@ -2092,7 +2096,7 @@ mod metric_tests {
         assert!(
             read.contains("~100,000")
                 && read.contains("~360.00")
-                && read.contains("2.40×")
+                && read.contains("0.42x")
                 && read.contains("50.0%")
                 && !read.contains("~50.0%"),
             "{read}"
@@ -2111,7 +2115,7 @@ mod metric_tests {
             assert!(
                 txt.contains("50.0%")
                     && !txt.contains("~50.0%")
-                    && txt.contains("2.40×")
+                    && txt.contains("0.42x")
                     && txt.contains("~4,320.00"),
                 "{txt}"
             );
@@ -2125,7 +2129,7 @@ mod metric_tests {
             );
             assert_eq!(eta, Some(50));
         }
-        assert!(row(&e, 216).0.rows[0].contains("2.40×"));
+        assert!(row(&e, 216).0.rows[0].contains("0.42x"));
         Ok(())
     }
 
@@ -2238,7 +2242,7 @@ mod metric_tests {
                 .chars()
                 .count();
             assert!(
-                row.contains("Slot ") && row.contains("CAR:JET 2.50×"),
+                row.contains("Slot ") && row.contains("JET:CAR 0.4x"),
                 "{row}"
             );
             assert!(
@@ -2407,22 +2411,34 @@ mod metric_tests {
     }
 
     #[test]
+    fn jet_car_display_uses_the_replayed_car_as_denominator() {
+        assert_eq!(jet_car_ratio(Some((100., 50))), "0.5x");
+        assert_eq!(jet_car_ratio(Some((100., 100))), "1.0x");
+        assert_eq!(jet_car_ratio(Some((100., 125))), "1.25x");
+        assert_eq!(jet_car_ratio(Some((1_000., 1))), "<0.01x");
+        assert_eq!(jet_car_ratio(Some((1., 1_000))), ">999x");
+        assert_eq!(jet_car_ratio(Some((0., 5))), "—");
+        assert_eq!(jet_car_ratio(Some((f64::NAN, 5))), "—");
+        assert_eq!(jet_car_ratio(None), "—");
+    }
+
+    #[test]
     fn sizes_follow_replay_order_and_ratio_uses_unrounded_bytes() {
         let mut e = Epoch::new(275, 1);
         e.phase = Phase::Generate;
         e.car_bytes = 500_000_000_000;
         e.sample.slot = Some(275 * planner::SLOTS + 12_960 - 1);
         let jet = Some(6_000_000_000);
-        assert_eq!(apparent_ratio(planner::replay_sizes(&e, jet)), "2.50×");
-        assert_eq!(apparent_ratio(planner::replay_sizes(&e, Some(0))), "—");
+        assert_eq!(jet_car_ratio(planner::replay_sizes(&e, jet)), "0.4x");
+        assert_eq!(jet_car_ratio(planner::replay_sizes(&e, Some(0))), "—");
         e.phase = Phase::Warmup;
-        assert_eq!(apparent_ratio(planner::replay_sizes(&e, jet)), "—");
+        assert_eq!(jet_car_ratio(planner::replay_sizes(&e, jet)), "—");
         for w in [120, 135, 160, 212] {
             let line = Metrics::header(w);
             let cols: Vec<_> = line.split_whitespace().collect();
             assert!(
                 cols.windows(4)
-                    .any(|s| s == ["Snapshot", ".car", ".jet", "CAR:JET"]),
+                    .any(|s| s == ["Snapshot", ".car", ".jet", "JET:CAR"]),
                 "{line}"
             );
         }

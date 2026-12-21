@@ -1356,8 +1356,9 @@ impl View {
         counts.push_str(&format!(" · {cold} offloaded"));
         if let Some(r) = p.observed_ratio {
             counts.push_str(&format!(
-                " · Plan CAR:JET {:.2}× ({} epochs)",
-                r.car_per_jet, r.epochs
+                " · Plan JET:CAR {} ({} epochs)",
+                compact::jet_car_ratio(Some((r.car_bytes, r.jet_bytes))),
+                r.epochs
             ));
         }
         Some(counts)
@@ -3093,6 +3094,25 @@ mod tests {
     }
 
     #[test]
+    fn plan_displays_jet_bytes_per_car_byte() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut view = View::read(&reader)?;
+        view.plan.as_mut().unwrap().observed_ratio = Some(planner::ObservedRatio {
+            car_per_jet: 2.0,
+            car_bytes: 100.0,
+            jet_bytes: 50,
+            epochs: 2,
+        });
+        assert!(
+            view.lane_counts()
+                .unwrap()
+                .contains("Plan JET:CAR 0.5x (2 epochs)")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn live_repair_shows_its_own_ratio_without_changing_the_production_ratio() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         let _online = engine::register(&db, true)?;
@@ -3132,13 +3152,13 @@ mod tests {
         v.at = now;
         let list = v.lanes(200);
         let item = list.items.iter().find(|i| i.key == "epoch:201").unwrap();
-        assert!(item.rows[0].contains("2.50×"));
-        assert!(item.detail.join(" ").contains("CAR:JET 2.50×"));
-        assert!(v.repair_list(150).items[0].rows[0].contains("CAR:JET 2.50×"));
-        assert!(text(&reader, true)?.contains("CAR:JET 2.50×"));
+        assert!(item.rows[0].contains("0.4x"));
+        assert!(item.detail.join(" ").contains("JET:CAR 0.4x"));
+        assert!(v.repair_list(150).items[0].rows[0].contains("JET:CAR 0.4x"));
+        assert!(text(&reader, true)?.contains("JET:CAR 0.4x"));
         let total = list.local_total.unwrap();
         assert!(
-            total.contains("3.00×") && !total.contains("2.50×"),
+            total.contains("0.33x") && !total.contains("0.4x"),
             "{total}"
         );
         let mut e = v.epochs[0].clone();
