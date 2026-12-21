@@ -5,6 +5,51 @@ use crate::{engine::landed::Permit, state};
 use serde_json::json;
 
 impl Store<'_> {
+    /// The maintenance thread cannot finish the next status inventory while
+    /// hashing a large remainder. Persist the scan separately so expiry during
+    /// the scan requires only a fresh authorization.
+    /// Only the exact prefix left by a journalled reverse-order unlink can
+    /// reuse it. This is a content check and never a permit to unlink.
+    pub(super) fn landing_remainder(
+        &self,
+        parent: &File,
+        name: &str,
+        a: &Artifact,
+    ) -> Result<Manifest> {
+        ensure!(
+            a.kind == Kind::Archive && a.phase == Removing,
+            "missing landing removal intent"
+        );
+        let mut current = local::portable_metadata(parent, name)?;
+        ensure!(current.0.len() <= a.manifest.0.len(), "unregistered child");
+        for (item, saved) in current.0.iter_mut().zip(&a.manifest.0) {
+            ensure!(saved.same_metadata(item, true), "landing remainder changed");
+            item.hash.clone_from(&saved.hash);
+            item.parts.clone_from(&saved.parts);
+        }
+        let key = json!({
+            "artifact":a.id, "intent_version":a.version, "manifest":a.manifest.digest()?,
+            "remainder":current.digest()?,
+        });
+        let raw = key.to_string();
+        let kind = "landing_remainder_verified";
+        let verified: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM evidence WHERE epoch=? AND kind=? AND sha=? AND data=?)",
+            params![a.epoch, kind, state::sha(&raw), raw],
+            |r| r.get(0),
+        )?;
+        if !verified {
+            ensure!(
+                local::snapshot(parent, name)? == current,
+                "landing remainder content changed"
+            );
+            local::check_metadata(parent, name, &current)?;
+            self.fence()?;
+            state::evidence(self.db, a.epoch, kind, &key)?;
+        }
+        Ok(current)
+    }
+
     /// A crash after rmdir can leave only the original storage registration.
     /// Reopen the live location for every output that has not been removed.
     pub(crate) fn landing_path(&self, id: Uuid) -> Result<PathBuf> {
@@ -21,6 +66,9 @@ impl Store<'_> {
             a.epoch == permit.archive.epoch && a.kind == Kind::Archive
             && a.creator == permit.creator && a.phase == Removed && a.consumers.is_empty()
             && a.proofs.get(&Gate::CanonicalLanding) == Some(&permit.proof)
+            && a.proofs.get(&Gate::Obsolete) == permit.tail.as_ref().and_then(|t| t.obsolete.as_ref())
+            && a.proofs.get(&Gate::RecoveryProved) == permit.tail.as_ref()
+                .is_none_or(|t| t.obsolete.is_none()).then_some(&permit.proof)
             && a.proofs.get(&Gate::LeftBoundary) == Some(&permit.links[0])
             && a.proofs.get(&Gate::RightBoundary) == Some(&permit.links[1])
             && self.db.query_row::<bool,_,_>(

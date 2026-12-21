@@ -43,17 +43,23 @@ struct Block {
     block_height: u64,
     #[serde(rename = "blockTime")]
     _time: Option<i64>,
+    // Epoch-opening headers can include this count even with rewards disabled.
+    #[serde(rename = "numRewardPartitions")]
+    _reward_partitions: Option<u64>,
     parent_slot: u64,
     previous_blockhash: String,
     blockhash: String,
 }
 
-type Evidence = BTreeMap<String, Bound>;
+struct Evidence<'a> {
+    files: BTreeMap<String, Bound>,
+    read: &'a dyn Fn(&Bound) -> Result<Vec<u8>>,
+}
 
-fn pair<'a>(files: &'a Evidence, name: &str) -> Result<Option<(&'a Bound, &'a Bound)>> {
+fn pair<'a>(files: &'a Evidence<'_>, name: &str) -> Result<Option<(&'a Bound, &'a Bound)>> {
     match (
-        files.get(&format!("{name}-request.json")),
-        files.get(&format!("{name}.json")),
+        files.files.get(&format!("{name}-request.json")),
+        files.files.get(&format!("{name}.json")),
     ) {
         (None, None) => Ok(None),
         (Some(request), Some(response)) => Ok(Some((request, response))),
@@ -62,14 +68,14 @@ fn pair<'a>(files: &'a Evidence, name: &str) -> Result<Option<(&'a Bound, &'a Bo
 }
 
 fn rpc<T: serde::de::DeserializeOwned>(
-    files: &Evidence,
+    files: &Evidence<'_>,
     name: &str,
     method: &str,
     params: Value,
 ) -> Result<T> {
     let (request, response) = pair(files, name)?.context("missing finalized RPC pair")?;
-    let capture: Capture = serde_json::from_slice(&request.read()?)?;
-    let reply: Response<T> = serde_json::from_slice(&response.read()?)?;
+    let capture: Capture = serde_json::from_slice(&(files.read)(request)?)?;
+    let reply: Response<T> = serde_json::from_slice(&(files.read)(response)?)?;
     let call = capture.request;
     ensure!(
         capture.endpoint == MAINNET
@@ -86,7 +92,7 @@ fn rpc<T: serde::de::DeserializeOwned>(
     Ok(reply.result)
 }
 
-fn census(files: &Evidence, name: &str, start: u64, end: u64) -> Result<Vec<u64>> {
+fn census(files: &Evidence<'_>, name: &str, start: u64, end: u64) -> Result<Vec<u64>> {
     let slots: Vec<u64> = rpc(
         files,
         name,
@@ -102,7 +108,7 @@ fn census(files: &Evidence, name: &str, start: u64, end: u64) -> Result<Vec<u64>
     Ok(slots)
 }
 
-fn block(files: &Evidence, name: &str, slot: u64) -> Result<Block> {
+fn block(files: &Evidence<'_>, name: &str, slot: u64) -> Result<Block> {
     let header: Block = rpc(
         files,
         name,
@@ -126,7 +132,7 @@ fn block(files: &Evidence, name: &str, slot: u64) -> Result<Block> {
 }
 
 fn link(
-    files: &Evidence,
+    files: &Evidence<'_>,
     names: [&str; 3],
     right: u64,
     slot: u64,
@@ -172,6 +178,14 @@ fn link(
 /// `endpoint` comes from `r2::checked_boundary`. Only the reader's own pinned
 /// captures can establish these facts. Unavailable sides still need a peer.
 pub(super) fn finalized(endpoint: &Value, n: u64) -> Result<(Option<Value>, Option<Value>)> {
+    finalized_with(endpoint, n, &Bound::read)
+}
+
+pub(super) fn finalized_with(
+    endpoint: &Value,
+    n: u64,
+    read: &dyn Fn(&Bound) -> Result<Vec<u8>>,
+) -> Result<(Option<Value>, Option<Value>)> {
     let start = n.checked_mul(SLOTS).context("epoch overflow")?;
     let next = start.checked_add(SLOTS).context("epoch overflow")?;
     let parent = endpoint["parent_slot"]
@@ -185,7 +199,10 @@ pub(super) fn finalized(endpoint: &Value, n: u64) -> Result<(Option<Value>, Opti
         "wrong reader boundary"
     );
     let refs: Vec<Bound> = serde_json::from_value(endpoint["independent_evidence"].clone())?;
-    let mut files = Evidence::new();
+    let mut files = Evidence {
+        files: BTreeMap::new(),
+        read,
+    };
     for pin in refs {
         let name = pin
             .path
@@ -194,7 +211,7 @@ pub(super) fn finalized(endpoint: &Value, n: u64) -> Result<(Option<Value>, Opti
             .context("invalid evidence name")?
             .to_owned();
         ensure!(
-            files.insert(name, pin).is_none(),
+            files.files.insert(name, pin).is_none(),
             "ambiguous RPC evidence name"
         );
     }
@@ -369,6 +386,44 @@ mod tests {
                 e["successor"]["slot"] = json!(NEXT + 7);
                 assert!(finalized(&e, EPOCH).is_err());
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_optional_reward_partition_counts_on_both_epoch_edges() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for skipped in [false, true] {
+            let e = fixture(dir.path(), skipped, |name, doc| match name {
+                "first-block" => doc["result"]["numRewardPartitions"] = json!(300),
+                "successor-block" => doc["result"]["numRewardPartitions"] = json!(299),
+                "parent-block" => doc["result"]["numRewardPartitions"] = Value::Null,
+                _ => {}
+            })?;
+            let (left, right) = finalized(&e, EPOCH)?;
+            assert_eq!(left.unwrap()["child_hash"], hash(2));
+            assert_eq!(right.unwrap()["child_hash"], hash(5));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reward_partition_metadata_keeps_header_and_link_checks_strict() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for (field, value) in [
+            ("numRewardPartitions", json!(-1)),
+            ("numRewardPartitions", json!(1.5)),
+            ("numRewardPartitions", json!("300")),
+            ("rewards", json!([])),
+            ("blockHeight", json!(102)),
+        ] {
+            let e = fixture(dir.path(), false, |name, doc| {
+                if name == "first-block" {
+                    doc["result"]["numRewardPartitions"] = json!(300);
+                    doc["result"][field] = value.clone();
+                }
+            })?;
+            assert!(finalized(&e, EPOCH).is_err(), "{field}={value}");
         }
         Ok(())
     }

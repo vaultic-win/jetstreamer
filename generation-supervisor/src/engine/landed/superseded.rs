@@ -157,7 +157,7 @@ fn attempt(
             && r.owner.boot == order.boot
             && r.owner.unit == order.unit()
             && r.owner.cgroup.ends_with(&format!("/{}", r.owner.unit))
-            && order.plan.private_tail == permit.tail.as_ref().map(|p| p.epoch)
+            && order.plan.private_tail == permit.tail.as_ref().map(|p| p.local.epoch)
             && matches!(fs::symlink_metadata(order.dir.join("archive-batch.json")),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound),
         "not an uncommitted local replay failure"

@@ -89,7 +89,11 @@ Use the pinned `solana-v1.7.15` worker, a root bootstrap in 258, one whole 259â€
 
 The planner reserves both outputs, a shared cache, the snapshot, indexes and logs, and staging space. The replay target covers 864,000 positions. The producer writes both pairs privately. A successful close requires the complete ordered two-member receipt, the exact state carried across the boundary and checksums of both files. On restart the controller checks the saved receipt, file identities and sidecars without blocking on another full archive read.
 
-Only 259 enters the publisher and counts toward landings. Never sync this directory without an explicit epoch filter. The supervisor passes `--epochs 259-259`. The private copy of 260 supplies no public proof. Automatic local retirement of the shared output directory additionally requires a matching independently verified 260 digest and length and current boundary proofs through 261.
+Only 259 enters the publisher and counts toward landings. Never sync this directory without an explicit epoch filter. The supervisor passes `--epochs 259-259`. The private copy of 260 supplies no public proof. Never use it to fill a missing R2 key or replace an independent delivery.
+
+For [local retirement of the shared output](README-storage.md#retire-the-private-epoch-260-copy), the campaign inventory must cover 259 through 261. Keep 260 outside `assigned` and `exclusive`. The collector uses verified campaign landings or the destination's independent delivery bundles in `existing_proofs`. The original unclaimed imports can also use the sealed historical receipts described in the storage guide.
+
+Cleanup is automatic once the independent deliveries, links, local identities and remaining claims all check out. A difference in length or digest also requires matching account update totals. An owner can optionally restrict disposal to the exact `assessment.obsolete_review_sha256` by setting `private_tail_obsolete_sha256` on the owner release. This can only block a disposition. A running renewal must preserve the restriction.
 
 ## Authorize a release
 

@@ -247,6 +247,11 @@ enum Cmd {
         #[arg(long)]
         node: Option<String>,
     },
+    /// Explain a landed cohort against saved inventory and receipts, without writes.
+    ExplainPrivateTail {
+        #[arg(long)]
+        epoch: u64,
+    },
     /// Render the latest persisted schedule.
     Plan,
     /// Inspect the current lanes without making any external calls.
@@ -973,6 +978,7 @@ fn main() -> Result<()> {
                         transfers: Default::default(),
                         offload: None,
                         trace_sender: None,
+                        private_tail_obsolete_sha256: None,
                     })
                 }
                 Cmd::Bind { config, sha256 } => {
@@ -1072,6 +1078,9 @@ fn main() -> Result<()> {
                         )?
                     };
                     print(&report)
+                }
+                Cmd::ExplainPrivateTail { epoch } => {
+                    print(&engine::explain_private_tail(&db, epoch)?)
                 }
                 Cmd::ExplainStorage { node } => print(&storage::explain(
                     &db.conn,

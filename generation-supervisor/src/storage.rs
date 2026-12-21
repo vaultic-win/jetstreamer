@@ -1112,11 +1112,30 @@ impl<'a> Store<'a> {
             "archive is not local"
         );
         a.manifest
-            .check_landed(&permit.archive, permit.tail.as_ref())?;
+            .check_landed(&permit.archive, permit.tail.as_ref().map(|t| &t.local))?;
+        if let Some(tail) = &permit.tail {
+            tail.check_disposition()?;
+            permit.fence()?;
+        }
+        let obsolete = permit.tail.as_ref().and_then(|t| t.obsolete.as_deref());
+        // An explicitly superseded verification copy is not recoverable
+        // from the different public archive. Keep the two gates exclusive.
+        if let Some(pin) = obsolete {
+            ensure!(
+                !a.proofs.contains_key(&Gate::RecoveryProved),
+                "conflicting private tail recovery proof"
+            );
+            self.prove(id, Gate::Obsolete, pin)?;
+        } else {
+            ensure!(
+                !a.proofs.contains_key(&Gate::Obsolete),
+                "conflicting private tail disposition"
+            );
+            self.prove(id, Gate::RecoveryProved, &permit.proof)?;
+        }
         for g in [
             Gate::Drained,
             Gate::NoStagedUsers,
-            Gate::RecoveryProved,
             Gate::CanonicalLanding,
             Gate::FullVerification,
             Gate::PluginPlayback,
@@ -1185,11 +1204,19 @@ impl<'a> Store<'a> {
             }
             ensure!(!c.registered(&path)?, "Git removal pending");
         } else {
+            let remainder = if resuming
+                && landing.is_some_and(|p| p.tail.is_some())
+                && local::present(&parent, &name)?
+            {
+                Some(self.landing_remainder(&parent, &name, a)?)
+            } else {
+                None
+            };
             local::remove_manifest(
                 &parent,
                 &name,
-                &a.manifest,
-                resuming,
+                remainder.as_ref().unwrap_or(&a.manifest),
+                resuming && remainder.is_none(),
                 |absent| {
                     if resuming && let Some(permit) = landing {
                         permit.confirm(true)?;

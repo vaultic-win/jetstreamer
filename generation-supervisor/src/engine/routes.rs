@@ -5,7 +5,7 @@ use std::{io::Read, os::fd::AsRawFd};
 
 const PIN: &str = "execution-binding.json";
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Binding {
     campaign: Uuid,
@@ -94,6 +94,42 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
     Ok(())
 }
 
+/// A background action must still be covered by the very same approval.
+pub(super) struct Fence {
+    binding: Option<Binding>,
+    ownership: r2::Bound,
+    pub(super) existing_proofs: BTreeMap<u64, r2::Bound>,
+}
+impl Fence {
+    #[cfg(test)]
+    pub(super) fn test_ownership(ownership: r2::Bound) -> Self {
+        Self {
+            binding: None,
+            ownership,
+            existing_proofs: Default::default(),
+        }
+    }
+    pub(super) fn release(&self, db: &State) -> Result<Release> {
+        if let Some(pin) = &self.binding {
+            ensure!(
+                Binding::read(db)?.as_ref() == Some(pin),
+                "execution binding changed"
+            );
+            pin.config.verify()?;
+        }
+        let r: Release = serde_json::from_slice(&self.ownership.read()?)?;
+        ensure!(
+            r.campaign == db.config.id
+                && r.node == db.config.node
+                && r.boot == boot()?
+                && r.valid_until > now()
+                && controller(&db.conn)? == Some(db.generation),
+            "inactive release"
+        );
+        Ok(r)
+    }
+}
+
 pub(super) struct Runtime {
     pub cfg: Config,
     pub release: Release,
@@ -177,7 +213,8 @@ fn running_renewal(
     release: &Release,
 ) -> Result<()> {
     ensure!(
-        active.source_revision == release.source_revision,
+        active.source_revision == release.source_revision
+            && active.private_tail_obsolete_sha256 == release.private_tail_obsolete_sha256,
         "changed runtime deferred until existing jobs drain"
     );
     if old.replay.workers != next.replay.workers {
@@ -449,6 +486,14 @@ fn renewal_only_retunes_the_next_lane_count() {
 }
 
 impl Runtime {
+    pub(super) fn fence(&self) -> Fence {
+        Fence {
+            binding: self.binding.clone(),
+            ownership: self.cfg.ownership.clone(),
+            existing_proofs: self.cfg.existing_proofs.clone(),
+        }
+    }
+
     pub(super) fn check_binding(&self, db: &State) -> Result<()> {
         if let Some(pin) = &self.binding {
             ensure!(
@@ -1371,6 +1416,7 @@ mod tests {
             transfers: BTreeMap::new(),
             offload: None,
             trace_sender: None,
+            private_tail_obsolete_sha256: None,
         };
         let active = release(&old);
         let check = |r: &Release| {
@@ -1425,6 +1471,7 @@ mod tests {
             transfers: BTreeMap::new(),
             offload: None,
             trace_sender: None,
+            private_tail_obsolete_sha256: None,
         };
         let previous_hash = sha(serde_json::to_vec(&json!([
             old.uploader,
@@ -1436,6 +1483,14 @@ mod tests {
         assert!(serde_json::to_value(&active)?.get("trace_sender").is_none());
         let mut next = old.clone();
         next.ownership = extended.ownership;
+        assert!(
+            serde_json::to_value(&active)?
+                .get("private_tail_obsolete_sha256")
+                .is_none()
+        );
+        let mut changed = active.clone();
+        changed.private_tail_obsolete_sha256 = Some(sha("new disposition"));
+        assert!(running_renewal(&db, &old, &active, &next, &changed).is_err());
         let mut proposed = active.clone();
         proposed.trace_sender = Some(executor::TraceSender {
             boundary_worker: None,

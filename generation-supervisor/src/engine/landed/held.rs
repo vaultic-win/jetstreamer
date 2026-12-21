@@ -43,8 +43,7 @@ pub(super) fn pending_imports(
     Ok(None)
 }
 
-fn idle_dependents(db: &State, epoch: &Epoch) -> Result<()> {
-    let c = &db.conn;
+pub(super) fn idle_dependents(db: &State, epoch: &Epoch) -> Result<()> {
     let rows = db.epochs()?;
     if let Some(tail) = epoch.private_tail {
         ensure!(
@@ -68,24 +67,31 @@ fn idle_dependents(db: &State, epoch: &Epoch) -> Result<()> {
                 "related private tail remains unresolved"
             );
         }
-        ensure!(
-            related.status.is_none()
-                && status_clear(c, n)?
-                && !handoff::reserved(db, n)?
-                && repair::pending_retry(c, n)?.is_none()
-                && !get::<Value>(c, &format!("recovery:{n}"))?.is_some_and(|r| matches!(
-                    r["stage"].as_str(),
-                    Some("Queued" | "Coding" | "Auditing")
-                ))
-                && !c.query_row::<bool, _, _>(
-                    "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=?1 AND result IS NULL)
-                     OR EXISTS(SELECT 1 FROM tickets WHERE epoch=?1 AND result IS NULL)",
-                    [n],
-                    |r| r.get(0)
-                )?,
-            "recovery input has a related claim"
-        );
+        idle(db, &related)?;
     }
+    Ok(())
+}
+
+pub(super) fn idle(db: &State, related: &Epoch) -> Result<()> {
+    let c = &db.conn;
+    let n = related.epoch;
+    ensure!(
+        related.status.is_none()
+            && status_clear(c, n)?
+            && !handoff::reserved(db, n)?
+            && repair::pending_retry(c, n)?.is_none()
+            && !get::<Value>(c, &format!("recovery:{n}"))?.is_some_and(|r| matches!(
+                r["stage"].as_str(),
+                Some("Queued" | "Coding" | "Auditing")
+            ))
+            && !c.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=?1 AND result IS NULL)
+                     OR EXISTS(SELECT 1 FROM tickets WHERE epoch=?1 AND result IS NULL)",
+                [n],
+                |r| r.get(0)
+            )?,
+        "recovery input has a related claim"
+    );
     Ok(())
 }
 

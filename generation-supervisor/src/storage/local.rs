@@ -272,7 +272,7 @@ impl Manifest {
     pub(super) fn check_landed(
         &self,
         archive: &crate::replay::Archive,
-        tail: Option<&crate::r2::Pair>,
+        tail: Option<&crate::replay::TailMember>,
     ) -> Result<()> {
         use crate::r2;
         let mut expected = BTreeMap::new();
@@ -287,16 +287,14 @@ impl Manifest {
         };
         add(archive.epoch, &archive.sha256, archive.bytes)?;
         if let Some(other) = tail {
-            let row = other.classify()?;
-            add(
-                other.epoch,
-                row.sidecar_sha256
-                    .as_deref()
-                    .context("missing tail checksum")?,
-                row.archive_length.context("missing tail length")?,
-            )?;
+            add(other.epoch, &other.sha256, other.archive.length)?;
         }
         let key = r2::archive_key(archive.epoch)?;
+        let mut identities = BTreeMap::from([(key, &archive.identity)]);
+        if let Some(t) = tail {
+            identities.insert(r2::archive_key(t.epoch)?, &t.archive);
+            identities.insert(r2::checksum_key(t.epoch)?, &t.checksum);
+        }
         let mut indexes = BTreeMap::new();
         for item in &self.0 {
             if item.path.is_empty() && item.directory {
@@ -338,8 +336,7 @@ impl Manifest {
                 );
                 continue;
             }
-            if item.path == key {
-                let id = &archive.identity;
+            if let Some(id) = identities.get(&item.path) {
                 ensure!(
                     item.id.dev == id.device
                         && item.id.inode == id.inode

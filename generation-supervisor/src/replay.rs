@@ -25,6 +25,7 @@ mod checks;
 mod files;
 mod source;
 pub use checks::Archive;
+pub(crate) use checks::TailMember;
 pub(crate) use files::Identity;
 pub use files::{Bound, FileProof};
 use files::{absolute, ensure_private, utf8};
