@@ -200,7 +200,11 @@ Use the pinned `solana-v1.7.15` worker, a root bootstrap in 258, one whole 259â€
 
 The planner reserves both outputs, a shared cache, the snapshot, indexes and logs, and staging space. The replay target covers 864,000 positions. The producer writes both pairs privately. A successful close requires the complete ordered two-member receipt, the exact state carried across the boundary and checksums of both files. On restart the controller checks the saved receipt, file identities and sidecars without blocking on another full archive read.
 
-Only 259 enters the publisher and counts toward landings. Never sync this directory without an explicit epoch filter. The supervisor passes `--epochs 259-259`. The private copy of 260 supplies no public proof. Automatic local retirement of the shared output directory additionally requires a matching independently verified 260 digest and length and current boundary proofs through 261.
+Only 259 enters the publisher and counts toward landings. Never sync this directory without an explicit epoch filter. The supervisor passes `--epochs 259-259`. The private copy of 260 supplies no public proof. Never use it to fill a missing R2 key or replace an independent delivery.
+
+For [local retirement of the shared output](README-storage.md#retire-the-private-epoch-260-copy), the campaign inventory must cover 259 through 261. Keep 260 outside `assigned` and `exclusive`. For each neighbor without a campaign landing, pin its independent delivery bundle by `path` and `sha256` in the config's `existing_proofs` under `"260"` or `"261"`. After 259 lands and its status clears, inspect the saved evidence with `explain-private-tail --epoch 259`.
+
+Leave `private_tail_obsolete_sha256` out of the owner release for an exact length and SHA-256 match. A differing copy requires separate owner approval. If the owner approves the reported disposition, put the exact 64 lowercase hex digits from `assessment.obsolete_review_sha256` in that top-level release field. A missing or changed digest blocks retirement. Bind the new release under `ownership` in a new config and review its digest. Drain outstanding work before changing the approval. A running renewal must preserve it.
 
 ## Authorize a release
 

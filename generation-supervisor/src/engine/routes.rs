@@ -126,8 +126,17 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
 pub(super) struct Fence {
     binding: Option<Binding>,
     ownership: r2::Bound,
+    pub(super) existing_proofs: BTreeMap<u64, r2::Bound>,
 }
 impl Fence {
+    #[cfg(test)]
+    pub(super) fn test_ownership(ownership: r2::Bound) -> Self {
+        Self {
+            binding: None,
+            ownership,
+            existing_proofs: Default::default(),
+        }
+    }
     pub(super) fn release(&self, db: &State) -> Result<Release> {
         if let Some(pin) = &self.binding {
             ensure!(
@@ -235,6 +244,7 @@ fn running_renewal(
 ) -> Result<()> {
     ensure!(
         active.source_revision == release.source_revision
+            && active.private_tail_obsolete_sha256 == release.private_tail_obsolete_sha256
             && match (&active.tip, &release.tip) {
                 (None, None) => true,
                 (Some(prior), Some(next)) => prior.permits_renewal(next),
@@ -537,6 +547,7 @@ impl Runtime {
         Fence {
             binding: self.binding.clone(),
             ownership: self.cfg.ownership.clone(),
+            existing_proofs: self.cfg.existing_proofs.clone(),
         }
     }
 
@@ -1471,6 +1482,7 @@ mod tests {
             offload: None,
             trace_sender: None,
             tip: None,
+            private_tail_obsolete_sha256: None,
         };
         let mut active = release(&config);
         assert!(!preview_only(&db, &config, &active, 1001)?);
@@ -1536,6 +1548,7 @@ mod tests {
             offload: None,
             trace_sender: None,
             tip: None,
+            private_tail_obsolete_sha256: None,
         };
         let active = release(&old);
         let check = |r: &Release| {
@@ -1591,6 +1604,7 @@ mod tests {
             offload: None,
             trace_sender: None,
             tip: None,
+            private_tail_obsolete_sha256: None,
         };
         let previous_hash = sha(serde_json::to_vec(&json!([
             old.uploader,
@@ -1602,6 +1616,14 @@ mod tests {
         assert!(serde_json::to_value(&active)?.get("trace_sender").is_none());
         let mut next = old.clone();
         next.ownership = extended.ownership;
+        assert!(
+            serde_json::to_value(&active)?
+                .get("private_tail_obsolete_sha256")
+                .is_none()
+        );
+        let mut changed = active.clone();
+        changed.private_tail_obsolete_sha256 = Some(sha("new disposition"));
+        assert!(running_renewal(&db, &old, &active, &next, &changed).is_err());
         let mut proposed = active.clone();
         proposed.trace_sender = Some(executor::TraceSender {
             boundary_worker: None,

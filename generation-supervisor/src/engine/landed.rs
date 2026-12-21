@@ -6,7 +6,9 @@ mod finish;
 pub(crate) mod held;
 mod operations;
 mod superseded;
+mod tail;
 pub(super) use operations::{prepare_agave_cache, saved_batch};
+pub use tail::explain_private_tail;
 mod delivery;
 
 pub(super) enum Job {
@@ -105,7 +107,7 @@ pub(crate) struct Permit<'a> {
     pub(crate) archive: replay::Archive,
     pub(crate) proof: String,
     pub(crate) links: [String; 2],
-    pub(crate) tail: Option<r2::Pair>,
+    pub(crate) tail: Option<tail::Checked>,
     delivery: Value,
 }
 
@@ -142,11 +144,25 @@ impl Permit<'_> {
         ensure!(
             self.creator == format!("e{n}-a{}", e.attempt)
                 && e.archive_bytes == self.archive.bytes
-                && e.private_tail.map(|t| t.through) == self.tail.as_ref().map(|p| p.epoch)
+                && e.private_tail.map(|t| t.through) == self.tail.as_ref().map(|p| p.local.epoch)
                 && get::<replay::Archive>(c, &format!("archive:{n}"))?.as_ref()
                     == Some(&self.archive),
             "producer binding changed"
         );
+        if let Some(tail) = &self.tail {
+            let authority = self
+                .authority
+                .context("private cleanup needs a live release")?;
+            tail.fence(self.db, authority, self.destination)?;
+            held::idle(self.db, &e)?;
+            let pin = tail.obsolete.as_ref();
+            let release = self.release()?;
+            ensure!(
+                release.private_tail_obsolete_sha256.as_ref() == pin
+                    && !release.exclusive.contains(&(n + 1)),
+                "obsolete private member authorization changed"
+            );
+        }
         Ok(())
     }
 
@@ -161,17 +177,7 @@ impl Permit<'_> {
             "changed archive boundary"
         );
         if let Some(tail) = &self.tail {
-            ensure!(
-                private_tail_covered(c, &self.db.epoch(n)?, resuming)?,
-                "private output still needed"
-            );
-            let observed = (self.inspect)(tail.epoch)?;
-            ensure!(
-                observed.destination == *self.destination
-                    && observed.status.is_none()
-                    && observed.pair == *tail,
-                "private tail changed on R2"
-            );
+            tail.inspect(self.inspect, self.destination)?;
         }
         let observed = (self.inspect)(n)?;
         ensure!(
@@ -180,6 +186,17 @@ impl Permit<'_> {
                 && self.delivery["pair"] == json!(observed.pair),
             "R2 archive, marker or status changed before local removal"
         );
+        // All three remote reads can outlast a grant or a paired inventory.
+        if let Some(tail) = &self.tail {
+            let checked = tail::resolve(
+                self.db,
+                &self.db.epoch(n)?,
+                &self.archive,
+                resuming,
+                tail.obsolete.as_deref(),
+            )?;
+            ensure!(*tail == checked, "private batch or peer evidence changed");
+        }
         self.fence()?;
         evidence(
             c,
@@ -279,21 +296,18 @@ fn retire_bound(
             && archive.path == storage.landing_path(id)?.join(r2::archive_key(n)?),
         "wrong landing destination or producer path"
     );
-    let tail = if let Some(t) = e.private_tail {
-        let cut = get::<i64>(c, "inventory_at")?.context("no private tail inventory")?;
-        ensure!(
-            (0..1800).contains(&(now() - cut))
-                && private_tail_covered(c, &e, removed || storage.removing(id)?)?,
-            "private tail still needs independent delivery and both boundaries"
-        );
-        Some(
-            get::<Vec<r2::Observation>>(c, "inventory")?
-                .context("missing inventory")?
-                .into_iter()
-                .find(|o| o.pair.epoch == t.through)
-                .context("missing independent tail")?
-                .pair,
-        )
+    let tail = if e.private_tail.is_some() {
+        let approval = authority
+            .map(|f| f.release(db))
+            .transpose()?
+            .and_then(|r| r.private_tail_obsolete_sha256);
+        Some(tail::resolve(
+            db,
+            &e,
+            &archive,
+            removed || storage.removing(id)?,
+            approval.as_deref(),
+        )?)
     } else {
         None
     };

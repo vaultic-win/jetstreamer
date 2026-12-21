@@ -41,6 +41,7 @@ mod stream;
 mod takeover;
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;
+pub use landed::explain_private_tail;
 pub use routes::bind;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -102,6 +103,10 @@ pub struct Release {
     pub trace_sender: Option<executor::TraceSender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip: Option<crate::tip::capture::Grant>,
+    /// Explicit local-only disposition of one reviewed, superseded private
+    /// batch member. Never grants publication or peer ownership.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_tail_obsolete_sha256: Option<String>,
 }
 fn read_config(path: &Path, hash: &str) -> Result<Config> {
     let bytes = fs::read(path)?;
@@ -305,6 +310,17 @@ impl Config {
                 .all(|n| (db.config.first..=db.config.last).contains(n)),
             "proof outside observed range"
         );
+        if let Some(pin) = &r.private_tail_obsolete_sha256 {
+            ensure!(
+                self.assigned.contains(&259)
+                    && self.replay.private_tails.contains_key(&259)
+                    && pin.len() == 64
+                    && pin
+                        .bytes()
+                        .all(|x| x.is_ascii_hexdigit() && !x.is_ascii_uppercase()),
+                "expected one private tail disposition digest for the assigned cohort"
+            );
+        }
         for b in self.existing_proofs.values() {
             b.validate()?;
         }
@@ -2467,68 +2483,50 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
     Ok(dirty)
 }
 
-/// Accept a boundary only from two independently qualified current-reader
-/// receipts. Both sides must describe exactly the same parent/block link.
-fn boundary(c: &Connection, left: u64, right: u64) -> Result<Option<String>> {
-    peer_link(c, left, right, None)
+// Loading and comparing peers must also work from a read-only snapshot.
+// Only the executing controller can journal the resulting link.
+type Peer = (Value, Value);
+fn qualified_peer(c: &Connection, observed: &r2::Observation) -> Result<Option<Peer>> {
+    use rusqlite::OptionalExtension;
+    let epoch = observed.pair.epoch;
+    let raw: Option<String> = c
+        .query_row(
+            "SELECT proof FROM landings JOIN epochs USING(epoch)
+         WHERE epoch=? AND json_extract(data,'$.held')=0",
+            [epoch],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let proof: Value = if let Some(s) = raw {
+        serde_json::from_str(&s)?
+    } else {
+        let row: Option<String> = c
+            .query_row("SELECT data FROM epochs WHERE epoch=?", [epoch], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(row) = row else { return Ok(None) };
+        let e: Epoch = serde_json::from_str(&row)?;
+        if !e.prior_verified || e.held || e.phase != Phase::ReadyPair {
+            return Ok(None);
+        }
+        get(c, &format!("prior_delivery:{epoch}"))?.context("missing earlier proof")?
+    };
+    if !landed::compact::matches(c, epoch, &proof, observed)? {
+        return Ok(None);
+    }
+    if proof.get("done").is_some() {
+        return landed::compact::peer(c, epoch, &proof, observed).map(Some);
+    }
+    let endpoint = r2::checked_saved(c, &proof, epoch, None)?;
+    ensure!(
+        endpoint["epoch"] == epoch && proof["epoch"] == epoch,
+        "wrong accepted boundary"
+    );
+    Ok(Some((proof, endpoint)))
 }
 
-// A new landing can postdate the fleet cut. An independently authenticated
-// replacement can also belong to a held import, without a landings row.
-// Supply that checked receipt directly so contradictory neighbors still veto.
-fn peer_link(
-    c: &Connection,
-    left: u64,
-    right: u64,
-    fresh: Option<(&Value, &Value)>,
-) -> Result<Option<String>> {
-    use rusqlite::OptionalExtension;
-    let load = |epoch: u64| -> Result<Option<(Value, Value)>> {
-        if let Some((delivery, endpoint)) = fresh
-            && delivery["epoch"] == epoch
-        {
-            ensure!(endpoint["epoch"] == epoch, "wrong fresh boundary");
-            return Ok(Some((delivery.clone(), endpoint.clone())));
-        }
-        let raw:Option<String>=c.query_row("SELECT proof FROM landings JOIN epochs USING(epoch) WHERE epoch=? AND json_extract(data,'$.held')=0",[epoch],|r|r.get(0)).optional()?;
-        let proof: Value = if let Some(s) = raw {
-            serde_json::from_str(&s)?
-        } else {
-            let row: Option<String> = c
-                .query_row("SELECT data FROM epochs WHERE epoch=?", [epoch], |r| {
-                    r.get(0)
-                })
-                .optional()?;
-            let Some(row) = row else { return Ok(None) };
-            let e: Epoch = serde_json::from_str(&row)?;
-            if !e.prior_verified || e.held || e.phase != Phase::ReadyPair {
-                return Ok(None);
-            }
-            get(c, &format!("prior_delivery:{epoch}"))?.context("missing earlier proof")?
-        };
-        let inventory = get::<Vec<r2::Observation>>(c, "inventory")?.unwrap_or_default();
-        let Some(observed) = inventory.iter().find(|o| o.pair.epoch == epoch) else {
-            return Ok(None);
-        };
-        if !landed::compact::matches(c, epoch, &proof, observed)? {
-            return Ok(None);
-        }
-        if proof.get("done").is_some() {
-            return landed::compact::peer(c, epoch, &proof, observed).map(Some);
-        }
-        let endpoint = r2::checked_saved(c, &proof, epoch, None)?;
-        ensure!(
-            endpoint["epoch"] == epoch && proof["epoch"] == epoch,
-            "wrong accepted boundary"
-        );
-        Ok(Some((proof, endpoint)))
-    };
-    let Some((a, end)) = load(left)? else {
-        return Ok(None);
-    };
-    let Some((b, next)) = load(right)? else {
-        return Ok(None);
-    };
+fn checked_seam(left: u64, right: u64, (a, end): &Peer, (b, next): &Peer) -> Result<Value> {
     // Bind the same two archive pairs and the common edge even if one
     // side has already retired its local reader run and operation history.
     let identity = |p: &Value| -> Result<String> {
@@ -2548,14 +2546,48 @@ fn peer_link(
             landed::compact::edge(v, side)
         }
     };
-    let terminal = edge(&a, &end, "terminal")?;
+    let terminal = edge(a, end, "terminal")?;
     ensure!(
         right == left + 1
             && a["destination"] == b["destination"]
-            && terminal == edge(&b, &next, "parent")?,
+            && terminal == edge(b, next, "parent")?,
         "boundary mismatch for {left}/{right}"
     );
-    let proof = json!({"schema":"generation-supervisor-boundary-v2","left":left,"right":right,"left_pair":identity(&a)?,"right_pair":identity(&b)?,"edge":terminal});
+    let proof = json!({"schema":"generation-supervisor-boundary-v2","left":left,"right":right,"left_pair":identity(a)?,"right_pair":identity(b)?,"edge":terminal});
+    Ok(proof)
+}
+
+// A new landing can postdate the fleet cut. An independently authenticated
+// replacement can also belong to a held import, without a landings row.
+// Supply that checked receipt directly so contradictory neighbors still veto.
+fn peer_link(
+    c: &Connection,
+    left: u64,
+    right: u64,
+    fresh: Option<(&Value, &Value)>,
+) -> Result<Option<String>> {
+    let load = |epoch: u64| -> Result<Option<(Value, Value)>> {
+        if let Some((delivery, endpoint)) = fresh
+            && delivery["epoch"] == epoch
+        {
+            ensure!(endpoint["epoch"] == epoch, "wrong fresh boundary");
+            return Ok(Some((delivery.clone(), endpoint.clone())));
+        }
+        let inventory = get::<Vec<r2::Observation>>(c, "inventory")?.unwrap_or_default();
+        let Some(observed) = inventory.iter().find(|o| o.pair.epoch == epoch) else {
+            return Ok(None);
+        };
+        qualified_peer(c, observed)
+    };
+    let Some(a_peer) = load(left)? else {
+        return Ok(None);
+    };
+    let Some(b_peer) = load(right)? else {
+        return Ok(None);
+    };
+    let proof = checked_seam(left, right, &a_peer, &b_peer)?;
+    let (a, end) = a_peer;
+    let (b, _) = b_peer;
     if let Some(previous) = landed::compact::earlier_link(c, left, &a, &b, &end, &proof)? {
         return Ok(Some(previous));
     }
@@ -2569,57 +2601,6 @@ fn peer_link(
     };
     Ok(Some(digest))
 }
-fn private_tail_covered(c: &Connection, e: &Epoch, resuming: bool) -> Result<bool> {
-    let Some(t) = e.private_tail else {
-        return Ok(true);
-    };
-    let n = t.through;
-    ensure!((e.epoch, n) == (259, 260), "unexpected private tail");
-    // Both sides of the independent neighbor must still have proven links.
-    // Never substitute a producer receipt for a canonical reader proof.
-    if boundary(c, e.epoch, n)?.is_none() || boundary(c, n, n + 1)?.is_none() {
-        return Ok(false);
-    }
-    let inventory = get::<Vec<r2::Observation>>(c, "inventory")?.context("no accepted cut")?;
-    let Some(row) = inventory.iter().find(|o| o.pair.epoch == n) else {
-        return Ok(false);
-    };
-    let pair = row.pair.classify()?;
-    let Some(archive) = get::<replay::Archive>(c, &format!("archive:{}", e.epoch))? else {
-        return Ok(false);
-    };
-    let output = e.artifacts.get(2).context("private output registration")?;
-    let (mut root,nested): (String,bool) = c.query_row(
-        "SELECT root,json_extract(data,'$.epoch_dir') IS NOT NULL FROM storage_nodes JOIN storage_artifacts USING(node) WHERE id=? AND json_extract(data,'$.epoch')=?",
-        params![output.to_string(),e.epoch],
-        |row| Ok((row.get(0)?,row.get(1)?)),
-    )?;
-    if nested {
-        root.push_str(&format!("/epoch-{}", e.epoch));
-    }
-    if pair.state != r2::InventoryState::ReadyPair
-        || archive.epoch != e.epoch
-        || archive.bytes != e.archive_bytes
-        || archive.path
-            != Path::new(&root)
-                .join(output.to_string())
-                .join(format!("epoch-{}.jet", e.epoch))
-    {
-        return Ok(false);
-    }
-    archive.check_tail(
-        resuming,
-        n,
-        pair.sidecar_sha256
-            .as_deref()
-            .context("missing tail digest")?,
-        pair.archive_length.context("missing tail length")?,
-        if resuming && matches!(archive.receipt.path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
-            Some(landed::saved_batch(c,&archive)?)
-        } else {None},
-    )
-}
-
 mod retirement;
 
 fn close_agave_cache(

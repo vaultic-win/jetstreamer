@@ -55,6 +55,7 @@ impl Fixture {
             offload: None,
             trace_sender: None,
             tip: None,
+            private_tail_obsolete_sha256: None,
             uploader_sha256: sha("uploader"),
             rules_sha256: sha("rules"),
             source_revision: "a".repeat(40),

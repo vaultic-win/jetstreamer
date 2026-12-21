@@ -123,22 +123,26 @@ fn b64(path: &Path) -> String {
     STANDARD.encode(path.as_os_str().as_bytes())
 }
 
-impl Archive {
-    /// A 259 landing alone does not authorize dropping the paired private
-    /// 260. Compare the preserved batch with the independently proven copy.
-    #[cfg(test)]
-    pub(crate) fn covers_tail(&self, epoch: u64, sha: &str, length: u64) -> Result<bool> {
-        self.check_tail(false, epoch, sha, length, None)
-    }
+/// The producer's private member. Its identity must never be inferred from
+/// the published pair, even if both producers landed at the same block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct TailMember {
+    pub epoch: u64,
+    pub sha256: String,
+    pub archive: Identity,
+    pub checksum: Identity,
+    pub updates: u64,
+    pub terminal_slot: u64,
+    pub terminal_blockhash: String,
+}
 
-    pub(crate) fn check_tail(
+impl Archive {
+    pub(crate) fn tail_member(
         &self,
         resuming: bool,
         epoch: u64,
-        sha: &str,
-        length: u64,
         saved: Option<Vec<u8>>,
-    ) -> Result<bool> {
+    ) -> Result<TailMember> {
         let bytes = match saved {
             Some(raw) => {
                 ensure!(
@@ -151,29 +155,51 @@ impl Archive {
         };
         let r: Receipt = serde_json::from_slice(&bytes)?;
         let [first, tail] = r.outcome.members.as_slice() else {
-            return Ok(false);
+            anyhow::bail!("expected exactly two private batch outputs");
         };
-        if (self.epoch, epoch) != (259, 260)
-            || r.schema != "jetstreamer-root-cohort-publication-receipt-v2"
-            || r.transaction_id != self.transaction_id
-            || r.manifest_fingerprint != self.manifest_fingerprint
-            || r.epochs != [self.epoch, epoch]
-            || r.outcome.kind != "committed"
-            || first.epoch != self.epoch
-            || first.committed_archive != self.identity
-            || first.archive_sha256 != self.sha256
-            || tail.epoch != epoch
-            || tail.archive_sha256 != sha
-            || tail.committed_archive.length != length
-        {
-            return Ok(false);
-        }
-        // An interrupted removal may have already unlinked the sidecar.
-        // Recovery instead verifies the whole frozen manifest and its exact remainder.
+        let [left, right] = r.root_checkpoint_gate.members.as_slice() else {
+            anyhow::bail!("missing private batch checkpoints");
+        };
+        ensure!(
+            (self.epoch, epoch) == (259, 260)
+                && r.schema == "jetstreamer-root-cohort-publication-receipt-v2"
+                && r.transaction_id == self.transaction_id
+                && r.manifest_fingerprint == self.manifest_fingerprint
+                && r.epochs == [self.epoch, epoch]
+                && r.outcome.kind == "committed"
+                && first.epoch == self.epoch
+                && first.committed_archive == self.identity
+                && first.archive_sha256 == self.sha256
+                && tail.epoch == epoch
+                && files::sha(&tail.archive_sha256)
+                && tail.committed_archive.length > 0
+                && left.epoch == self.epoch
+                && right.epoch == epoch
+                && left.terminal == right.bootstrap
+                && left.terminal.slot == self.terminal_slot
+                && bs58::encode(left.terminal.last_blockhash).into_string()
+                    == self.terminal_blockhash
+                && right.terminal.slot_complete
+                && right.terminal.slot / SLOTS == epoch,
+            "private batch does not match the committed producer and checkpoints"
+        );
+        // After intent the frozen manifest covers the exact remainder.
         if !resuming {
             r.check_pairs(self.path.parent().context("missing private output")?)?;
         }
-        Ok(true)
+        Ok(TailMember {
+            epoch,
+            sha256: tail.archive_sha256.clone(),
+            archive: tail.committed_archive.clone(),
+            checksum: tail.committed_checksum.clone(),
+            updates: right
+                .terminal
+                .next_write_version
+                .checked_sub(right.bootstrap.next_write_version)
+                .context("private write version regressed")?,
+            terminal_slot: right.terminal.slot,
+            terminal_blockhash: bs58::encode(right.terminal.last_blockhash).into_string(),
+        })
     }
 }
 

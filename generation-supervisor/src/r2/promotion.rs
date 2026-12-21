@@ -949,7 +949,7 @@ impl LiveR2 {
 }
 
 #[cfg(test)]
-pub(crate) use tests::test_landing;
+pub(crate) use tests::{test_landing, test_peer_landing};
 
 #[cfg(test)]
 mod tests {
@@ -960,9 +960,19 @@ mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
 
-    // The first slot is skipped. Capture the two neighboring finalized links
-    // separately from the reader expectation, just as the coordinator sees them.
-    fn finalized_links(root: &Path, first: u64, last: u64) -> Result<Vec<Bound>> {
+    // Standalone fixtures skip the first slot. Linked peers produce every slot
+    // so each terminal and successor also match the next parent and first block.
+    fn finalized_links(
+        root: &Path,
+        first: u64,
+        last: u64,
+        linked: bool,
+    ) -> Result<(u64, String, Vec<Bound>)> {
+        let (parent, parent_key, opening, terminal_height) = if linked {
+            (first - 1, 4u8, first, last)
+        } else {
+            (first - 2, 1u8, first + 1, last - 2)
+        };
         let mut refs = Vec::new();
         let mut capture = |name: &str, method: &str, params: Value, result: Value| -> Result<()> {
             let id = refs.len() + 1;
@@ -988,7 +998,7 @@ mod tests {
             "first-block-census",
             "getBlocks",
             json!([first,first+1023,{"commitment":"finalized"}]),
-            json!((first + 1..=first + 1023).collect::<Vec<_>>()),
+            json!((opening..=first + 1023).collect::<Vec<_>>()),
         )?;
         capture(
             "terminal-block-census",
@@ -997,10 +1007,10 @@ mod tests {
             json!((last - 1023..=last + 1024).collect::<Vec<_>>()),
         )?;
         for (name, slot, parent, height, key) in [
-            ("parent-block", first - 2, first - 3, first - 2, 1u8),
-            ("first-block", first + 1, first - 2, first - 1, 2),
-            ("terminal-block", last, last - 1, last - 2, 4),
-            ("successor-block", last + 1, last, last - 1, 5),
+            ("parent-block", parent, parent - 1, parent, parent_key),
+            ("first-block", opening, parent, parent + 1, parent_key + 1),
+            ("terminal-block", last, last - 1, terminal_height, 4),
+            ("successor-block", last + 1, last, terminal_height + 1, 5),
         ] {
             capture(
                 name,
@@ -1013,17 +1023,25 @@ mod tests {
                 }),
             )?;
         }
-        Ok(refs)
+        Ok((parent, bs58::encode([parent_key; 32]).into_string(), refs))
     }
 
     fn fixture(root: &Path) -> Result<(Delivery, Pair)> {
         let directory = root.join("output");
         fs::create_dir(&directory)?;
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
-        fixture_in(root, directory, 227)
+        fixture_in(root, directory, 227, b"example bytes")
     }
 
-    fn fixture_in(root: &Path, directory: PathBuf, epoch: u64) -> Result<(Delivery, Pair)> {
+    fn fixture_in(
+        root: &Path,
+        directory: PathBuf,
+        epoch: u64,
+        bytes: &[u8],
+    ) -> Result<(Delivery, Pair)> {
+        ensure!((1..=64 << 20).contains(&bytes.len()), "expected one part");
+        let linked = (259..=261).contains(&epoch);
+        let skipped = u64::from(!linked);
         let first = epoch * SLOTS;
         let last = first + SLOTS - 1;
         let receipt_directory = root.join("receipts");
@@ -1033,7 +1051,6 @@ mod tests {
             fs::create_dir(d)?;
             fs::set_permissions(d, fs::Permissions::from_mode(0o700))?;
         }
-        let bytes = b"example bytes";
         let sha = digest(bytes);
         let tag = format!("{:x}-1", Md5::digest(Md5::digest(bytes)));
         let composite = STANDARD.encode(Sha256::digest(Sha256::digest(bytes)));
@@ -1074,10 +1091,8 @@ mod tests {
                 "cargo_features":[],"rustc_flags":[],"minimum_thread_stack_bytes":null
             }),
         )?;
-        let parent_hash = bs58::encode([1; 32]).into_string();
+        let (parent, parent_hash, refs) = finalized_links(root, first, last, linked)?;
         let terminal_hash = bs58::encode([4; 32]).into_string();
-        let parent = first - 2;
-        let refs = finalized_links(root, first, last)?;
         let boundary = writer(
             root,
             "boundary.json",
@@ -1092,7 +1107,7 @@ mod tests {
             "plan.json",
             json!({"schema":"horizon-current-reader-plan-v1","reader_commit":revision,
             "origin_url":"git@example.invalid:owner/test.git","repository":root,"threads":4,
-            "minimum_free_bytes":100,"maximum_archive_bytes":1000,"pipeline":pipeline,"full_verifier":full,"qualification":q,
+            "minimum_free_bytes":100,"maximum_archive_bytes":bytes.len().max(1000),"pipeline":pipeline,"full_verifier":full,"qualification":q,
             "epoch_expectations":{(epoch.to_string()):boundary},"scratch_directory":scratch}),
         )?;
         let inventory = writer(
@@ -1123,7 +1138,7 @@ mod tests {
             let report = json!({"schema":"jetstreamer-horizon-plugin-playback-v1","expected_first_slot":first,
                 "expected_last_slot":last,"source":source,"invocation":argv,"full_epoch_verified":true,
                 "report":{"epoch":epoch,"worker_count":4,"first_slot":first,"last_slot":last,"slots":SLOTS,
-                "blocks":SLOTS-1,"skipped":1,"entries":10,"transactions":11,"transaction_updates":12,"orphan_updates":0,
+                "blocks":SLOTS-skipped,"skipped":skipped,"entries":10,"transactions":11,"transaction_updates":12,"orphan_updates":0,
                 "epoch_updates":3,"account_data_bytes":5,"stream_digest":vec![7;32]}});
             let reference = writer(&reports, &filename, report.clone())?;
             Ok(
@@ -1184,12 +1199,21 @@ mod tests {
         ))
     }
     pub(crate) fn test_landing(base: &Path, output: &Path) -> Result<Value> {
-        let root = base.join("landing-296");
+        test_peer_landing(base, output, 296, b"example bytes")
+    }
+
+    pub(crate) fn test_peer_landing(
+        base: &Path,
+        output: &Path,
+        epoch: u64,
+        bytes: &[u8],
+    ) -> Result<Value> {
+        let root = base.join(format!("landing-{epoch}"));
         fs::create_dir_all(&root)?;
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
-        let (_, proof, _) = assemble(fixture_in(&root, output.to_owned(), 296)?)?;
+        let (_, proof, _) = assemble(fixture_in(&root, output.to_owned(), epoch, bytes)?)?;
         let proof = json!(proof);
-        checked_boundary(&proof, 296)?;
+        checked_boundary(&proof, epoch)?;
         Ok(proof)
     }
 

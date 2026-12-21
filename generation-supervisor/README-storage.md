@@ -258,13 +258,35 @@ The registry retains the `Worktree` kind for compatibility. Older enrolled linke
 
 ### Local cleanup after delivery
 
-Once the supervisor has recorded a verified landing and cleared its owned status, the first available storage turn goes to the local archive before new admissions. The controller keeps polling existing workers during the disk scan. It uses the durable landing and output registration to resume cleanup after a restart. No capacity threshold or scheduled inventory is required.
+Once the supervisor has recorded a verified landing and cleared its owned status, the first available storage turn goes to the local archive before new admissions. The controller keeps polling existing workers during the disk scan. It uses the durable landing and output registration to resume cleanup after a restart. This scheduling priority applies regardless of available capacity.
 
-The controller rechecks whole-object R2 readback, full verification and matching local and remote plugin playback. It proves each adjacent boundary from the reader's pinned finalized block census and linked headers, including skipped slots, or from two verified deliveries. An unresolved link holds the output. Epoch 259 also has a private epoch 260 in its output tree. Releasing that tree requires an independently delivered, identical 260 and both of its boundary proofs.
+The controller rechecks whole-object R2 readback, full verification and matching local and remote plugin playback. It proves each adjacent boundary from the reader's pinned finalized block census and linked headers, including skipped slots, or from two verified deliveries. An unresolved link holds the output.
 
 Under the storage and local mutation locks, the controller checks the producer inode, hashes the archive and checksum, and makes a fresh authenticated R2 observation for the same epoch. That observation leaves the campaign inventory timestamp unchanged. It checks for other consumers and journals the intent before removing the sidecar, archive, and recognized local replay inputs. Removal ends with a synced parent and confirmed absence. Recovery rechecks the remaining files and remote evidence. A blocker appears under storage and is retried after a minute while execution remains authorized. An imported ready pair alone never enrolls a local file for deletion.
 
 A controller crash can leave a partial receipt or status write in a guardian directory. Once delivery and status retirement are confirmed, cleanup compares the temporary file with the corresponding committed evidence. Its bytes must match a prefix of a drain receipt, the producer batch, or an archived status operation ID for that epoch. The cleanup manifest keeps the inode and digest across restarts. A live `status-pending` barrier, a replaced inode or an unknown file still blocks removal.
+
+### Retire the private epoch 260 copy
+
+Epoch 259 shares its registered output directory with a verification-only copy of 260. Once 259 has landed and its status has cleared, inspect the cohort on the producer host.
+
+```sh
+generation-supervisor --state /srv/campaign/state explain-private-tail --epoch 259
+```
+
+This read-only command compares the committed batch with saved authenticated inventory and delivery evidence. It makes no R2 requests and grants no publication or removal rights. Read `assessment.blockers` even when `assessment.comparison` reports a match. Missing registration or inconsistent evidence can stop the command before it prints a report.
+
+Both cleanup routes require complete archive and status inventories with the same timestamp, less than 30 minutes old. Epochs 259, 260 and 261 must have verified archive and marker pairs at the same destination. Holds, active claims, outstanding status writes, status failures or a visible status object block retirement. Keep [earlier delivery proofs enrolled](README-replay.md#private-verification-in-epoch-260). The controller checks the terminal slot and blockhash against the successor's parent at both 259/260 and 260/261. The private terminal must also match the 260/261 boundary.
+
+| `assessment.comparison` | Action |
+| --- | --- |
+| `no_ready_pair` | Await independent delivery of 260. Reconcile an archive without a marker with its owner. Preserve disputed keys. Never upload the private copy. |
+| `identical` | Length and SHA-256 match. The normal collector can retire the directory automatically once all checks pass. Omit the obsolete-copy approval. |
+| `different` | Preserve both versions pending review. The private increase in `next_write_version` must equal the sum of transaction, orphan and epoch updates from the original verified playback of 260. Missing or conflicting counts block review. |
+
+For a difference, preserve both copies if `assessment.obsolete_review` is null. Otherwise have the owner review that record. Equal counts and boundaries do not prove identical contents. Approve disposal only if the exact private bytes are no longer needed. The [review digest in the owner release](README-replay.md#private-verification-in-epoch-260) binds the campaign, attempt, output, producer, private member, deliveries and boundaries. The collector records `Obsolete` for this case. Keep the reviewed record and approval with the release audit, since normal landing compaction removes the temporary storage journal. The approval grants no recovery claim, ownership of 260 or remote changes.
+
+The executing collector rechecks the local manifest, consumers, current release and all three R2 pairs and statuses. After interruption, retry only through the controller with the same disposition and fresh authority. Cached hashes apply only to the unchanged remainder of the recorded removal. Inspect `gate:retirement:259` for a refusal.
 
 ## Import held JET files
 

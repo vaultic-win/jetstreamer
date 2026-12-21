@@ -119,10 +119,18 @@ fn retained_receipt_rechecks_both_outputs_but_returns_only_259() -> Result<()> {
     p.revalidate_archive(&archive)?;
     let digest = files::digest(b"archive 260");
     let size = b"archive 260".len() as u64;
-    assert!(archive.covers_tail(260, &digest, size)?);
-    assert!(!archive.covers_tail(259, &digest, size)?);
-    assert!(!archive.covers_tail(260, &archive.sha256, size)?);
-    assert!(!archive.covers_tail(260, &digest, size + 1)?);
+    let member = archive.tail_member(false, 260, None)?;
+    assert_eq!(member.sha256, digest);
+    assert_eq!(member.archive.length, size);
+    assert!(archive.tail_member(false, 259, None).is_err());
+    let saved = archive.receipt.read()?;
+    assert!(
+        archive
+            .tail_member(false, 260, Some(saved.clone()))
+            .is_err()
+    );
+    assert!(archive.tail_member(true, 260, Some(vec![])).is_err());
+    assert_eq!(archive.tail_member(true, 260, Some(saved))?, member);
     let mut promoted_tail = archive.clone();
     promoted_tail.epoch = 260;
     promoted_tail.path = p.output_dir().join("epoch-260.jet");
