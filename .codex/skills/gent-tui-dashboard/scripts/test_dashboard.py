@@ -1,0 +1,111 @@
+"""Local regression checks. No live processes or network."""
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+
+def local(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+r = local('render')
+capture = local('capture')
+
+
+def header(label):
+    return '╭─ ' + label + ' ' + '─' * 6 + '╮'
+
+
+def table_row(*values):
+    return '│   ' + '  '.join(values) + ' │'
+
+
+def example():
+    left = [header('1000–1122  EXECUTE'), '│ 0/123 verified   123 missing │',
+            '│ ───────  0.0% │', '╰──╯', header('Projected finish'),
+            '│ 12 │ ▁▂▃█ │', '│  0 │ ▂▃██ │', '╰──╯']
+    right = [header('Disk used · 37.3%'), '│ ■ Coordinator 1GB │', '│ █▓▒ │',
+             '│ Coordinator breakdown │', '│ JET files ━── 2GB 33.3% │', '│ │', '│ │', '╰──╯']
+    top = ['1000–tip · Mainnet', 'Route execution enabled']
+    top.extend(a.ljust(52) + b for a, b in zip(left, right))
+    top.extend(['Host  4s / 1m', '1 Lanes  2 Entire plan  3 Storage  4 Repairs  5 Forecast history'])
+    return [top + [header(f'{v} · 0'), '│ Epoch  State │', '│ No work │', '╰──╯', ' 0/0']
+            for v in r.VIEWS]
+
+
+class Tests(unittest.TestCase):
+    def test_tabs_and_freshness(self):
+        for age in (30, 900, 901, None):
+            html = r.render(example(), dict(generation=9, captured=10000, disk_age=age))
+            self.assertEqual(html.count('<main '), 5)
+            self.assertIn('<svg', html)
+            self.assertIn('0/123 verified', html)
+            self.assertEqual('37.3%' in html, age in (30, 900))
+            self.assertNotIn('<script', html)
+
+    def test_data(self):
+        self.assertEqual(r.safe('sender <a> & hash'), 'sender &lt;a&gt; &amp; hash')
+        for secret in ('https://test', 'access_key=value', 'Bearer example', '/home/example'):
+            self.assertEqual(r.safe(secret), '—')
+        self.assertEqual(r.safe('dev-temp06 PID 123'), 'dev-temp06 PID 123')
+        self.assertEqual(r.safe('a'*64), 'a'*64)
+
+    def test_progress(self):
+        label = '15.7GB / 108.3GB read  dev-temp06  PID 123'
+        self.assertEqual(r.progress(label), ' '.join(label.split()))
+        text = r.progress('━━──  42.1%  host  PID 123')
+        self.assertIn('width:42.10%', text)
+        self.assertIn('host PID 123', text)
+
+    def test_lanes(self):
+        for ratio in ('CAR:JET', 'JET:CAR'):
+            fields = f'Epoch State Stage Elapsed ETA Disk RAM Snapshot .car .jet {ratio} Anon File TPS Slots/s Progress'
+            names = fields.split()
+            values = '1000 Run Generate 1d — 2GB 1GB 15GB 20GB 2GB 0.1x 1GB 2GB 79 1.3 15.5%'.split()
+            html = r.lanes(table_row(*(c.ljust(10) for c in names)),
+                           [table_row(*(v.ljust(10) for v in values)),
+                            '│ ─ Waiting & repair ─── │', '│   1001  Wait │'])
+            for field in (ratio, '15.5%', 'Waiting &amp; repair', '1001'):
+                self.assertIn(field, html)
+
+    def test_history_and_card_size(self):
+        frames = example()
+        cols = ['Rev', 'Measured', 'Finish', 'Change', 'P10', 'P90', 'Constraint']
+        def row(*cells):
+            return table_row(*(s.ljust(24) for s in cells))
+        rows = [row(str(i), 'Dec 22 1:00 PM EST', '2027-01-10 2:00 AM EST', '4m later',
+                    '2027-01-09 3:00 AM EST', '2027-01-16 4:00 PM EST', 'RAM')
+                for i in range(700, 0, -1)]
+        frames[4][-4:] = [row(*cols), *rows, '╰──╯', ' 1/700']
+        html = r.render(frames, dict(generation=9, captured=1, disk_age=1))
+        self.assertIn('13:00', html)
+        self.assertIn('P90 2027-01-16 EST', html)
+        self.assertIn('16:00', html)
+        self.assertIn('Constraint · RAM', html)
+        self.assertLessEqual(len(html.encode()), r.LIMIT)
+        frames[4][-3:-2] = [row('1', '—', '—', '—', '—', '—', 'Disk')]
+        html = r.render(frames, dict(generation=9, captured=1, disk_age=1))
+        self.assertIn('Showing ', html)
+        self.assertIn('of 700 rows', html)
+
+    def test_capture_only_sends_tab_numbers(self):
+        actions = []
+        def call(args, **kw):
+            actions.append(args)
+            if 'capture-pane' in args:
+                tab = int(actions[-2][-1])
+                return capture.subprocess.CompletedProcess(args, 0, '\n'.join(example()[tab-1]))
+            return capture.subprocess.CompletedProcess(args, 0, '')
+        with patch.object(capture.subprocess, 'run', call), patch.object(capture.time, 'sleep'):
+            self.assertEqual(len(capture.views(Path('/test'), Path('/data'))), 5)
+        self.assertEqual([a[-1] for a in actions if 'send-keys' in a], list('23451'))
+        self.assertTrue(all('-S' in a and a[4] == actions[0][4] for a in actions))
+        self.assertIn('kill-session', actions[-1])
+
+
+if __name__ == '__main__':
+    unittest.main()

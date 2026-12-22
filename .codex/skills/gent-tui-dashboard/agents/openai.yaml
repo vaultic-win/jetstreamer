@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gent TUI Dashboard"
+  short_description: "Mirror the generation supervisor TUI in Gent"
+  default_prompt: "Use $gent-tui-dashboard to refresh this host’s generation-supervisor board from a current TUI capture."
