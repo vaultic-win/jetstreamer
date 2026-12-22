@@ -27,77 +27,150 @@ def safe(s):
 
 def bar(parts, big=False):
     segments = ''.join(f'<i class="{c}" style="width:{min(100, max(0, p)):.2f}%"></i>'
-                       for c, p in parts)
-    return f'<div class="bar{" big" if big else ""}" aria-hidden="true">{segments}</div>'
+                       for c, p in parts if p)
+    return f'<div class="bar{" track" if big else ""}" aria-hidden="true">{segments}</div>'
 
 
-def flex(s, colors=''):
-    bits = re.split(r' {2,}', s.strip())
-    cells = ''.join(f'<span class="{c}">{safe(v)}</span>'
-                    for c, v in zip(colors.ljust(len(bits)).replace(' ', '_'), bits))
-    return f'<div class="flex">{cells}</div>'
+def match(pattern, text, default='—'):
+    m = re.search(pattern, text)
+    return m[1] if m else default
 
 
-def plot(rows):
-    """Reproduce TUI histogram bins. No interpolation of forecast times."""
-    cols = [s.split('│', 1)[1] for s in rows]
-    heights = [sum(GLYPHS.index(g) for g in column) for column in zip(*cols)]
+def dot(c):
+    return f'<i class="dot {c}"></i>'
+
+
+def more(label, text):
+    return f'<details class="dim"><summary>{safe(label)}</summary>{safe(text)}</details>'
+
+
+def chart(rows):
+    heights = [sum(GLYPHS.index(g) for g in col)
+               for col in zip(*(s.split('│', 1)[1] for s in rows))]
+    while len(heights) > 1 and heights[-1] == 0:
+        heights.pop()
     height = len(rows) * 8
-    line = 'M0 ' + str(height) + ''.join(f'V{height-h}h1' for h in heights)
-    line += f'V{height}Z'
-    y = safe(rows[0].split('│')[0])
-    return (f'<div class="chart b"><aside>{y}<span>0</span></aside>'
+    path = 'M0 ' + str(height) + ''.join(f'V{height-h}h1' for h in heights)
+    top = safe(rows[0].split('│')[0])
+    return (f'<div class="chart"><aside>{top}<span>0</span></aside>'
             f'<svg viewBox="0 0 {len(heights)} {height}" preserveAspectRatio="none" '
-            f'aria-label="Projected deliveries from 0 to {y}" role="img">'
-            f'<path d="{line}" fill="currentColor" fill-opacity=".72"/></svg></div>')
+            f'role="img" aria-label="Projected deliveries from 0 to {top}">'
+            '<defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".32"/>'
+            '<stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>'
+            f'<path d="{path}V{height}H0Z" fill="url(#fill)"/>'
+            f'<path d="{path}" fill="none" vector-effect="non-scaling-stroke" stroke="currentColor" '
+            'stroke-linejoin="round" stroke-width="2"/></svg></div>')
+
+
+def short_date(value):
+    try:
+        return dt.date.fromisoformat(value).strftime('%b %-d')
+    except ValueError:
+        return value
 
 
 def forecast(block):
-    html = '<fieldset><legend>' + safe(norm(block[0])) + '</legend>'
-    chart = []
+    raw = ' '.join(norm(s) for s in block)
+    dates = dict(re.findall(r'P(10|50|90) (\d{4}-\d\d-\d\d [\d:]+ [AP]M [A-Z]+)', raw))
+    tag = 'Conditional' if 'conditional' in raw else 'Projection'
+    html = ('<div class="sep row"><h2>Projected finish</h2>'
+            f'<span class="count">{tag}</span></div>')
+    if '50' in dates:
+        day, clock = dates['50'].split(' ', 1)
+        html += f'<div class="big">{short_date(day)}, {day[:4]} <small>{clock} · P50</small></div>'
+    else:
+        html += f'<p>{safe(norm(block[0]))}</p>'
+    series, ticks, note = [], [], []
     for line in block[1:]:
         s = line[1:-1].strip()
         if '│' in s and set(s.split('│', 1)[1]) <= set(GLYPHS):
-            chart.append(line[1:-1])
-            continue
-        if chart:
-            html += plot(chart)
-            chart = []
-        if s.startswith('Date '):
-            html += '<div class="axis">' + flex(s) + '</div>'
+            series.append(line[1:-1])
+        elif s.startswith('Date '):
+            ticks = s.split()[1:]
         elif s:
-            html += flex(s)
-    if chart:
-        html += plot(chart)
-    return html + '</fieldset>'
+            note.append(norm(s))
+    if series:
+        html += chart(series)
+        html += '<div class="row axis">' + ''.join(f'<span>{safe(short_date(t))}</span>' for t in ticks) + '</div>'
+    milestones = re.findall(r'([A-Z][a-z]{2} \d+|\d{4}-\d{2}-\d{2}) \+(\d+)', raw)
+    if milestones:
+        html += '<div class="periods">' + ''.join(
+            f'<div><small>To {short_date(day)}</small><b>+{amount}</b></div>'
+            for day, amount in milestones) + '</div>'
+    if note:
+        label = (' · '.join('P'+k+' '+short_date(dates[k][:10]) for k in ('10','90') if k in dates)
+                 or 'Forecast details')
+        html += more(label, ' · '.join([f'P{k} {v}' for k, v in dates.items() if k!='50'] + note))
+    return html
 
 
 def disk(block):
-    html = '<fieldset><legend>' + safe(norm(block[0])) + '</legend>'
+    title = norm(block[0])
+    raw = ' '.join(norm(s) for s in block)
+    used = match(r'Disk used · ([\d.]+%)', title)
+    capacity = match(r'Usable (\S+)', raw)
+    age = match(r'As of ([\d:]+ [AP]M \w+)', raw)
+    html = ('<div class="card"><div class="row"><h2>Disk usage</h2>'
+            f'<small>{safe(capacity)} usable · {safe(age)}</small></div>')
+    totals = re.findall(r'(Coordinator|Other|Free) (\S+) (<?[\d.]+%)', raw)
+    if len(totals) == 3:
+        stops, labels, pos = [], [], 0
+        for (name, amount, pct), color in zip(totals, 'bcg'):
+            old = pos
+            pos += float(pct.strip('<%'))
+            stops.append(f'var(--{color}) {old:.1f}% {pos:.1f}%')
+            labels.append(f'<div class="leg"><span>{dot(color)}{name}</span><b>{safe(amount)}</b><small>{pct}</small></div>')
+        html += (f'<div class="usage"><div class="ring" style="background:conic-gradient({",".join(stops)})">'
+                 f'<div><b class="big">{safe(used)}</b><small>used</small></div></div>'
+                 f'<div>{"".join(labels)}</div></div>')
+    else:
+        html += f'<p>{safe(title)}</p>'
     colors = iter('bacgyb')
-    for line in block[1:-1]:
+    html += '<h3 class="sep">Coordinator breakdown</h3>'
+    for line in block:
         s = line[1:-1].strip()
-        if not s:
+        if not re.search('[━─]{2}', s) or s.startswith('─') or s.startswith('━'):
             continue
-        if set(s) <= set('█▓▒ '):
-            html += bar([(c, 100*s.count(k)/len(s)) for c, k in zip('byg', '█▓▒')], True)
-        elif re.search('[━─]{2}', s):
-            label, amount = re.split('[━─]+', s, maxsplit=1)
-            pct = re.search(r'([\d.]+)%', amount)
-            track = bar([(next(colors, 'a'), float(pct[1]))]) if pct else ''
-            html += (f'<div class="m"><span>{safe(label)}</span>{track}'
-                     f'<span>{safe(amount)}</span></div>')
-        elif s[0] in '■▓█▒':
-            parts = re.split('[■▓█▒]', s)[1:]
-            html += '<div class="flex">'
-            for p in parts:
-                c = {'Coordinator': 'b', 'Other': 'y', 'Free': 'g', 'Growth': 'b',
-                     'Safety': 'y', 'Available': 'g'}.get(p.split()[0], 'dim')
-                html += f'<span class="{c}">■ {safe(p)}</span>'
-            html += '</div>'
-        else:
-            html += f'<div class="dim">{safe(s)}</div>'
-    return html + '</fieldset>'
+        label, amount = re.split('[━─]+', s, maxsplit=1)
+        parts = amount.split()
+        if len(parts) != 2 or not parts[1].endswith('%'):
+            continue
+        track = bar([(next(colors, 'a'), float(parts[1].strip('<%')))])
+        html += (f'<div class="part"><span>{safe(label)}</span>{track}'
+                 f'<b>{safe(parts[0])}</b><small>{safe(parts[1])}</small></div>')
+    reserve = match(r'(Reserved \S+ \([^)]+\))', raw, '')
+    if reserve:
+        html += f'<div class="row sep"><h3>Free space</h3><small>{safe(reserve)}</small></div>'
+        for line in reversed(block):
+            s = line[1:-1].strip()
+            if s and set(s) <= set('█▓▒ '):
+                html += bar([(c, 100*s.count(k)/len(s)) for c, k in zip('byg', '█▓▒')], True)
+                break
+        html += '<div class="row dim">'
+        for name, c in zip(('Growth', 'Safety', 'Available'), 'byg'):
+            amount = match(name + r' (\S+)', raw)
+            html += f'<span>{dot(c)}{name} {safe(amount)}</span>'
+        html += '</div>'
+    return html + '</div>'
+
+
+def resources(lines):
+    full = ' '.join(norm(s) for s in lines)
+    cpu = match(r'CPU ([\d.]+%)', full)
+    ram = match(r'RAM ([\d.]+%)', full)
+    slots = match(r'Forecast (\d+) slot', full)
+    n = match(r'(\d+) active', full)
+    html = '<div class="strip">'
+    for name, value, caption, color in [
+        ('CPU', cpu, match(r'Host (.*?) CPU', full), 'b'),
+        ('RAM', ram, match(r'RAM [\d.]+% (\S+ / \S+)', full), 'c'),
+        ('Active lanes', n + ' / ' + slots, 'Target ' + match(r'Target (\d+)', full), 'a'),
+        ('After reserves', match(r'(\S+) after reserves', full), 'Disk available', 'g')]:
+        html += f'<div><small>{name}</small><b class="big">{safe(value)}</b> <small>{safe(caption)}</small>'
+        if value.endswith('%'):
+            html += bar([(color, float(value[:-1]))])
+        html += '</div>'
+    return html + '</div>' + more('Host, queue and route', full)
 
 
 def overview(lines, disk_current):
@@ -106,55 +179,80 @@ def overview(lines, disk_current):
     end = next(i for i, s in enumerate(lines) if s.startswith('╰') and s.count('╰') == 2)
     left = [s[:x].rstrip() for s in lines[start:end+1]]
     right = [s[x:] for s in lines[start:end+1]]
-    split = next(i for i, s in enumerate(left[1:], 1) if s.startswith("╭"))
-    head = ''.join(f'<header>{safe(s)}</header>' for s in lines[:start] if s.strip())
-    items = ['<div class="top"><div><fieldset><legend>', safe(norm(left[0])), '</legend>']
-    for line in left[1:]:
-        if line.startswith('╰'):
-            break
-        s = line[1:-1].strip()
-        if re.match('^[━─]', s):
-            pct = re.search(r'([\d.]+)%', s)
-            if pct:
-                items += ['<div class="m">', bar([('g', float(pct[1]))], True), pct[0], '</div>']
-        elif 'verified' in s:
-            items += ['<div class="stats">', flex(s, 'gyr'), '</div>']
-        elif s:
-            items.append(flex(s))
-    items += ['</fieldset>', forecast(left[split:-1]), '</div>',
-              disk(right) if disk_current else '<fieldset>Disk · current scan unavailable</fieldset>',
-              '</div><section>']
-    for line in lines[end+1:]:
-        if line.strip():
-            items.append(flex(line, 'a'))
-    return head + ''.join(items) + '</section>'
+    split = next(i for i, s in enumerate(left[1:], 1) if s.startswith('╭'))
+    top = ' '.join(norm(s) for s in left[:split])
+    page, route = [], ''
+    for s in lines[:start]:
+        if s.strip().startswith('Route'):
+            route = norm(s)[5:]
+        elif s.strip():
+            page.append(f'<header>{safe(s)}</header>')
+    region, _, status = norm(left[0]).partition(' ')
+    page.append(f'<div class="top"><div class="card"><div class="row"><h2>Epochs {safe(region)}</h2>')
+    badge = 'pill' if status == 'EXECUTE' else 'count y'
+    page.append(f'<span class="{badge}">{safe(status.title())}</span></div>')
+    counts = re.search(r'(\d+)/(\d+) verified', top)
+    if counts:
+        verified, total = counts.groups()
+        pct = match(r'([\d.]+)%', top, '0')
+        page.append(f'<div class="row"><div class="hero">{verified}<span> / {total} verified</span></div>'
+                    f'<b class="big a">{pct}%</b></div>')
+        page.append(bar([('a', float(pct))], True))
+        bits = re.findall(r'\d+ (?:missing|unresolved|new landings?|left)\b', top)
+        for_color = {'missing': 'y', 'unresolved': 'r'}
+        page.append('<div class="row">' + ''.join(
+            f'<span>{dot(for_color.get(v.split()[-1], "a"))}{v}</span>' for v in bits) + '</div>')
+    else:
+        page.append(f'<p>{safe(norm(left[1]))}</p>')
+    extra = ' '.join(norm(s) for s in left[1:split] if 'Owners' in s or 'R2' in s or 'stale' in s)
+    page.append(f'<small>{safe(extra)}</small>')
+    page += [forecast(left[split:-1]), '</div>', disk(right) if disk_current else
+             '<div class="card">Disk · current scan unavailable</div>', '</div>', resources(lines[end+1:] + [route])]
+    return ''.join(page)
 
 
-def progress(text):
-    text = text.strip().lstrip('━─ ')
-    m = re.match(r'(~?([\d.]+)%)', text)
-    if m:
-        line = '<div class="m">' + bar([('a', float(m[2]))]) + m[1] + '</div>'
-        return line + '<small>' + safe(text[m.end():]) + '</small>'
-    # Only the TUI's measured portion. Never infer a replay % from snapshot bytes.
-    return safe(text)
 
-
-def table(cols, rows, live=False):
-    cls = ' class="live"' if live else ''
-    output = [f'<table{cls}><thead><tr>', *('<th>' + safe(c) for c in cols), '</thead><tbody>']
+def lane_table(cols, rows):
+    result = ['<div class="grid head"><b>Epoch</b><b>Stage</b><b>Progress</b><b>ETA</b>'
+              '<b>Disk</b><b>RAM</b><b>TPS</b><b>Slots/s</b></div>']
     for row in rows:
-        total = live and row[0].startswith('Total')
-        output.append('<tr class="total">' if total else '<tr>')
-        for j, val in enumerate(row):
-            if total and 0 < j < 5:
-                continue
-            attr = ' colspan="5"' if total and not j else ''
-            if live:
-                attr += f' data-k="{safe(cols[j])}"'
-            cell = progress(val) if live and j == len(cols)-1 else safe(val)
-            output.append(f'<td{attr}>{cell}')
-    return ''.join(output) + '</tbody></table>'
+        values = [safe(val) for val in row]
+        total = row[0].startswith('Total')
+        if total:
+            result.append(f'<details class="lane total"><summary class="line">{values[0]} · '
+                          f'{values[13]} TPS · {values[14]} slots/s</summary>')
+        else:
+            pct = re.match(r'[━─ ]*(~?([\d.]+)%)', row[-1])
+            if pct:
+                meter = bar([('a', float(pct[2]))]) + f'<b>{pct[1]}</b>'
+            else:
+                meter = safe(re.split(r'  +', row[-1])[0])
+            state = values[1]
+            color = 'a' if state == 'Run' else 'y'
+            result.append('<details class="lane"><summary class="grid">'
+                          f'<b>{dot(color)}{values[0]}</b><span class="b">{values[2]}</span>'
+                          f'<span>{meter}</span>' + ''.join(f'<span>{values[i]}</span>'
+                          for i in (4,5,6,13,14)) + '</summary>')
+        details = ''.join(f'<div><small>{safe(cols[i])}</small>{values[i]}</div>'
+                          for i in range(5 if total else 1, 16) if values[i] and i not in (2,4))
+        result.append(f'<div class="extra">{details}</div></details>')
+    return ''.join(result)
+
+
+
+def filtered(cols, row):
+    allowed = {'Ln': {'Verified'}, 'Kind': {'retired', 'Cleared'}, 'State': {'Reviewed'}}
+    key = cols[0] if cols[0] == 'Ln' else cols[1]
+    return row[2] in allowed.get(key, set())
+
+
+def table(cols, rows):
+    out = ['<table><thead><tr>', *('<th>' + safe(c) for c in cols), '</thead><tbody>']
+    for row in rows:
+        past = filtered(cols, row)
+        out.append('<tr class="past">' if past else '<tr>')
+        out.extend('<td>' + safe(v) for v in row)
+    return ''.join(out) + '</tbody></table>'
 
 
 def lanes(header, lines):
@@ -175,7 +273,7 @@ def lanes(header, lines):
                 rest.append('</details>')
             group = True
             name = re.split(r'─{2,}', s.lstrip('─ '))[0]
-            rest.append(f'<details open><summary>{safe(name)}</summary>')
+            rest.append(f'<details class="group"><summary>{safe(name)}</summary>')
         elif group:
             s = re.sub(r'[─━|]{4,}', ' ', s)
             key, _, detail = s.partition(' ')
@@ -189,7 +287,7 @@ def lanes(header, lines):
             rest.append(f'<div class="line">{safe(s)}</div>')
     if group:
         rest.append('</details>')
-    return (table(cols, active, True) if active else '') + ''.join(rest)
+    return (lane_table(cols, active) if active else '') + ''.join(rest)
 
 
 def compact_history(cols, rows):
@@ -281,8 +379,9 @@ def render(frames, facts):
     for n, name in enumerate(VIEWS, 1):
         title, body, count = view(frames[n-1], n)
         inputs.append(f'<input name="view" id="t{n}" type="radio"{" checked" if n==1 else ""}>')
-        tabs.append(f'<label for="t{n}">{n} {name}</label>')
-        style += (f'#t{n}:checked~nav [for=t{n}]{{color:var(--a);border-color:currentColor}}'
+        size = match(r'(\d+) active', title, str(count)) if n == 1 else count
+        tabs.append(f'<label for="t{n}">{name}<span class="count">{size}</span></label>')
+        style += (f'#t{n}:checked~nav [for=t{n}]{{color:var(--a);background:var(--paper);box-shadow:0 1px 3px #0001}}'
                   f'#t{n}:focus-visible~nav [for=t{n}]{{outline:2px solid var(--b)}}'
                   f'#t{n}:checked~#p{n}{{display:block}}')
         if n == 3 and not disk_current:
@@ -294,7 +393,12 @@ def render(frames, facts):
                     raise ValueError('unknown header')
                 style += (f'@media(max-width:680px){{#p{n} td:nth-child({j}):not(:empty)'
                           f'::before{{content:"{col} "}}}}')
-        panels.append((f'<main id="p{n}"><article><h2>{safe(title)}</h2>', body, count))
+        heading = f'<h2>{safe(title)}</h2>' if n != 1 else ''
+        if 2 <= n <= 4 and isinstance(body, tuple) and any(
+                filtered(body[0], row) for row in body[1]):
+            choice = {2: 'Hide verified', 3: 'Hide cleared and retired', 4: 'Hide reviewed'}[n]
+            heading += f'<input type="checkbox" id="x{n}"><label for="x{n}">{choice}</label>'
+        panels.append((f'<main id="p{n}"><article>{heading}', body, count))
     stamp = dt.datetime.fromtimestamp(facts['captured'], dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
     report = (f'<footer>TUI sample · {stamp} · Generation {facts["generation"]} · '
               'Read only · 30 min cadence</footer>')

@@ -43,7 +43,7 @@ class Tests(unittest.TestCase):
             html = r.render(example(), dict(generation=9, captured=10000, disk_age=age))
             self.assertEqual(html.count('<main '), 5)
             self.assertIn('<svg', html)
-            self.assertIn('0/123 verified', html)
+            self.assertIn('/ 123 verified', html)
             self.assertEqual('37.3%' in html, age in (30, 900))
             self.assertNotIn('<script', html)
 
@@ -56,10 +56,21 @@ class Tests(unittest.TestCase):
 
     def test_progress(self):
         label = '15.7GB / 108.3GB read  dev-temp06  PID 123'
-        self.assertEqual(r.progress(label), ' '.join(label.split()))
-        text = r.progress('━━──  42.1%  host  PID 123')
+        cols = 'Epoch State Stage Elapsed ETA Disk RAM Snapshot .car .jet Ratio Anon File TPS Slots/s Progress'.split()
+        data = ['1000', 'Run', 'Check snapshot'] + ['—']*12
+        html = r.lane_table(cols, [data + [label]])
+        self.assertIn('15.7GB / 108.3GB read', html)
+        self.assertIn('dev-temp06 PID 123', html)
+        self.assertNotIn('width:', html)
+        text = r.lane_table(cols, [data + ['━━──  42.1%  host  PID 123']])
         self.assertIn('width:42.10%', text)
         self.assertIn('host PID 123', text)
+
+    def test_web_filters(self):
+        cols = ['Ln', 'Epoch', 'State']
+        rows = [['01', '201', 'Generate'], ['—', '202', 'Verified']]
+        self.assertEqual(r.table(cols, rows).count('class="past"'), 1)
+        self.assertIn('46.5%', r.disk(['Disk used · 46.5%', 'Coordinator 3TB 30%', 'Other 1TB 16.5%', 'Free 2TB 53.5%']))
 
     def test_lanes(self):
         for ratio in ('CAR:JET', 'JET:CAR'):
