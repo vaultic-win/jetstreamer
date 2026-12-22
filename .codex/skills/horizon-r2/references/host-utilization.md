@@ -1,5 +1,7 @@
 # Horizon host utilization
 
+> For generation-supervisor, use [coordinator tending](coordinator.md) and its live planner. The older host targets, memory estimates and launch procedures below apply only to their original campaigns.
+
 Use this guidance whenever choosing replay concurrency, resuming a host, replacing a completed
 lane, or deciding whether the machine can safely do more work. The user's concurrency policy targets
 90% system-memory utilization; measure verified upload throughput as the useful outcome as well.

@@ -1,5 +1,7 @@
 # Fresh Server and Unsupported Ranges
 
+> For a new generation-supervisor campaign, start with [enrollment and changes](coordinator.md#enrollment-and-changes). Use this historical procedure only for an explicitly assigned legacy workflow.
+
 Use this procedure when a Horizon server has no prior controller state, or when the requested
 epochs touch a slot interval marked unsupported by the checked-in runtime registry.
 

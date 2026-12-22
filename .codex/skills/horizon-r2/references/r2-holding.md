@@ -1,5 +1,7 @@
 # Host-specific R2 scratch / cold holding
 
+> For generation-supervisor scratch, follow [delivery and storage](delivery-and-storage.md#rotate-closed-inputs-through-managed-scratch). This earlier protocol cannot replace the controller's ownership records or transfer journal.
+
 Read the host's recorded R2 holding-prefix authorization before a transfer. Request a mapping
 only for an unmapped host or an unresolved ownership conflict. Use this storage for eligible
 closed files that can be verified and restored onto the replay filesystem.

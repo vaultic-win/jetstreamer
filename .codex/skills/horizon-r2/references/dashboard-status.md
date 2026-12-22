@@ -1,5 +1,7 @@
 # Dashboard status accuracy and cleanup
 
+> For generation-supervisor, follow [public status reconciliation](delivery-and-storage.md#resolve-public-status-failures). Never start a second publisher or apply a legacy status fallback to a managed epoch.
+
 The operator owns the correctness of `epoch-N.epoch-status.json`: these objects feed a live
 dashboard. An object must represent actual in-flight work with an evidence-backed estimate to the
 verified R2 sidecar commit, not a historical attempt, staging plan or promise to retry later.
