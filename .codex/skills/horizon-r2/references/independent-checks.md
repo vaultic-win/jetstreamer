@@ -9,11 +9,11 @@ Use this guide for an authorized audit or an existing job with a specific older 
 3. Set `reader` to the absolute path of the qualified `horizon_pipeline` binary, `epoch` to one integer, `public_origin` to the public base URL, `inventory` to the absolute inventory path and `reports` to an existing fresh private absolute directory. Apply the reader plan's `minimum_thread_stack_bytes` as `RUST_MIN_STACK` to this process when specified. Check CPU and memory fit first.
 
 ```sh
-"$reader" "$epoch:$epoch" "$public_origin" --verify-only --slot-ranges \
+"$reader" "${epoch}:$epoch" "$public_origin" --verify-only --slot-ranges \
   --threads 256 --archive-inventory "$inventory" --verification-report-dir "$reports"
 ```
 
-This reads the public archive directly. Budget decoder memory, network, inventory, logs and reports. No local archive copy is needed. Where supported, add `--max-active-partitions N` to limit simultaneous decoders without changing the partition boundaries. For a contiguous audit use `"$first:$last"` with inventory coverage for every key. Slot-range reports appear after the range succeeds. Use the ordinary per-epoch mode without `--slot-ranges` when progressive receipts are required.
+This reads the public archive directly. Budget decoder memory, network, inventory, logs and reports. No local archive copy is needed. Where supported, add `--max-active-partitions N` to limit simultaneous decoders without changing the partition boundaries. For a contiguous audit use `"${first}:$last"` with inventory coverage for every key. Slot-range reports appear after the range succeeds. Use the ordinary per-epoch mode without `--slot-ranges` when progressive receipts are required.
 
 Require clean exit, plugin finalization, full slot coverage including skips, record counts and stream digest. Bind reports to the invocation, reader and inventory. Recheck the authenticated identity at the end. Compare digests only across identical ranges, modes and worker counts. A successful audit of a staged archive still leaves publication pending. For readiness, verify the corresponding canonical marker separately.
 
@@ -21,7 +21,7 @@ For a failure preserve the first incomplete epoch, exact input identity and earl
 
 ## Resolve an imported job
 
-Match the original launch, invocation, enrolled source, evidence chain and surviving owners first. Use only the relevant historical contract. For exact prior instructions, read `git show "$original_revision:.codex/skills/horizon-r2/SKILL.md"` at the enrolled source revision and compare its digest with the retained receipt. An old command or resource target carries no current authority. Record what remains held and which independent check or explicit handoff can release it.
+Match the original launch, invocation, enrolled source, evidence chain and surviving owners first. Use only the relevant historical contract. For exact prior instructions, read `git show "${original_revision}:.codex/skills/horizon-r2/SKILL.md"` at the enrolled source revision and compare its digest with the retained receipt. An old command or resource target carries no current authority. Record what remains held and which independent check or explicit handoff can release it.
 
 | Historical question | Reference |
 | --- | --- |

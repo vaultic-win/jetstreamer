@@ -1,6 +1,6 @@
 # Tend the existing coordinator
 
-Use this guide for a supervisor-managed campaign. [The coordinator manual](../../../../generation-supervisor/README.md) covers the CLI and TUI. Check the installed build's help and the matching source revision before relying on a newer feature. The deployed controller, enrolled worker, viewer and repair source can have different revisions. When the local checkout predates a linked file, read it at the corresponding revision with `git show "$revision:generation-supervisor/README.md"` or use the matching worktree.
+Use this guide for a supervisor-managed campaign. [The coordinator manual](../../../../generation-supervisor/README.md) covers the CLI and TUI. Check the installed build's help and the matching source revision before relying on a newer feature. The deployed controller, enrolled worker, viewer and repair source can have different revisions. When the local checkout predates a linked file, read it at the corresponding revision with `git show "${revision}:generation-supervisor/README.md"` or use the matching worktree.
 
 ## Start from identity
 
