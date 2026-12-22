@@ -65,6 +65,7 @@ class Tests(unittest.TestCase):
         text = r.lane_table(cols, [data + ['━━──  42.1%  host  PID 123']])
         self.assertIn('width:42.10%', text)
         self.assertIn('host PID 123', text)
+        self.assertNotIn('━━', text)
 
     def test_web_filters(self):
         cols = ['Ln', 'Epoch', 'State']

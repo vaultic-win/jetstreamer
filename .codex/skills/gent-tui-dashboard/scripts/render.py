@@ -170,7 +170,8 @@ def resources(lines):
         if value.endswith('%'):
             html += bar([(color, float(value[:-1]))])
         html += '</div>'
-    return html + '</div>' + more('Host, queue and route', full)
+    return (html + '</div><div class="tools">' + more('Host, queue and route', full)
+            + '<label for="compact"></label></div>')
 
 
 def overview(lines, disk_current):
@@ -181,7 +182,7 @@ def overview(lines, disk_current):
     right = [s[x:] for s in lines[start:end+1]]
     split = next(i for i, s in enumerate(left[1:], 1) if s.startswith('╭'))
     top = ' '.join(norm(s) for s in left[:split])
-    page, route = [], ''
+    page, route = ['<input type="checkbox" id="compact" aria-label="Compact overview">'], ''
     for s in lines[:start]:
         if s.strip().startswith('Route'):
             route = norm(s)[5:]
@@ -204,12 +205,11 @@ def overview(lines, disk_current):
             f'<span>{dot(for_color.get(v.split()[-1], "a"))}{v}</span>' for v in bits) + '</div>')
     else:
         page.append(f'<p>{safe(norm(left[1]))}</p>')
-    extra = ' '.join(norm(s) for s in left[1:split] if 'Owners' in s or 'R2' in s or 'stale' in s)
+    extra = ' · '.join(norm(s).replace(' R2 ', ' · R2 ') for s in left[1:split] if 'Owners' in s or 'R2' in s or 'stale' in s)
     page.append(f'<small>{safe(extra)}</small>')
     page += [forecast(left[split:-1]), '</div>', disk(right) if disk_current else
              '<div class="card">Disk · current scan unavailable</div>', '</div>', resources(lines[end+1:] + [route])]
     return ''.join(page)
-
 
 
 def lane_table(cols, rows):
@@ -217,6 +217,8 @@ def lane_table(cols, rows):
               '<b>Disk</b><b>RAM</b><b>TPS</b><b>Slots/s</b></div>']
     for row in rows:
         values = [safe(val) for val in row]
+        # The details already have a graphical meter in the summary.
+        values[-1] = safe(re.sub(r'[━─]{2,}', ' ', row[-1]))
         total = row[0].startswith('Total')
         if total:
             result.append(f'<details class="lane total"><summary class="line">{values[0]} · '
@@ -237,7 +239,6 @@ def lane_table(cols, rows):
                           for i in range(5 if total else 1, 16) if values[i] and i not in (2,4))
         result.append(f'<div class="extra">{details}</div></details>')
     return ''.join(result)
-
 
 
 def filtered(cols, row):
