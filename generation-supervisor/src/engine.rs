@@ -39,7 +39,7 @@ mod routes;
 mod sizes;
 mod stream;
 mod takeover;
-pub use diagnostic::check_diagnostic_ticket;
+pub use diagnostic::{check_diagnostic_ticket, inspect_restore};
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;
 pub use routes::bind;

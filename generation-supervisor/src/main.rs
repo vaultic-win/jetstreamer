@@ -392,6 +392,19 @@ enum Cmd {
         #[arg(long)]
         sha256: String,
     },
+    /// Verify a drained restore probe and optionally check a proposed retry input set. Read-only.
+    InspectRestore {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long, requires = "replacement_sha256")]
+        replacement: Option<PathBuf>,
+        #[arg(long, requires = "replacement")]
+        replacement_sha256: Option<String>,
+    },
     /// Verify conditional writes on one encrypted disposable object under the exact node prefix.
     ProbeCampaign {
         #[arg(long)]
@@ -799,6 +812,27 @@ fn main() -> Result<()> {
                 )?;
             }
             print(&sender)
+        }
+        Cmd::InspectRestore {
+            config,
+            sha256,
+            ticket,
+            replacement,
+            replacement_sha256,
+        } => {
+            use generation_supervisor::r2::Bound;
+            let db = State::open(&dir, None, false)?;
+            let pin = Bound {
+                path: config,
+                sha256,
+            };
+            let next = replacement
+                .zip(replacement_sha256)
+                .map(|(path, sha256)| Bound { path, sha256 });
+            let snapshot = db.conn.unchecked_transaction()?;
+            let observation = engine::inspect_restore(&db, &pin, &ticket, next.as_ref())?;
+            snapshot.commit()?;
+            print(&observation)
         }
         Cmd::Check {
             config,
@@ -1421,6 +1455,32 @@ mod commands {
             let mut invalid = chain.clone();
             invalid[index][1] = "not-a-sha256";
             assert!(parse(&invalid).is_err(), "invalid {}", chain[index][0]);
+        }
+    }
+
+    #[test]
+    fn inspect_restore_accepts_only_paired_inputs_and_never_execution() {
+        let args = [
+            "gs",
+            "inspect-restore",
+            "--config",
+            "/current",
+            "--sha256",
+            "hash",
+            "--ticket",
+            "ticket",
+        ];
+        let parse = |more: &[&str]| Cli::try_parse_from(args.iter().chain(more.iter()));
+        assert!(parse(&[]).is_ok());
+        assert!(parse(&["--replacement", "/new", "--replacement-sha256", "hash"]).is_ok());
+        for k in [
+            "--replacement",
+            "--replacement-sha256",
+            "--execute",
+            "--resume",
+            "--apply",
+        ] {
+            assert!(parse(&[k, "value"]).is_err());
         }
     }
 

@@ -7,7 +7,10 @@ use storage::policy::REPAIR_SECONDS;
 mod capture;
 pub(crate) mod cleanup;
 mod legacy;
+mod replacement;
+mod review;
 mod target;
+pub use review::inspect_restore;
 pub(super) use target::admit_ticket;
 pub use target::check_diagnostic_ticket;
 
