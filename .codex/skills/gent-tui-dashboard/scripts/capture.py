@@ -19,14 +19,38 @@ class Parser(argparse.ArgumentParser):
         self.exit(2, "Expected --binary ABS_BIN --state ABS_STATE --out ABS_FRESH_PRIVATE_DIR\n")
 
 
+def unresolved(db, intake):
+    """Match View::in_scope and Epoch::delivery_complete. Export no free text."""
+    cases = []
+    for n, inventory, phase, held, idle in db.execute("""
+        SELECT epoch, json_extract(data,'$.inventory'), json_extract(data,'$.phase'),
+               json_extract(data,'$.held'), json_extract(data,'$.operation') IS NULL
+               AND json_extract(data,'$.owner') IS NULL FROM epochs ORDER BY epoch
+    """):
+        if (intake and intake['revision'] and not intake.get('follow_growth')
+                and n not in intake['carry']
+                and not any(lo <= n <= hi for lo, hi in intake['ranges'])):
+            continue
+        if inventory == 'missing' or (not held and idle and (
+                phase == 'landed' or inventory == 'ready-pair' and phase in ('ready_pair', 'reconcile'))):
+            continue
+        if inventory not in ('archive-only', 'sidecar-only', 'invalid-sidecar',
+                             'metadata-mismatch', 'ready-pair'):
+            inventory = 'unknown'
+        cases.append([n, inventory])
+    return cases
+
+
 def snapshot(state):
     # One short snapshot including the WAL. Never hold a reader across tmux waits.
     uri = (state / "state.db").as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+        db.execute("BEGIN")
         rows = dict(db.execute(
             "SELECT k,v FROM settings WHERE k IN "
-            "('generation','controller','owners_checked','disk_inventory_v1')"
+            "('generation','controller','owners_checked','disk_inventory_v1','intake_v1')"
         ))
+        cases = unresolved(db, json.loads(rows.get('intake_v1', 'null')))
     gen = json.loads(rows["generation"])
     ctl = json.loads(rows["controller"])
     owners = json.loads(rows["owners_checked"])
@@ -54,7 +78,7 @@ def snapshot(state):
         finished = disk.get("finished")
         if type(finished) is int and 0 <= now - finished <= 900:
             disk_age = now - finished
-    return ctl, dict(generation=gen, captured=now, owners_age=now - owners[1], disk_age=disk_age)
+    return ctl, dict(generation=gen, captured=now, owners_age=now - owners[1], disk_age=disk_age, unresolved=cases)
 
 
 def views(binary, state):
@@ -96,11 +120,11 @@ def main():
     if not all(p.is_absolute() and ";" not in str(p) for p in vars(args).values()):
         raise ValueError
     os.umask(0o077)
-    before, _ = snapshot(args.state)
+    before, initial = snapshot(args.state)
     args.out.mkdir(mode=0o700)
     frames = views(args.binary, args.state)
     after, facts = snapshot(args.state)
-    if before != after:
+    if before != after or initial['unresolved'] != facts['unresolved']:
         raise ValueError
     files = {f"view-{key}.txt": frame for key, frame in frames.items()}
     files["facts.json"] = json.dumps(facts) + "\n"

@@ -70,6 +70,29 @@ class Tests(unittest.TestCase):
             self.assertEqual('37.3%' in html, age in (30, 900))
             self.assertNotIn('<script', html)
 
+    def test_unresolved_inventory(self):
+        import sqlite3
+        import json
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('create table epochs(epoch integer, data text)')
+        for epoch, state in enumerate(['missing','archive-only','ready-pair','ready-pair','sidecar-only','unknown/private'], 1000):
+            db.execute('insert into epochs values (?,?)', (epoch, json.dumps(dict(
+                inventory=state, phase='ready_pair', held=epoch == 1003))))
+        cases = capture.unresolved(db, dict(revision=1, ranges=[[1000,1002]], carry=[]))
+        self.assertEqual(cases, [[1001,'archive-only']])
+        self.assertEqual(capture.unresolved(db, dict(revision=1, ranges=[[1000,1002]], carry=[1003]))[-1], [1003,'ready-pair'])
+        self.assertEqual(capture.unresolved(db, None)[-1], [1005,'unknown'])
+        frames = example()
+        for frame in frames:
+            frame[3] = frame[3].replace('123 missing', '122 missing   1 unresolved').replace(' '*21, ' '*6, 1)
+        facts = dict(generation=9,captured=10000,disk_age=12,unresolved=cases)
+        self.assertIn('<b>E1001</b> · Archive present · missing .jet.sha256 marker',r.render(frames,facts))
+        self.assertIn('<tr class="issue">', r.table(['Ln','Epoch','State'],[['1','1001','Recheck']],{'1001'}))
+        for broken in [[],[[1001,'<script>']],[[True,'unknown']],cases*2]:
+            with self.assertRaises(ValueError):
+                r.render(frames, dict(facts,unresolved=broken))
+
     def test_data(self):
         self.assertEqual(r.safe('sender <a> & hash'), 'sender &lt;a&gt; &amp; hash')
         for secret in ('https://test', 'access_key=value', 'Bearer example', '/home/example'):
@@ -144,6 +167,68 @@ class Tests(unittest.TestCase):
                             '│ ─ Waiting & repair ─── │', '│   1001  Wait │'])
             for field in (ratio, '15.5%', 'Waiting &amp; repair', '1001'):
                 self.assertIn(field, html)
+
+    def test_waiting_repair_preview(self):
+        frames = example()
+        rows = [table_row('1000', 'Fix', 'Repair', 'Recheck in 4m 31s')]
+        rows += [table_row(str(epoch), 'Wait', 'Reconcile', 'Add epoch to approved assignment')
+                 for epoch in range(1001, 1123)]
+        frames[0][-5:] = [header('Lanes · 0 active · Waiting & repair'),
+                          table_row('Epoch', 'State', 'Stage', 'Elapsed / ETA / Next step'),
+                          *rows, '╰──╯', ' 1/123']
+        html = r.render(frames, dict(generation=9, captured=1, disk_age=1))
+        lanes = html.split('<main id="p1">')[1].split('</main>')[0]
+        preview, rest = lanes.split('<details class="group fold">')
+        self.assertIn('Waiting &amp; repair', preview)
+        self.assertIn('Epoch State Stage Elapsed / ETA / Next step', preview)
+        self.assertIn('Show 113 more lanes', rest)
+        self.assertIn('Show first 10', rest)
+        self.assertTrue(rest.endswith('</details></article>'))
+        for section, jobs in ((preview, rows[:10]), (rest, rows[10:])):
+            start = 0
+            for line in jobs:
+                job = r.norm(line)
+                self.assertEqual(lanes.count(job), 1)
+                start = section.index(job, start) + len(job)
+        self.assertNotIn('<script', html)
+        self.assertLessEqual(len(html.encode()), r.LIMIT)
+
+    def test_lane_preview_threshold_and_filters(self):
+        fields = table_row('Epoch', 'State', 'Stage')
+        rows = [table_row(str(i), 'Wait', 'Reconcile') for i in range(11)]
+        for size in (0, 1, 9, 10):
+            self.assertNotIn('<details', r.lanes(fields, rows[:size]))
+        html = r.lanes(fields, rows + [table_row('11', 'Wait', '<img>')])
+        self.assertIn('Show 2 more lanes', html)
+        self.assertIn('&lt;img&gt;', html)
+        self.assertIn('Show 1 more lane</span>', r.lanes(fields, rows))
+        for cols, status in [(['Ln', 'Epoch', 'State'], 'Verified'),
+                             (['Epoch', 'Kind', 'State'], 'retired'),
+                             (['Epoch', 'State', 'Stage'], 'Reviewed')]:
+            data = [['1', '2', status]] * 10 + [['1', '3', 'Remaining']]
+            table = r.table(cols, data)
+            self.assertEqual(table.count('class="past"'), 10)
+            self.assertIn('<tr><td>1<td>3<td>Remaining', table)
+            self.assertNotIn('<details', table)
+
+    def test_active_preview_keeps_totals_groups_and_individual_details(self):
+        frames = restore_example()
+        first, second = frames[0][-4:-2]
+        rows = [first.replace('2188', str(3000 + i)) for i in range(10)]
+        frames[0][-6:] = [header('Lanes · 11 active'), frames[0][-5], *rows, second,
+                          table_row('Total'.ljust(205)), '│ ─ Waiting & repair ─── │',
+                          '│   1002  Wait │', '╰──╯', ' 1/12']
+        html = r.render(frames, dict(generation=9, captured=1, disk_age=1))
+        lanes = html.split('<main id="p1">')[1].split('</main>')[0]
+        preview, rest = lanes.split('<details class="group fold">')
+        self.assertEqual(preview.count('<details class="lane">'), 10)
+        more, total = rest.split('<details class="lane total">')
+        self.assertIn('Show 1 more active lane</span>', more)
+        self.assertIn('<details class="lane">', more)
+        self.assertIn('PID 2189', more)
+        self.assertTrue(more.endswith('</details></details>'))
+        self.assertIn('<details class="group"><summary>Waiting &amp; repair', total)
+        self.assertIn('1002', total)
 
     def test_history_and_card_size(self):
         frames = restore_example()

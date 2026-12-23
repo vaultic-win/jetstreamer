@@ -60,6 +60,8 @@ details.lane,td,.line,.group{border-top:1px solid var(--line)}
 .lane[open],.lane:hover,tr:hover,.line:hover{background:var(--bg)}
 .extra{display:flex;flex-wrap:wrap;align-items:center;gap:8px 26px;padding:4px 16px 14px}
 .extra small{display:block}.group>summary,.line{padding:10px 16px}.group>summary{font-weight:600}
+.fold>summary{color:var(--a);text-align:center}
+.fold:not([open])>summary span+span,.fold[open]>summary span:first-child{display:none}
 .line{font-size:13px}.total{background:var(--bg);font-size:13px}
 table{border-spacing:0;width:100%;text-align:left;font-size:13px}
 td,th{padding:8px 12px}td:first-child{font-weight:650}
@@ -130,3 +132,4 @@ article input:checked~table .past{display:none}
  .track{height:8px;margin:4px 0 6px}.usage{margin:5px 0}
  .strip{padding:5px 12px}.grid{padding-block:6px}
 }
+.issue{color:var(--r);background:color-mix(in srgb,var(--r) 7%,var(--paper))}div.issue{margin:7px 0;padding:6px 10px;border-left:3px solid;border-radius:3px;font-size:13px}

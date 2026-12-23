@@ -9,6 +9,7 @@ import time
 
 VIEWS = ('Lanes', 'Entire plan', 'Storage', 'Repairs', 'Forecast history')
 LIMIT = 65536
+LANE_PREVIEW = 10
 GLYPHS = ' ▁▂▃▄▅▆▇█'
 PRIVATE = re.compile(
     r'(?i)(?:[a-z]+://|(?:^|\s)[/~][\w.]|[\w.]+@[\w.]|ya29\.|x-amz-|'
@@ -187,7 +188,29 @@ def resources(lines):
             + '<label for="compact"></label></div>')
 
 
-def overview(lines, disk_current):
+def issues(cases, count):
+    labels = {
+        'archive-only': 'Archive present · missing .jet.sha256 marker',
+        'sidecar-only': 'Checksum present · missing .jet archive',
+        'invalid-sidecar': 'Invalid checksum marker',
+        'metadata-mismatch': 'Archive and marker hashes differ',
+        'ready-pair': 'Pair present · delivery pending',
+        'unknown': 'Inventory unconfirmed',
+    }
+    if len(cases) != count or len({n for n, _ in cases}) != count:
+        raise ValueError('unresolved inventory changed during capture')
+    lines = []
+    for n, reason in cases:
+        if type(n) is not int or n <= 0 or reason not in labels:
+            raise ValueError('invalid inventory detail')
+        lines.append(f'<div class="issue"><b>E{n}</b> · {labels[reason]}</div>')
+    if len(lines) <= 2:
+        return ''.join(lines)
+    return (lines[0] + f'<details><summary class="r">Show {count-1} more unresolved</summary>'
+            + ''.join(lines[1:]) + '</details>')
+
+
+def overview(lines, disk_current, cases=()):
     start = next(i for i, s in enumerate(lines) if s.startswith('╭') and s.count('╭') == 2)
     x = lines[start].index('╭', 1)
     end = next(i for i, s in enumerate(lines) if s.startswith('╰') and s.count('╰') == 2)
@@ -218,6 +241,7 @@ def overview(lines, disk_current):
             f'<span>{dot(for_color.get(v.split()[-1], "a"))}{v}</span>' for v in bits) + '</div>')
     else:
         page.append(f'<p>{safe(norm(left[1]))}</p>')
+    page.append(issues(cases, int(match(r'(\d+) unresolved', top, '0'))))
     extra = ' · '.join(norm(s).replace(' R2 ', ' · R2 ') for s in left[1:split] if 'Owners' in s or 'R2' in s or 'stale' in s)
     page.append(f'<small>{safe(extra)}</small>')
     page += [forecast(left[split:-1]), '</div>', disk(right) if disk_current else
@@ -239,29 +263,44 @@ def lane_progress(stage, progress):
     return safe(label)
 
 
+def lane_list(entries, label='lane'):
+    """Keep the first jobs visible. Only the remaining rows go inside the disclosure."""
+    hidden = len(entries) - LANE_PREVIEW
+    if hidden <= 0:
+        return ''.join(entries)
+    plural = '' if hidden == 1 else 's'
+    return (''.join(entries[:LANE_PREVIEW]) + '<details class="group fold"><summary>'
+            f'<span>Show {hidden} more {label}{plural}</span><span>Show first {LANE_PREVIEW}</span>'
+            '</summary>' + ''.join(entries[LANE_PREVIEW:]) + '</details>')
+
+
 def lane_table(cols, rows):
     result = ['<div class="grid head"><b>Epoch</b><b>Stage</b><b>Progress</b><b>ETA</b>'
               '<b>Disk</b><b>RAM</b><b>TPS</b><b>Slots/s</b></div>']
+    entries = []
     for row in rows:
         values = [safe(val) for val in row]
         # The details already have a graphical meter in the summary.
         values[-1] = safe(re.sub(r'[━─]{2,}', ' ', row[-1]))
         total = row[0].startswith('Total')
         if total:
-            result.append(f'<details class="lane total"><summary class="line">{values[0]} · '
-                          f'{values[13]} TPS · {values[14]} slots/s</summary>')
+            result.append(lane_list(entries, 'active lane'))
+            entries.clear()
+            summary = (f'<details class="lane total"><summary class="line">{values[0]} · '
+                       f'{values[13]} TPS · {values[14]} slots/s</summary>')
         else:
             meter = lane_progress(row[2], row[-1])
             state = values[1]
             color = 'a' if state == 'Run' else 'y'
-            result.append('<details class="lane"><summary class="grid">'
-                          f'<b>{dot(color)}{values[0]}</b><span class="b">{values[2]}</span>'
-                          f'<span>{meter}</span>' + ''.join(f'<span>{values[i]}</span>'
-                          for i in (4,5,6,13,14)) + '</summary>')
+            summary = ('<details class="lane"><summary class="grid">'
+                       f'<b>{dot(color)}{values[0]}</b><span class="b">{values[2]}</span>'
+                       f'<span>{meter}</span>' + ''.join(f'<span>{values[i]}</span>'
+                       for i in (4,5,6,13,14)) + '</summary>')
         details = ''.join(f'<div><small>{safe(cols[i])}</small>{values[i]}</div>'
                           for i in range(5 if total else 1, 16) if values[i] and i not in (2,4))
-        result.append(f'<div class="extra">{details}</div></details>')
-    return ''.join(result)
+        target = result if total else entries
+        target.append(summary + f'<div class="extra">{details}</div></details>')
+    return ''.join(result) + lane_list(entries, 'active lane')
 
 
 def filtered(cols, row):
@@ -270,25 +309,28 @@ def filtered(cols, row):
     return row[2] in allowed.get(key, set())
 
 
-def table(cols, rows):
+def table(cols, rows, flagged=()):
     out = ['<table><thead><tr>', *('<th>' + safe(c) for c in cols), '</thead><tbody>']
     for row in rows:
         past = filtered(cols, row)
-        out.append('<tr class="past">' if past else '<tr>')
+        marked = cols[0] == 'Ln' and row[1] in flagged
+        out.append('<tr class="issue">' if marked else '<tr class="past">' if past else '<tr>')
         out.extend('<td>' + safe(v) for v in row)
     return ''.join(out) + '</tbody></table>'
 
 
-def lanes(header, lines):
+def lanes(header, lines, title=''):
     cols = header[1:-1].split()
     if 'Progress' not in cols and len(cols) > 1:
-        return ''.join(f'<div class="line">{safe(norm(s))}</div>' for s in [header, *lines])
+        heading = f'<h2>{safe(title)}</h2>' if title else ''
+        fields = f'<div class="line">{safe(norm(header))}</div>'
+        return heading + fields + lane_list([f'<div class="line">{safe(norm(s))}</div>' for s in lines])
     if len(cols) != 16 or cols[-1] != 'Progress':
         raise ValueError('unexpected lane fields')
     offsets = [header.index(c) for c in cols] + [len(header)-1]
     if offsets != sorted(set(offsets)):
         raise ValueError('lane alignment changed')
-    active, rest = [], []
+    active, plain, rest = [], [], []
     group = False
     for line in lines:
         s = line[1:-1].lstrip(' ▶')
@@ -308,10 +350,10 @@ def lanes(header, lines):
                 cells[0] = line[4:offsets[5]].strip()
             active.append(cells)
         else:
-            rest.append(f'<div class="line">{safe(s)}</div>')
+            plain.append(f'<div class="line">{safe(s)}</div>')
     if group:
         rest.append('</details>')
-    return (lane_table(cols, active) if active else '') + ''.join(rest)
+    return (lane_table(cols, active) if active else '') + lane_list(plain) + ''.join(rest)
 
 
 def compact_history(cols, rows):
@@ -354,7 +396,7 @@ def view(lines, number):
     if lines[-1].strip().startswith('0/0'):
         return title, f'<div class="line">{safe(norm((rows or [header])[-1]))}</div>', 0
     if number == 1:
-        return title, lanes(header, rows), count
+        return title, lanes(header, rows, title), count
     cols = re.split(r'  +', header[1:-1].strip().replace('  /  ', ' / '))
     if cols[0] not in ('Ln', 'Epoch', 'Rev'):
         if count:
@@ -396,7 +438,8 @@ def render(frames, facts):
     style = Path(__file__).with_name('style.css').read_text()
     inputs, tabs, panels = [], [], []
     split = next(i for i, row in enumerate(frames[0]) if '5 Forecast history' in row)
-    summary = overview(frames[0][:split], disk_current)
+    cases = facts.get('unresolved', [])
+    summary = overview(frames[0][:split], disk_current, cases)
     titles = [norm(next(l.split('╮')[0] for l in f if l.startswith('╭'))) for f in frames]
     if len(set(titles)) != 1:
         raise ValueError('campaign changed during capture')
@@ -441,7 +484,7 @@ def render(frames, facts):
                 shown = limits[n]
                 if shown < len(data) or (n != 2 and shown < count):
                     note += f'<div class="line y">Showing {shown} of {max(count, len(data))} rows · full list in TUI</div>'
-                out = note + table(cols, data[:shown])
+                out = note + table(cols, data[:shown], {str(n) for n, _ in cases})
             sections.append(heading + out + '</article></main>')
         html = start + ''.join(sections) + report + '</body></html>'
         if len(html.encode()) <= LIMIT:
