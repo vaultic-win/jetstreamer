@@ -682,6 +682,7 @@ fn main() -> Result<()> {
                 "outside campaign"
             );
             open_files::report(epoch, open_files::Launcher::Shell);
+            storage::report_census_installation();
             let sdk = sdk_config.unwrap_or(
                 PathBuf::from(std::env::var_os("HOME").context("home")?).join(".config/gcloud"),
             );
@@ -968,6 +969,7 @@ fn main() -> Result<()> {
         } => {
             let db = State::open(&dir, None, false)?;
             open_files::report(db.config.first, open_files::Launcher::Shell);
+            storage::report_census_installation();
             let (count, previews) = engine::check_config(&db, &config, &sha256)?;
             if let Some(ticket) = diagnose_ticket {
                 let pin = generation_supervisor::r2::Bound {
@@ -1136,6 +1138,7 @@ fn main() -> Result<()> {
                 "different campaign"
             );
             open_files::report(db.config.first, open_files::Launcher::Controller);
+            storage::report_census_installation();
             let _listener = if listen {
                 Some(ui::connect::listen(&db)?)
             } else {

@@ -66,7 +66,7 @@ pub(crate) mod local;
 mod parallel;
 pub(crate) use lanes::awaiting_return;
 pub use lanes::{Offload, inspect_lane, migrate_lanes};
-pub use local::privileged_census;
+pub use local::{privileged_census, report_census_installation};
 mod manage;
 pub(crate) use manage::repair::in_transit as repair_in_transit;
 pub(crate) use manage::{

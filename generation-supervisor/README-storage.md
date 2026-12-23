@@ -56,6 +56,8 @@ The **Storage** tab in `tui` also includes the separate repair repository regist
 
 ### Process census
 
+For an unprivileged operator, `setup`, `check` and `run` warn on stderr when the fixed helper is missing or its installation fails the ownership, link or permission checks. This local metadata check leaves replay admission unchanged. Verify the installed build and the service's sudo policy separately. Each retirement still requires a fresh process census.
+
 The collector checks open descriptors, executable and working directories, memory maps, command lines and mount references before retiring files. An unprivileged operator needs a separately installed read-only census helper with visibility into **all** host processes. Use the host PID and mount namespaces. A container with a partial process view cannot establish host-wide safety.
 
 Build and review the helper from the same pinned checkout. An administrator can install the reviewed binary as follows. Confirm the binary digest against the reviewed build and ensure every directory in its installed path is owned by root and protected from group and other writes.

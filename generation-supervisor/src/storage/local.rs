@@ -1657,10 +1657,7 @@ pub(crate) fn check_lane_processes(
     checked_helper(&body)
 }
 
-fn checked_helper(body: &[u8]) -> Result<()> {
-    use std::{io::Write, process::Stdio};
-    parse_request(body)?;
-    let path = Path::new(HELPER);
+fn helper_installation(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)
         .context("install the protected generation-supervisor-census helper")?;
     ensure!(
@@ -1679,6 +1676,31 @@ fn checked_helper(body: &[u8]) -> Result<()> {
             "writable helper ancestor"
         );
     }
+    Ok(())
+}
+
+fn census_warning(uid: u32, path: &Path) -> Option<String> {
+    if uid == 0 {
+        return None;
+    }
+    let error = helper_installation(path).err()?;
+    Some(format!(
+        "WARNING · Local cleanup requires {HELPER} ({error:#}). See Process census in README-storage.md."
+    ))
+}
+
+/// Report installation errors early. Never run sudo or probe process ownership
+/// during setup. The collector still checks the helper on every request.
+pub fn report_census_installation() {
+    if let Some(message) = census_warning(unsafe { libc::geteuid() }, Path::new(HELPER)) {
+        eprintln!("{message}");
+    }
+}
+
+fn checked_helper(body: &[u8]) -> Result<()> {
+    use std::{io::Write, process::Stdio};
+    parse_request(body)?;
+    helper_installation(Path::new(HELPER))?;
     let mut child = Command::new("/usr/bin/sudo")
         .args(["-n", HELPER])
         .env_clear()
@@ -1706,6 +1728,29 @@ mod privilege_tests {
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn missing_or_substituted_checker_warns_before_cleanup() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("generation-supervisor-census");
+        let warning = census_warning(1000, &path).unwrap();
+        assert!(warning.contains(HELPER) && warning.contains("Local cleanup"));
+        assert!(!path.exists());
+        assert!(census_warning(0, &path).is_none());
+        let staged = temp.path().join("versioned");
+        fs::write(&staged, b"staged")?;
+        assert!(census_warning(1000, &staged).is_some());
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o555))?;
+        symlink(&staged, &path)?;
+        assert!(
+            census_warning(1000, &path)
+                .unwrap()
+                .contains("invalid census")
+        );
+        assert!(helper_installation(&path).is_err());
+        assert_eq!(fs::read(&staged)?, b"staged");
+        Ok(())
+    }
 
     #[test]
     fn agave_census_is_separate_read_only_and_directory_bound() -> Result<()> {
