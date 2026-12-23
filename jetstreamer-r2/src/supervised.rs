@@ -128,9 +128,41 @@ pub(super) fn check() -> Result<()> {
     Ok(())
 }
 
-/// Only evaluated for explicit sync. Never turn absence of a supervised
-/// argument into a different interpretation of an existing CLI command.
-pub(super) fn bind(path: &Path, digest: &str, argv: &[String]) -> Result<()> {
+/// Use the generation-fenced plan's existing object pin for staged sync.
+/// This selects the fail-closed staged path without enabling any retained
+/// playback recipe. Verification instead requires a marker already present.
+fn staged_pin(p: &Value, verify: bool) -> Result<Option<super::StagedArchivePin>> {
+    let tag = p
+        .get("staged_etag")
+        .context("missing archive disposition")?;
+    if tag.is_null() {
+        ensure!(!verify, "verification requires a staged archive");
+        return Ok(None);
+    }
+    let tag = tag.as_str().context("invalid staged ETag")?;
+    let length = p["archive_length"]
+        .as_u64()
+        .context("missing archive length")?;
+    let pin = super::StagedArchivePin::new(tag, length)?;
+    let part = p["delivery"]["part_size_mib"]
+        .as_u64()
+        .and_then(|mib| mib.checked_mul(1 << 20))
+        .filter(|bytes| *bytes > 0)
+        .context("invalid multipart part size")?;
+    ensure!(
+        pin.etag == tag && tag.ends_with(&format!("-{}", length.div_ceil(part))),
+        "staged ETag does not match the supervised multipart layout"
+    );
+    Ok((!verify).then_some(pin))
+}
+
+/// Only evaluated for explicit sync or verify. Unsupervised commands do
+/// not inherit any staging authority.
+pub(super) fn bind(
+    path: &Path,
+    digest: &str,
+    argv: &[String],
+) -> Result<Option<super::StagedArchivePin>> {
     let directory = path.parent().context("plan parent")?;
     ensure!(
         path == directory.join("plan.json")
@@ -203,11 +235,13 @@ pub(super) fn bind(path: &Path, digest: &str, argv: &[String]) -> Result<()> {
         p["uploader_sha256"] == format!("{:x}", hash.finalize()),
         "supervised uploader changed"
     );
+    let pin = staged_pin(p, s.verify)?;
     s.plan = p.clone();
     s.record("started", json!({"pid":std::process::id()}))?;
     ACTIVE
         .set(s)
-        .map_err(|_| anyhow::anyhow!("duplicate supervisor session"))
+        .map_err(|_| anyhow::anyhow!("duplicate supervisor session"))?;
+    Ok(pin)
 }
 
 pub(super) fn start(
@@ -274,6 +308,61 @@ pub(super) fn commit_lock() -> Result<Option<File>> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn staged_epoch_256_requires_the_pinned_object_and_absent_marker() -> Result<()> {
+        const TAG: &str = "08714488e67aea9722473faf4e5f5127-2665";
+        const LENGTH: u64 = 178_812_904_553;
+        let plan = json!({
+            "epoch":256, "staged_etag":TAG, "archive_length":LENGTH,
+            "delivery":{"epoch":256,"part_size_mib":64}
+        });
+        let pin = staged_pin(&plan, false)?.context("missing recovery pin")?;
+        let mut object = super::super::RemoteArchive {
+            etag: TAG.to_owned(),
+            length: LENGTH,
+            multipart_part_size: Some(64 << 20),
+            metadata_sha256: None,
+            composite_sha256: None,
+            checksum_type: None,
+        };
+        pin.authenticate(Some(&object), false)?;
+        assert!(pin.authenticate(None, false).is_err());
+        assert!(pin.authenticate(Some(&object), true).is_err());
+        object.length += 1;
+        assert!(pin.authenticate(Some(&object), false).is_err());
+        object.length = LENGTH;
+        object.etag.replace_range(..1, "f");
+        assert!(pin.authenticate(Some(&object), false).is_err());
+
+        // A verification-only plan must still use the existing pair checks.
+        assert!(staged_pin(&plan, true)?.is_none());
+        for (path, value) in [
+            ("/archive_length", json!(0)),
+            ("/delivery/part_size_mib", json!(0)),
+            ("/delivery/part_size_mib", json!(128)),
+            ("/staged_etag", json!(format!("\"{TAG}\""))),
+            (
+                "/staged_etag",
+                json!("08714488e67aea9722473faf4e5f5127-2664"),
+            ),
+            ("/staged_etag", json!(false)),
+        ] {
+            let mut changed = plan.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(staged_pin(&changed, false).is_err(), "{path}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_upload_needs_explicitly_unstaged_plan() -> Result<()> {
+        assert!(staged_pin(&json!({}), false).is_err());
+        let fresh = json!({"staged_etag":null});
+        assert!(staged_pin(&fresh, false)?.is_none());
+        assert!(staged_pin(&fresh, true).is_err());
+        Ok(())
+    }
 
     #[test]
     fn no_clobber_marker_observation_and_revocation() -> Result<()> {
