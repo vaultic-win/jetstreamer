@@ -776,6 +776,8 @@ impl View {
             "Checking snapshot".into()
         } else if let Some(bytes) = s.bytes {
             format!("Copied {}", size(bytes))
+        } else if let Some(start) = self.startup(e) {
+            start.progress()
         } else {
             "Awaiting first slot".into()
         }

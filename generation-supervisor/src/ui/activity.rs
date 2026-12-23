@@ -51,20 +51,28 @@ fn device(root: &Path) -> Option<String> {
     Some(name)
 }
 
-fn restoring(root: &Path, e: &Epoch) -> bool {
+fn restoring(root: &Path, state_dir: &Path, e: &Epoch) -> bool {
     // Agave's archive loader creates accounts-run in the new attempt's
     // private scratch before extracting the snapshot. A cache byte count
     // alone could just be the hashes manifest or other setup work.
-    let Some(id) = e.artifacts.get(1) else {
-        return false;
-    };
     if !crate::replay::modern_epoch(e.epoch) {
         return false;
     }
-    let path = root
-        .join(format!("epoch-{}", e.epoch))
-        .join(id.to_string())
-        .join("scratch/accounts-run");
+    let epoch = format!("epoch-{}", e.epoch);
+    let cache = if let Some(op) = e.operation.filter(|_| diagnostic_replay(e)) {
+        // The retained attempt can already have a populated accounts-run.
+        // A diagnostic always owns a separate operation-specific workspace.
+        state_dir
+            .join("diagnostics")
+            .join(epoch)
+            .join(op.to_string())
+            .join("state")
+    } else if let Some(id) = e.artifacts.get(1) {
+        root.join(epoch).join(id.to_string())
+    } else {
+        return false;
+    };
+    let path = cache.join("scratch/accounts-run");
     path.is_dir() && path.canonicalize().is_ok_and(|p| p == path)
 }
 
@@ -118,14 +126,14 @@ impl Activity {
 pub(super) struct Tracker(BTreeMap<Uuid, Point>);
 
 impl Tracker {
-    pub fn sample(&mut self, view: &mut View, root: &Path) {
+    pub fn sample(&mut self, view: &mut View, db: &state::State) {
         let mut next = BTreeMap::new();
         view.activity.clear();
         for e in &view.epochs {
             if !view.pre_slot(e) {
                 continue;
             }
-            let Some((op, activity, point)) = Self::read(view, e, root) else {
+            let Some((op, activity, point)) = Self::read(view, e, db) else {
                 continue;
             };
             if let Some(point) = point {
@@ -139,7 +147,7 @@ impl Tracker {
         self.0 = next;
     }
 
-    fn read(view: &View, e: &Epoch, root: &Path) -> Option<(Uuid, Activity, Option<Point>)> {
+    fn read(view: &View, e: &Epoch, db: &state::State) -> Option<(Uuid, Activity, Option<Point>)> {
         let op = e.operation?;
         let o = e.owner.as_ref()?;
         let group = crate::executor::groupdir(&o.cgroup).ok()?;
@@ -160,11 +168,11 @@ impl Tracker {
             .ok()
             .and_then(|s| pressure(&s));
         let activity = Activity {
-            restoring: restoring(root, e),
+            restoring: restoring(&db.config.root, &db.dir, e),
             psi,
             rates: None,
         };
-        let point = device(root).and_then(|device| {
+        let point = device(&db.config.root).and_then(|device| {
             let bytes = counters(&fs::read_to_string(group.join("io.stat")).ok()?, &device)?;
             let scope = Scope {
                 generation: view.controller?,
@@ -186,10 +194,21 @@ impl Tracker {
 
 impl View {
     pub(super) fn pre_slot(&self, e: &Epoch) -> bool {
-        e.phase == Phase::Warmup
+        // A private snapshot copy and its integrity scan have their own
+        // counters. Start sampling replay I/O only after both have ended.
+        let diagnostic = diagnostic_replay(e)
+            && crate::replay::modern_epoch(e.epoch)
+            && e.sample
+                .diagnostic_progress_at
+                .is_some_and(|at| (e.since..=e.sample.at).contains(&at))
+            && e.sample.bytes.is_none()
+            && e.sample.total.is_none()
+            && e.sample.verifying_since.is_none()
+            && e.sample.local_scan.is_none()
+            && e.sample.tx.is_none();
+        (e.phase == Phase::Warmup || diagnostic)
             && e.sample.slot.is_none()
             && !checking_local(e)
-            && !diagnostic_replay(e)
             && self.fresh_replay_sample(e)
             && e.sample.fresh_through(self.at).is_some()
             && e.sample
@@ -274,13 +293,43 @@ mod tests {
             .join("epoch-1000")
             .join(e.artifacts[1].to_string())
             .join("scratch/accounts-run");
-        assert!(!restoring(&root, &e));
+        let state = root.join("controller");
+        assert!(!restoring(&root, &state, &e));
         fs::create_dir_all(&path).unwrap();
-        assert!(restoring(&root, &e));
+        assert!(restoring(&root, &state, &e));
         e.artifacts[1] = Uuid::new_v4();
-        assert!(!restoring(&root, &e));
+        assert!(!restoring(&root, &state, &e));
         let alias = root.join("epoch-1000").join(e.artifacts[1].to_string());
         std::os::unix::fs::symlink(path.parent().unwrap().parent().unwrap(), alias).unwrap();
-        assert!(!restoring(&root, &e));
+        assert!(!restoring(&root, &state, &e));
+    }
+
+    #[test]
+    fn private_restore_ignores_the_failed_attempt_and_other_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let state = root.join("controller");
+        let mut e = Epoch::new(1000, 0);
+        e.artifacts = vec![Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        fs::create_dir_all(
+            root.join("epoch-1000")
+                .join(e.artifacts[1].to_string())
+                .join("scratch/accounts-run"),
+        )
+        .unwrap();
+        e.phase = Phase::Repair;
+        let id = Uuid::new_v4();
+        e.operation = Some(id);
+        assert!(!restoring(&root, &state, &e));
+        fs::create_dir_all(
+            state
+                .join("diagnostics/epoch-1000")
+                .join(id.to_string())
+                .join("state/scratch/accounts-run"),
+        )
+        .unwrap();
+        assert!(restoring(&root, &state, &e));
+        e.operation = Some(Uuid::new_v4());
+        assert!(!restoring(&root, &state, &e));
     }
 }

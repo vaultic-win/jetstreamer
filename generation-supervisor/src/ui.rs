@@ -1247,6 +1247,8 @@ impl View {
                 .archive
                 .map_or_else(|| "Check snapshot".into(), |n| format!("Check {n} JET")),
             None => match self.startup(e) {
+                Some(a) if diagnostic_replay(e) && a.restoring => "Diag restore".into(),
+                Some(_) if diagnostic_replay(e) => phase(e),
                 Some(a) if a.restoring => "Restore snapshot".into(),
                 Some(_) => "Starting replay".into(),
                 None => phase(e),
@@ -3008,7 +3010,7 @@ pub fn run(db: &State, stop: &AtomicBool, attached: bool) -> Result<()> {
         view.host_psi = std::fs::read_to_string("/proc/pressure/io")
             .ok()
             .and_then(|s| activity::pressure(&s));
-        startup.sample(&mut view, &db.config.root);
+        startup.sample(&mut view, db);
         terminal.draw(|f| browser.draw(f, &view))?;
         if !event::poll(Duration::from_secs(1))? {
             continue;
@@ -5283,6 +5285,58 @@ mod tests {
         e = fresh;
         e.phase = Phase::Repair;
         assert!(v.startup(&e).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn private_restore_shows_scope_io_only_between_verification_and_first_slot() -> Result<()> {
+        let (mut v, worker) = traffic_fixture()?;
+        let mut e = Epoch::new(1000, v.at - 90);
+        e.phase = Phase::Repair;
+        e.owner = worker.owner;
+        let id = Uuid::new_v4();
+        e.operation = Some(id);
+        e.sample.at = v.at;
+        e.sample.diagnostic_progress_at = Some(v.at - 10);
+        v.activity.insert(
+            id,
+            activity::Activity {
+                restoring: true,
+                rates: Some([169_000_000, 7_000_000]),
+                psi: Some(2.1),
+            },
+        );
+        e.sample.bytes = Some(1_000_000_000);
+        assert_eq!(v.diagnostic_progress(&e), "Copied 1.0GB");
+        assert!(v.startup(&e).is_none());
+        e.sample.verifying_since = Some(v.at);
+        assert_eq!(v.diagnostic_progress(&e), "Checking snapshot");
+        e.sample.bytes = None;
+        assert!(v.startup(&e).is_none());
+        e.sample.verifying_since = None;
+        assert_eq!(v.diagnostic_progress(&e), "W 169.0MB/s R 7.0MB/s");
+        assert_eq!(v.row_phase(&e), "Diag restore");
+        assert!(v.diagnostic_pct(&e).is_none());
+        assert!(v.forecast(&e).is_none());
+        assert!(v.details(&e).join(" ").contains("no production credit"));
+        v.epochs = vec![e.clone()];
+        let lane = v.lanes(176).items[0].rows.join(" ");
+        assert!(
+            lane.contains("Diag restore") && lane.contains("W 169.0MB/s R 7.0MB/s"),
+            "{lane}"
+        );
+        let fresh = e.clone();
+        e.sample.slot = Some(431_981_561);
+        assert!(v.startup(&e).is_none());
+        assert_eq!(v.diagnostic_progress(&e), "Warmup slot 431,981,561");
+        e = fresh.clone();
+        e.sample.diagnostic_progress_at = Some(e.since - 1);
+        assert!(v.startup(&e).is_none());
+        e = fresh.clone();
+        e.owner.as_mut().unwrap().matched = false;
+        assert!(v.startup(&e).is_none());
+        v.at += 21;
+        assert!(v.startup(&fresh).is_none());
         Ok(())
     }
 
