@@ -577,3 +577,76 @@ fn imported_status_needs_a_matching_transfer_and_original_receipt() -> Result<()
     assert!(e.held && e.imported);
     Ok(())
 }
+
+#[test]
+fn staged_retirement_clears_both_flags_only_after_authenticated_absence() -> Result<()> {
+    for lost_readback in [false, true] {
+        let (root, db, release, row) = staged::tests::landed_for_retirement()?;
+        let n = staged::N;
+        let at = now();
+        let bytes = serde_json::to_vec(&release)?;
+        let pin = r2::Bound {
+            path: root.path().join("release.json"),
+            sha256: sha(&bytes),
+        };
+        publish(&pin.path, &bytes)?;
+        put(&db.conn, "pause", &false)?;
+        put(&db.conn, "mode", &"execute")?;
+        put(&db.conn, "inventory_at", &at)?;
+        put(&db.conn, "inventory_dest", &row.destination.account)?;
+        put(&db.conn, "inventory", &[&row])?;
+        let f = Fixture {
+            intake: Intake::load(&db.conn, &db.config)?,
+            db,
+            release,
+            pin,
+            row,
+            at,
+            _root: root,
+        };
+        let before = f.db.epoch(n)?;
+        assert!(before.imported && before.held && before.status.is_some());
+        let remote = RefCell::new(f.row.clone());
+        let outcome = f.scope().reconcile(
+            &before,
+            &f.row,
+            || {
+                ensure!(
+                    !lost_readback || remote.borrow().status.is_some(),
+                    "readback offline"
+                );
+                Ok(remote.borrow().clone())
+            },
+            |object| {
+                assert_eq!(remote.borrow_mut().status.take().as_ref(), Some(object));
+                Ok(())
+            },
+        );
+        let f = if lost_readback {
+            assert!(outcome.is_err());
+            assert_eq!(f.db.epoch(n)?, before);
+            assert!(status_pending(&f.db.conn, n)?);
+            assert_eq!(f.count("orphan_status_absent")?, 0);
+            let f = f.restart()?;
+            assert!(f.scope().reconcile(
+                &before,
+                &f.row,
+                || Ok(remote.borrow().clone()),
+                |_| panic!("duplicate removal"),
+            )?);
+            f
+        } else {
+            assert!(outcome?);
+            f
+        };
+        let after = f.db.epoch(n)?;
+        assert!(!after.imported && !after.held && after.status.is_none());
+        assert_eq!(after.phase, Phase::Landed);
+        assert_eq!(after.landed, before.landed);
+        assert!(!status_pending(&f.db.conn, n)?);
+        assert_eq!(f.count("orphan_status_request")?, 1);
+        assert_eq!(f.count("orphan_status_absent")?, 1);
+        assert_eq!(remote.borrow().pair, f.row.pair);
+    }
+    Ok(())
+}

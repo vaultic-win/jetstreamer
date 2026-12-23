@@ -284,6 +284,7 @@ impl Scope<'_> {
                 let mut delivered = e.clone();
                 delivered.status = None;
                 delivered.held = false;
+                delivered.imported = false;
                 record(c, &mut delivered, "staged_status_retired")?;
             }
             event(c, Some(n), "orphan_status_reconciled", &receipt)

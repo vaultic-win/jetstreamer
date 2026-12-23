@@ -504,4 +504,4 @@ pub(super) fn prior(c: &Connection, n: u64) -> Result<bool> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

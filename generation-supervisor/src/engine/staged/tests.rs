@@ -341,11 +341,7 @@ fn no_status_retirement_until_exact_landing_and_unchanged_pair() -> Result<()> {
         version: None,
     });
     assert!(post_landing(&f.db, &e, &f.release, &f.observed).is_err());
-    let proof = json!({"pair":f.observed.pair,"destination":f.observed.destination,"epoch":N,"archive_sha256":SHA,"reader_plan":f.grant.reader_plan});
-    f.db.conn.execute(
-        "INSERT INTO landings VALUES(256,'test',?,?)",
-        params![e.landed, proof.to_string()],
-    )?;
+    store_landing(&f, &e)?;
     post_landing(&f.db, &e, &f.release, &f.observed)?;
     f.observed.pair.archive.as_mut().unwrap().etag.push('x');
     assert!(post_landing(&f.db, &e, &f.release, &f.observed).is_err());
@@ -354,6 +350,31 @@ fn no_status_retirement_until_exact_landing_and_unchanged_pair() -> Result<()> {
     assert!(post_landing(&f.db, &e, &f.release, &f.observed).is_err());
     Ok(())
 }
+fn store_landing(f: &Fixture, e: &Epoch) -> Result<()> {
+    let proof = json!({"pair":f.observed.pair,"destination":f.observed.destination,"epoch":N,"archive_sha256":SHA,"reader_plan":f.grant.reader_plan});
+    f.db.conn.execute(
+        "INSERT INTO landings VALUES(256,'test',?,?)",
+        params![e.landed, proof.to_string()],
+    )?;
+    Ok(())
+}
+
+pub(in crate::engine) fn landed_for_retirement()
+-> Result<(tempfile::TempDir, State, Release, r2::Observation)> {
+    let mut f = Fixture::new()?;
+    f.issue(Uuid::new_v4())?;
+    let mut e = candidate_after_delivery(&f.e)?;
+    e.inventory = "ready-pair".into();
+    f.observed.pair.checksum = Some(r2::Object {
+        bytes: r2::checksum_bytes(N, SHA)?,
+        etag: "verified".into(),
+        version: None,
+    });
+    store_landing(&f, &e)?;
+    f.db.save(&mut e, "completed")?;
+    Ok((f._tmp, f.db, f.release, f.observed))
+}
+
 fn candidate_after_delivery(e: &Epoch) -> Result<Epoch> {
     let mut e = e.clone();
     e.phase = Phase::Landed;
@@ -435,5 +456,45 @@ fn failed_staged_delivery_stays_held_without_replay_or_another_ticket() -> Resul
         [],
         |r| r.get(0)
     )?);
+    Ok(())
+}
+
+#[test]
+fn fresh_enrollment_requires_both_inventory_views_to_be_missing() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let binding = pin(f._tmp.path(), "uninstalled");
+    let cfg: Config = serde_json::from_value(json!({
+        "destination":f.release.destination, "assigned":[N], "replay":replay::example_template(),
+        "rules":binding, "ownership":binding, "uploader":binding,
+    }))?;
+    f.release.transfers.clear();
+    f.e.phase = Phase::Reconcile;
+    f.e.imported = false;
+    f.e.held = false;
+    f.e.owner = None;
+    f.e.status = None;
+    f.observed.status = None;
+    let archive = f.observed.pair.archive.take();
+    for (persisted, present) in [
+        ("archive-only", true),
+        ("missing", true),
+        ("archive-only", false),
+        ("missing", false),
+    ] {
+        f.e.inventory = persisted.into();
+        f.db.save(&mut f.e, "fixture")?;
+        f.observed.pair.archive = if present { archive.clone() } else { None };
+        put(&f.db.conn, "inventory", &[&f.observed])?;
+        let changed = enroll(&f.db, &cfg, &f.release)?;
+        let after = f.db.epoch(N)?;
+        if persisted == "missing" && !present {
+            // The deliberately uninstalled replay manifest demonstrates that
+            // the ordinary enrollment path reached source qualification.
+            assert!(changed && after.reason.starts_with("Input qualification:"));
+        } else {
+            assert!(!changed);
+            assert_eq!(after, f.e);
+        }
+    }
     Ok(())
 }
