@@ -1,6 +1,6 @@
 use super::*;
 use chrono::DateTime;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
@@ -227,6 +227,55 @@ fn every_pair_and_mixed_historical_state() {
 }
 
 #[test]
+fn archive_only_recovery_requires_fresh_hash_and_owner_free_snapshot() {
+    let sha = "a".repeat(64);
+    let mut archive = head();
+    archive.metadata.insert("sha256".into(), sha.clone());
+    let entry = Pair {
+        epoch: 227,
+        archive: Some(archive),
+        checksum: None,
+    }
+    .classify()
+    .unwrap();
+    assert_eq!(entry.state, InventoryState::ArchiveOnly);
+    assert_eq!(
+        archive_only_recovery(&entry, &sha, true).unwrap(),
+        ArchiveOnlyRecovery::ReuseRemote {
+            etag: "abcd-1".into()
+        }
+    );
+    assert_eq!(
+        archive_only_recovery(&entry, &"b".repeat(64), true).unwrap(),
+        ArchiveOnlyRecovery::OverwriteRemote {
+            etag: "abcd-1".into()
+        }
+    );
+    assert!(archive_only_recovery(&entry, &sha, false).is_err());
+}
+
+#[test]
+fn archive_only_recovery_rejects_missing_or_invalid_remote_hash() {
+    let mut archive = head();
+    let pair = Pair {
+        epoch: 227,
+        archive: Some(archive.clone()),
+        checksum: None,
+    };
+    let entry = pair.classify().unwrap();
+    assert!(archive_only_recovery(&entry, &"a".repeat(64), true).is_err());
+
+    archive.metadata.insert("sha256".into(), "BAD".into());
+    let entry = Pair {
+        epoch: 227,
+        archive: Some(archive),
+        checksum: None,
+    }
+    .classify();
+    assert!(entry.is_err());
+}
+
+#[test]
 fn full_census_idle_and_multi_member() {
     let entries: Vec<_> = (201..=300)
         .map(|epoch| {
@@ -318,6 +367,7 @@ fn supervisor_recipe_durable_and_revocable() {
         archive_length: 13,
         archive_sha256: "a".repeat(64),
         staged_etag: None,
+        overwrite_existing: false,
         uploader_sha256: "b".repeat(64),
     };
     let args = p.prepare(d.path()).unwrap();
@@ -341,4 +391,18 @@ fn supervisor_recipe_durable_and_revocable() {
     p.staged_etag = Some("new".into());
     let other = tmp();
     assert_eq!(p.prepare_verify(other.path()).unwrap()[0], "verify");
+
+    p.staged_etag = None;
+    p.overwrite_existing = true;
+    let recovery = tmp();
+    let args = p.prepare(recovery.path()).unwrap();
+    assert!(args.iter().any(|arg| arg == "--overwrite-existing"));
+    assert!(
+        serde_json::from_slice::<Value>(&fs::read(recovery.path().join("plan.json")).unwrap())
+            .unwrap()["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "--overwrite-existing")
+    );
 }

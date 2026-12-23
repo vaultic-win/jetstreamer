@@ -122,6 +122,10 @@ pub struct SupervisorPlan {
     pub archive_length: u64,
     /// Only assigned after the parent proves an owned immutable handoff.
     pub staged_etag: Option<String>,
+    /// Explicit recovery of an archive-only remote object whose authenticated
+    /// SHA-256 differs from the freshly regenerated local archive. This flag
+    /// is never inferred from a missing sidecar or an existing ETag.
+    pub overwrite_existing: bool,
     pub uploader_sha256: String,
 }
 
@@ -141,7 +145,9 @@ impl SupervisorPlan {
         if let Some(tag) = &self.staged_etag {
             etag(tag)?;
         }
-        let args = self.delivery.args(verify)?;
+        let args = self
+            .delivery
+            .args_for_recovery(verify, self.overwrite_existing)?;
         ensure!(
             self.archive_length
                 .div_ceil(self.delivery.part_size_mib << 20)

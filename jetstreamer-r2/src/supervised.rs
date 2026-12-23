@@ -184,6 +184,7 @@ pub(super) fn bind(
     let p = &v["plan"];
     let d = &p["delivery"];
     let n = p["epoch"].as_u64().context("epoch")?;
+    let recovery_overwrite = p["overwrite_existing"] == true;
     let recipe = json!([
         argv[0],
         d["directory"],
@@ -200,7 +201,17 @@ pub(super) fn bind(
         "--concurrency",
         d["concurrency"].to_string()
     ]);
-    ensure!(recipe == v["args"], "noncanonical supervisor recipe");
+    let mut expected = recipe
+        .as_array()
+        .cloned()
+        .context("invalid supervisor recipe")?;
+    if recovery_overwrite {
+        expected.push(json!("--overwrite-existing"));
+    }
+    ensure!(
+        Value::Array(expected) == v["args"],
+        "noncanonical supervisor recipe"
+    );
     let target = &p["destination"];
     let account = target["account"].as_str().context("account")?;
     let bucket = "solana-archive-with-accounts-data";
@@ -221,13 +232,17 @@ pub(super) fn bind(
             && !argv.iter().any(|s| s.starts_with("--recover")
                 || matches!(
                     s.as_str(),
-                    "--overwrite-existing"
-                        | "--delete-local"
+                    "--delete-local"
                         | "--repair-orphaned-archive"
                         | "--legacy-etag-only"
                         | "--foundation-296-verification-sha256"
                 )),
         "supervisor scope mismatch"
+    );
+    ensure!(
+        argv.iter().any(|s| s == "--overwrite-existing") == recovery_overwrite
+            && (!recovery_overwrite || (!s.verify && p["staged_etag"].is_null())),
+        "invalid archive-only overwrite authority"
     );
     let mut hash = Sha256::new();
     std::io::copy(&mut File::open("/proc/self/exe")?, &mut hash)?;
@@ -259,7 +274,12 @@ pub(super) fn start(
                 && p["destination"]["public_origin"] == origin
                 && p["archive_sha256"] == hash
                 && p["archive_length"] == length
-                && p["staged_etag"] == json!(etag)
+                && ((p["overwrite_existing"] == true
+                    && !s.verify
+                    && !marker
+                    && etag.is_some()
+                    && p["staged_etag"].is_null())
+                    || p["staged_etag"] == json!(etag))
                 && marker == s.verify
                 && (!s.verify || etag.is_some()),
             "supervisor source or remote inventory changed"

@@ -1182,9 +1182,25 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 owned |= created;
                 committed |= marker;
             }
+            let mut overwrite_existing = false;
+            let mut staged_etag = None;
             let verify = match row.state {
                 Missing if !owned && !committed => false,
-                ArchiveOnly if owned && !committed => false,
+                ArchiveOnly if !owned && !committed => {
+                    match r2::archive_only_recovery(&row, &a.sha256, true)? {
+                        r2::ArchiveOnlyRecovery::ReuseRemote { etag } => {
+                            staged_etag = Some(etag);
+                        }
+                        r2::ArchiveOnlyRecovery::OverwriteRemote { .. } => {
+                            overwrite_existing = true;
+                        }
+                    }
+                    false
+                }
+                ArchiveOnly if owned && !committed => {
+                    staged_etag = row.archive_etag.clone();
+                    false
+                }
                 ReadyPair
                     if owned && committed && row.sidecar_sha256.as_deref() == Some(&a.sha256) =>
                 {
@@ -1215,7 +1231,8 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                     delivery,
                     archive_sha256: a.sha256,
                     archive_length: a.bytes,
-                    staged_etag: row.archive_etag,
+                    staged_etag,
+                    overwrite_existing,
                     uploader_sha256: cfg.uploader.sha256.clone(),
                 }),
             })

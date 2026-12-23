@@ -1322,6 +1322,7 @@ mod tests {
             archive_length: archive.length,
             archive_sha256: archive.metadata["sha256"].clone(),
             staged_etag: None,
+            overwrite_existing: false,
             uploader_sha256: "b".repeat(64),
             delivery: d,
         };
@@ -1483,6 +1484,7 @@ mod tests {
             archive_length: archive.length,
             archive_sha256: proof.archive_sha256.clone(),
             staged_etag: None,
+            overwrite_existing: false,
             uploader_sha256: "b".repeat(64),
         };
         let args = p.prepare(dir)?;

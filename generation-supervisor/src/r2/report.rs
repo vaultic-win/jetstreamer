@@ -111,7 +111,12 @@ fn delivery_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
         ensure!(
             complete["key"] == archive_key(e.epoch)?
                 && complete["etag"] == tag
-                && complete["if_none_match"] == "*",
+                && complete["if_none_match"]
+                    == if p.overwrite_existing {
+                        "overwrite-existing"
+                    } else {
+                        "*"
+                    },
             "different staged archive"
         );
     }
@@ -1595,6 +1600,7 @@ mod tests {
             archive_length: e.archive_bytes,
             archive_sha256: "a".repeat(64),
             staged_etag: None,
+            overwrite_existing: false,
             uploader_sha256: "b".repeat(64),
         };
         let args = plan.prepare(d)?;
@@ -1648,6 +1654,7 @@ mod tests {
         let verify = tmp();
         let audit = SupervisorPlan {
             staged_etag: Some("abcdef-1".into()),
+            overwrite_existing: false,
             ..plan
         };
         audit.prepare_verify(verify.path())?;

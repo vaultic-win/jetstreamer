@@ -15,6 +15,63 @@ pub enum InventoryState {
     ReadyPair,
 }
 
+/// The only safe next step for an authenticated archive without its
+/// canonical checksum sidecar. The archive is never treated as complete.
+/// `ReuseRemote` means that a freshly regenerated local archive has the same
+/// whole-file SHA-256 as the remote HEAD, so the uploader may skip the archive
+/// transfer and continue with the normal readback, playback and marker path.
+/// `OverwriteRemote` is explicit recovery and must be passed to the guarded
+/// sync command as `--overwrite-existing`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArchiveOnlyRecovery {
+    ReuseRemote { etag: String },
+    OverwriteRemote { etag: String },
+}
+
+/// Decide how to recover an archive-only row after a *fresh* local generation.
+/// This function intentionally has no mutation authority. Callers must supply
+/// an authenticated inventory row, the freshly computed local SHA-256, and an
+/// eligibility snapshot. The caller must set `eligible` only when the row is
+/// owner-free, unheld, and has no operation, reservation, or retry. Active or
+/// held rows remain blocked so an in-progress archive can never be adopted by
+/// a new operation.
+pub fn archive_only_recovery(
+    entry: &InventoryEntry,
+    local_sha256: &str,
+    eligible: bool,
+) -> Result<ArchiveOnlyRecovery> {
+    ensure!(
+        entry.state == InventoryState::ArchiveOnly,
+        "expected archive-only row"
+    );
+    ensure!(
+        eligible,
+        "archive-only row is active, held, reserved, or retrying"
+    );
+    ensure!(
+        lower_hex(local_sha256, 64),
+        "invalid regenerated archive SHA-256"
+    );
+    let remote_etag = entry
+        .archive_etag
+        .clone()
+        .context("archive-only row has no authenticated ETag")?;
+    etag(&remote_etag)?;
+    let remote_sha = entry
+        .archive_metadata_sha256
+        .as_deref()
+        .context("archive-only row has no authenticated archive SHA-256 metadata")?;
+    ensure!(
+        lower_hex(remote_sha, 64),
+        "invalid remote archive SHA-256 metadata"
+    );
+    if remote_sha == local_sha256 {
+        Ok(ArchiveOnlyRecovery::ReuseRemote { etag: remote_etag })
+    } else {
+        Ok(ArchiveOnlyRecovery::OverwriteRemote { etag: remote_etag })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InventoryEntry {
