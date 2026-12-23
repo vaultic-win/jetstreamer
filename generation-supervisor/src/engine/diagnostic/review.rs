@@ -2,7 +2,7 @@
 //! and the actual applied trace, even after the local admission window closes.
 use super::*;
 
-fn compare_orders(
+pub(super) fn compare_orders(
     original: &Order,
     probe: &Order,
     retained: &replay::FileProof,

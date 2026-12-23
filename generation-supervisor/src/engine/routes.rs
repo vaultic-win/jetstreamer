@@ -588,6 +588,12 @@ pub(super) fn finish_restore_binding(
     Ok(())
 }
 
+pub(super) fn verify_restore_binding(db: &State, hash: &str) -> Result<()> {
+    let binding = Binding::read(db)?.context("missing execution binding")?;
+    ensure!(binding.config.sha256 == hash, "changed restore config");
+    binding.config.verify()
+}
+
 pub(super) fn ticket_config(db: &State, pin: &r2::Bound) -> Result<(Config, Release)> {
     let current = Binding::read(db)?.context("missing execution binding")?;
     ensure!(

@@ -241,6 +241,31 @@ The controller respects pause and drain. Confirm sole ownership before any autho
 
 When both orders match the same repair ticket and attempt, the repair thread can compare the selected parent, worker and guardian digests and the memory limits in the orders. It compares snapshot SHA-256 and length from the drained acquisition receipt and the diagnostic order. Missing or invalid snapshot evidence leaves the comparison unknown. Matching inputs alone cannot establish the cause of a failure or authorize a retry.
 
+#### First restore observation after local repair expires
+
+A stopped singleton may have missed its initial three-hour window. The normal ticket stays expired. For an independently authorized private observation, first confirm the original attempt is untouched, the controller owns no active work, and the campaign has no pause or drain request. This path accepts only a first pre-slot Warm up SIGABRT with an unknown cause, a verified acquisition, the original local artifacts and no previous diagnostic, transfer or replacement. Keep the original controller running while reviewing the read-only proposal.
+
+```sh
+umask 077
+REQUEST=$(mktemp "$PRIVATE/restore-request.XXXXXXXX")
+generation-supervisor --state "$STATE" plan-restore --config "$CONFIG" --sha256 "$SHA" --ticket "$TICKET" > "$REQUEST"
+sha256sum "$REQUEST"
+```
+
+Check the proposal against the active service, current generation, boot, incident journal, failure and drain receipts, controller executable, snapshot and custody. Use a private directory outside the campaign for `PRIVATE`. Pin the exact approved bytes in `REQUEST_SHA`. A proposal alone grants no execution. Its one-hour admission window must fit within the remaining ownership period with room for the whole replay limit and drain margin. The existing restart delay still applies.
+
+```sh
+generation-supervisor --state "$STATE" plan-restore --config "$CONFIG" --sha256 "$SHA" --ticket "$TICKET" --restore-request "$REQUEST" --restore-sha256 "$REQUEST_SHA"
+```
+
+Only after authorization, stop the idle controller, prevent reactivation and verify release of its lock, listener and control group. Start a single replacement under the same account and service protections with the following arguments.
+
+```sh
+generation-supervisor --state "$STATE" run --campaign "$UUID" --headless --listen --execute "$CONFIG" --sha256 "$SHA" --diagnose-ticket "$TICKET" --stop-after-restore --restore-request "$REQUEST" --restore-sha256 "$REQUEST_SHA"
+```
+
+Only the next writer generation can spend the request. The controller rechecks the release, custody, backoff, fit and expiration. It records the request and diagnostic reservation together. If interrupted, reconcile the recorded operation and generation before any further action. Preserve the original ticket, evidence, workspace and diagnostic inputs through review. The controller continues ordinary inventory and status reconciliation. It cannot publish an archive, offload these inputs or dispatch a production retry. Use the same drain and `inspect-restore` checks above.
+
 #### Separate operator approval after a restore probe
 
 Only use this route for the first unexpected pre-slot Warm up SIGABRT on a single historical, system-scoped Agave assignment. Keep every original attempt artifact. A human operator reviews the diagnostic outcome and a **changed** qualified replay image independently. The operator must have authority for the replacement release. Never give the repair agent the approval command or the authority to issue a review.

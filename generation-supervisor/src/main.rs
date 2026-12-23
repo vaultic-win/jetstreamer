@@ -132,6 +132,21 @@ struct QualifyTraceArgs {
     turbine_return_data_worker_revision: Option<String>,
 }
 
+#[derive(clap::Args)]
+struct DiagnosticArgs {
+    /// Admit only the first private reproduction of this exact Agave repair ticket.
+    #[arg(long, requires_all=["campaign","execute"], conflicts_with_all=["once","follow","range","recover","resume","offload","live_plan"])]
+    diagnose_ticket: Option<String>,
+    /// Stop the private diagnostic after observing post-snapshot applied work.
+    #[arg(long, requires = "diagnose_ticket")]
+    stop_after_restore: bool,
+    /// Reviewed, one-time private observation of an expired local incident.
+    #[arg(long,requires_all=["stop_after_restore","restore_sha256"])]
+    restore_request: Option<PathBuf>,
+    #[arg(long,requires="restore_request",value_parser=parse_review)]
+    restore_sha256: Option<String>,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Attach the local dashboard to a running supervisor over OpenSSH.
@@ -327,12 +342,8 @@ enum Cmd {
         /// Allow one private early restore probe if this sole historical assignment aborts.
         #[arg(long, requires_all=["campaign","follow"], conflicts_with_all=["range","recover","offload","live_plan","diagnose_ticket","resume"])]
         probe_idle_restore: Option<std::num::NonZeroU64>,
-        /// Admit only the first private reproduction of this exact Agave repair ticket.
-        #[arg(long, requires_all=["campaign","execute"], conflicts_with_all=["once","follow","range","recover","resume","offload","live_plan"])]
-        diagnose_ticket: Option<String>,
-        /// Stop the private diagnostic after observing post-snapshot applied work.
-        #[arg(long, requires = "diagnose_ticket")]
-        stop_after_restore: bool,
+        #[command(flatten)]
+        diagnostic: Box<DiagnosticArgs>,
         /// Exact source commit to analyze.
         #[arg(long, requires = "recover")]
         revision: Option<String>,
@@ -412,6 +423,19 @@ enum Cmd {
         config: PathBuf,
         #[arg(long)]
         sha256: String,
+    },
+    /// Prepare or check a private restore observation request. No reservation or execution.
+    PlanRestore {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long, requires = "restore_sha256")]
+        restore_request: Option<PathBuf>,
+        #[arg(long,requires="restore_request",value_parser=parse_review)]
+        restore_sha256: Option<String>,
     },
     /// Verify a drained restore probe and optionally check a proposed retry input set. Read-only.
     InspectRestore {
@@ -890,6 +914,32 @@ fn main() -> Result<()> {
             println!("Reviewed replacement bound. Campaign paused. Verify before resuming.");
             Ok(())
         }
+        Cmd::PlanRestore {
+            config,
+            sha256,
+            ticket,
+            restore_request,
+            restore_sha256,
+        } => {
+            let db = State::open(&dir, None, false)?;
+            let pin = generation_supervisor::r2::Bound {
+                path: config,
+                sha256,
+            };
+            if let Some((path, sha256)) = restore_request.zip(restore_sha256) {
+                engine::check_restore_request(
+                    &db,
+                    &pin,
+                    &ticket,
+                    &generation_supervisor::r2::Bound { path, sha256 },
+                    false,
+                )?;
+                println!("Private request matches. No reservation made.");
+                Ok(())
+            } else {
+                print(&engine::plan_restore(&db, &pin, &ticket)?)
+            }
+        }
         Cmd::InspectRestore {
             config,
             sha256,
@@ -1023,8 +1073,7 @@ fn main() -> Result<()> {
             repair_lanes,
             diagnostic_replays,
             probe_idle_restore,
-            diagnose_ticket,
-            stop_after_restore,
+            diagnostic,
             revision,
             codex,
             probe_gcs,
@@ -1032,6 +1081,12 @@ fn main() -> Result<()> {
             sha256,
             resume,
         } => {
+            let DiagnosticArgs {
+                diagnose_ticket,
+                stop_after_restore,
+                restore_request,
+                restore_sha256,
+            } = *diagnostic;
             ensure!(
                 execute.is_some() || offload.is_some() || (!resume && sha256.is_none()),
                 "resume and sha256 require an execution or storage release"
@@ -1051,12 +1106,20 @@ fn main() -> Result<()> {
                     "restore probe requires an enrolled Agave epoch"
                 );
             }
+            let restore_request = restore_request
+                .zip(restore_sha256)
+                .map(|(path, sha256)| generation_supervisor::r2::Bound { path, sha256 });
             let target = if let Some(ticket) = diagnose_ticket {
                 let pin = generation_supervisor::r2::Bound {
                     path: execute.clone().context("missing diagnostic release")?,
                     sha256: sha256.clone().context("missing diagnostic digest")?,
                 };
-                engine::check_diagnostic_ticket(&State::open(&dir, None, false)?, &pin, &ticket)?;
+                let current = State::open(&dir, None, false)?;
+                if let Some(bound) = &restore_request {
+                    engine::check_restore_request(&current, &pin, &ticket, bound, false)?;
+                } else {
+                    engine::check_diagnostic_ticket(&current, &pin, &ticket)?;
+                }
                 Some((pin, ticket))
             } else {
                 None
@@ -1124,6 +1187,7 @@ fn main() -> Result<()> {
                 diagnostic_replays,
                 probe_idle_restore,
                 stop_after_restore,
+                restore_request,
                 target,
                 follow,
                 recovery,
@@ -1628,6 +1692,62 @@ mod commands {
         }
     }
 
+    #[test]
+    fn expired_observation_requires_paired_pins_and_private_stop() {
+        let digest = &"b".repeat(64);
+        let plan = [
+            "gs",
+            "plan-restore",
+            "--config",
+            "/cfg",
+            "--sha256",
+            digest,
+            "--ticket",
+            "a",
+        ];
+        let run = [
+            "gs",
+            "run",
+            "--campaign",
+            "9ea9d6a9-6ac6-4b65-8da4-a81579d8e627",
+            "--execute",
+            "/cfg",
+            "--sha256",
+            digest,
+            "--diagnose-ticket",
+            "a",
+        ];
+        let extra = ["--restore-request", "/proof", "--restore-sha256", digest];
+        assert!(Cli::try_parse_from(plan).is_ok());
+        assert!(Cli::try_parse_from(plan.iter().chain(extra.iter())).is_ok());
+        assert!(Cli::try_parse_from(run.iter().chain(extra.iter())).is_err());
+        let parse = |a: &[&str]| {
+            Cli::try_parse_from(
+                run.iter()
+                    .copied()
+                    .chain(["--stop-after-restore"])
+                    .chain(a.iter().copied()),
+            )
+        };
+        assert!(parse(&extra).is_ok());
+        for bad in [
+            &extra[..2],
+            &extra[2..],
+            &["--restore-request", "/proof", "--restore-sha256", "short"],
+        ] {
+            assert!(parse(bad).is_err());
+            assert!(Cli::try_parse_from(plan.iter().chain(bad.iter())).is_err());
+        }
+        for flag in [
+            "--resume",
+            "--follow",
+            "--once",
+            "--repair-lanes",
+            "--diagnostic-replays",
+        ] {
+            assert!(parse(&[&extra[..], &[flag]].concat()).is_err());
+        }
+    }
     #[test]
     fn named_diagnostic_requires_a_single_pinned_controller_without_recovery() {
         let args = [
