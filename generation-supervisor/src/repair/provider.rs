@@ -22,7 +22,7 @@ const DIAGNOSES: &[&str] = &[
 pub(crate) const BRANCH_POLICY: &str = concat!(
     "Only permanent production fixes belong on account-updates. A fix must remain necessary on a fresh host after this investigation ends. ",
     "Allow epoch-specific code only when future reads or replays of that historical range require it. Include only focused regression tests where your role permits them. ",
-    "At the replay frontier, a major Agave update can require coordinated migration to new types across multiple components. Confirm the affected version and incompatible type from evidence. Preserve backward compatibility with historical replay and archive readers, including existing intervention files and regression tests. Identify modern and historical test cases. If a safe migration exceeds the permitted edit, report the affected components and missing evidence without a partial patch. ",
+    "At the replay frontier, a major Agave update can require coordinated migration to new types across multiple components. Do not special-case E1000 or assume later epochs share its types; dispatch from evidence-bound version and epoch metadata. Confirm the affected version and incompatible type from evidence. Preserve backward compatibility with historical replay and archive readers, including existing intervention files and regression tests. Identify modern and historical test cases. If a safe migration exceeds the permitted edit, report the affected components and missing evidence without a partial patch. ",
     "Never propose, approve or commit one-off scripts, launchers, probes, debug instrumentation, temporary workarounds, host or run exceptions, generated source copies, logs, receipts or scratch data. ",
     "Keep these out of tools/, scripts/ and existing source files alike. If no permanent fix is justified, report the finding without an edit. Never commit or push yourself."
 );
@@ -238,6 +238,7 @@ mod tests {
         assert!(instructions.contains("Only permanent production fixes belong on account-updates"));
         assert!(instructions.contains("future reads or replays"));
         assert!(instructions.contains("major Agave update can require coordinated migration"));
+        assert!(instructions.contains("Do not special-case E1000"));
         assert!(instructions.contains("historical replay and archive readers"));
         assert!(instructions.contains("existing intervention files and regression tests"));
         assert!(instructions.contains("modern and historical test cases"));
