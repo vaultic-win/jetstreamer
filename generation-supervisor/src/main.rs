@@ -11,6 +11,8 @@ use std::{
     },
 };
 
+use generation_supervisor::open_files;
+
 fn parse_review(hash: &str) -> std::result::Result<String, String> {
     if hash.len() == 64
         && hash
@@ -620,6 +622,7 @@ fn main() -> Result<()> {
                 (db.config.first..=db.config.last).contains(&epoch),
                 "outside campaign"
             );
+            open_files::report(epoch, open_files::Launcher::Shell);
             let sdk = sdk_config.unwrap_or(
                 PathBuf::from(std::env::var_os("HOME").context("home")?).join(".config/gcloud"),
             );
@@ -838,6 +841,7 @@ fn main() -> Result<()> {
         }
         Cmd::Check { config, sha256 } => {
             let db = State::open(&dir, None, false)?;
+            open_files::report(db.config.first, open_files::Launcher::Shell);
             let (count, previews) = engine::check_config(&db, &config, &sha256)?;
             println!("{count} source assignments passed offline enrollment checks.");
             if !previews.is_empty() {
@@ -962,6 +966,7 @@ fn main() -> Result<()> {
                 campaign.is_none_or(|id| db.config.id == id),
                 "different campaign"
             );
+            open_files::report(db.config.first, open_files::Launcher::Controller);
             let _listener = if listen {
                 Some(ui::connect::listen(&db)?)
             } else {

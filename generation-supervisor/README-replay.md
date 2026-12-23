@@ -295,6 +295,26 @@ The passive loader already recognizes the log-data account. The comparison chang
 
 Add the returned object as `trace_sender` to a new copy of the ownership release. Update only the `ownership` path and digest in a new config. With a following controller, use `bind --config <new-config-path> --sha256 <new-config-digest>` after review. Check `routes` for the accepted trace revision and digest. Binding and controller adoption repeat the probe. Active orders, including the second member of a private cohort, keep their original node. A pending replay retry remains tied to the approved image. Tracing alone never authorizes a retry.
 
+## Open files for Agave replay
+
+Agave can keep a descriptor open for every file-backed account storage. An archive with 400,000 storages can unpack successfully and still fail while the Bank opens those files. Leave room for new storages during replay.
+
+For a modern campaign, `setup`, `check` and `run` report the current soft and hard open-file limits and the host's per-process ceiling from `/proc/sys/fs/nr_open`. These are local readings. Setup never invokes sudo. A low parent limit is expected on some installations.
+
+With `system_scope`, each Agave production or diagnostic replay uses the existing noninteractive system launcher. Immediately inside the scope it runs `/usr/bin/prlimit --nofile=N:N --` before `setpriv`, using that host's ceiling for N. After dropping privileges, the guardian checks both effective limits again before connecting for its job token. A missing tool, denied command or mismatch stops the launch. Check the approved sudo command shape if authorization is restricted. This changes only the scope's new processes. Downloads, delivery, historical legacy workers, global sysctls and the user manager keep their limits.
+
+For an inherited-limit launch only, run the following in the same shell before starting the controller if its hard limit is too low.
+
+```sh
+n=$(cat /proc/sys/fs/nr_open) &&
+  sudo /usr/bin/prlimit --pid "$$" --nofile="$n:$n"
+/usr/bin/prlimit --pid "$$" --nofile
+```
+
+For a managed service, configure `LimitNOFILE=N:N` using the measured number where its manager allows this. A running controller has its own limits. Recheck campaign, invocation, PID, start time and lock ownership before using the process-specific fallback printed by `run`. Never reuse a saved PID after a restart. Check `Max open files` in `/proc/<worker-pid>/limits` after launch.
+
+The Linux replay node raises its own soft limit within its inherited hard limit before snapshot work. It checks the actual count of snapshot storages plus open descriptors and startup headroom before Bank restore. A warning about a low limit alone cannot explain a prior crash or authorize a retry.
+
 ## Set up Google Cloud
 
 Before stopping a paused shadow for its first enrollment, add `--check-only` to the command below. This makes the same authenticated request for the pinned generation while the shadow keeps its writer lock. The SDK may refresh its own login. The check opens the campaign read-only, leaves the generation unchanged and saves no enrollment. It requires a paused shadow with no operations or enrolled GCS account. Keep other setup and binding changes out of this window.
