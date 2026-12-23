@@ -414,6 +414,7 @@ struct Repair {
     turns: usize,
     count: usize,
     running: bool,
+    reviewing: bool,
     due: i64,
 }
 // The recovery worker records progress independently of replay operations
@@ -905,6 +906,7 @@ impl View {
                         last: r.get(3)?,
                         turns: r.get(4)?,
                         running: false,
+                        reviewing: false,
                         due: 0,
                     },
                 ))
@@ -927,7 +929,17 @@ impl View {
                         && let Some(label) =
                             crate::recovery::investigation::label(db, &repair.last)?
                     {
-                        summary.push_str(&format!(" · Agent {label}"));
+                        // The advisory review label checks its deadline, but can
+                        // outlive the controller generation that started it.
+                        if label == "investigating" {
+                            let key = format!("investigation:{}", repair.last);
+                            repair.reviewing = controller.is_some()
+                                && state::get::<serde_json::Value>(&tx, &key)?
+                                    .is_some_and(|r| r["generation"].as_i64() == controller);
+                        }
+                        if label != "investigating" || repair.reviewing {
+                            summary.push_str(&format!(" · Agent {label}"));
+                        }
                     }
                     repair.replay_exit = Some(summary);
                 }
@@ -4976,6 +4988,104 @@ mod tests {
     }
 
     #[test]
+    fn advisory_review_requires_a_live_current_generation_and_unexpired_ticket() -> Result<()> {
+        let (_dir, db, epoch, ticket) = engine::review_fixture(None)?;
+        let online = engine::register(&db, true)?;
+        let at = state::now();
+        let current = db.generation;
+        for (generation, due, expected) in [
+            (current - 1, at + 300, false),
+            (current, at - 1, false),
+            (current, at + 300, true),
+        ] {
+            state::put(
+                &db.conn,
+                &format!("investigation:{ticket}"),
+                &serde_json::json!({
+                    "generation":generation, "due":due, "attempts":1, "answer":null, "context":"private"
+                }),
+            )?;
+            let view = View::read(&db)?;
+            let repair = &view.repairs[&epoch];
+            assert_eq!(repair.reviewing, expected);
+            assert!(!repair.running);
+            assert_eq!(
+                repair
+                    .replay_exit
+                    .as_ref()
+                    .unwrap()
+                    .contains("investigating"),
+                expected
+            );
+        }
+        drop(online);
+        assert!(!View::read(&db)?.repairs[&epoch].reviewing);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_assigned_repair_precedes_unassigned_backfill_even_on_narrow_screens() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        plan(&db)?;
+        let mut v = View::read(&reader)?;
+        v.controller = Some(53);
+        v.owners_checked = Some(v.at);
+        v.mode = "EXECUTE";
+        v.epochs = (1000..=1122).map(|n| Epoch::new(n, v.at)).collect();
+        v.epochs[0].phase = Phase::Repair;
+        v.epochs[0].reason = "private token=SECRET".into();
+        let ticket = v.repairs.remove(&201).unwrap();
+        v.repairs.insert(1000, ticket);
+        v.routes = serde_json::json!({
+            "at":v.at, "controller_generation":53, "execution_release_current":true,
+            "release_valid_until":v.at+600, "range_revision":0,
+            "admissible_assignment":[1000]
+        });
+        v.gates
+            .push("Gate storage   Recheck capacity between R2 batches".into());
+        for (phase, running, reason) in [
+            (Phase::Repair, false, "E1000 awaiting repair"),
+            (Phase::Repair, true, "E1000 repair in progress"),
+            (Phase::Attention, false, "E1000 needs attention"),
+        ] {
+            v.epochs[0].phase = phase;
+            v.repairs.get_mut(&1000).unwrap().running = running;
+            let line = v.capacity();
+            for part in [
+                reason,
+                "0 active",
+                "0 queued",
+                "122 unassigned",
+                "Est. idle 1/1",
+            ] {
+                assert!(line.contains(part), "{part} missing from {line}");
+            }
+            assert!(!line.contains("no assigned backfill") && !line.contains("SECRET"));
+            for width in [34, 80, 140] {
+                let rows = v.compact_header(width, 15);
+                assert!(rows.iter().any(|r| r.to_string().contains(reason)));
+                assert!(rows.iter().all(|r| r.width() <= width));
+            }
+        }
+        v.repairs.get_mut(&1000).unwrap().reviewing = true;
+        assert!(v.capacity().starts_with("E1000 review in progress"));
+        v.mode = "EXECUTE · PAUSED";
+        assert!(v.capacity().contains("admissions paused"));
+        v.mode = "EXECUTE";
+        v.owners_checked = None;
+        assert!(!v.capacity().contains("E1000"));
+        v.owners_checked = Some(v.at);
+        v.routes["execution_release_current"] = false.into();
+        assert!(!v.capacity().contains("E1000"));
+        v.routes["execution_release_current"] = true.into();
+        v.routes["admissible_assignment"] = serde_json::json!([]);
+        assert!(v.capacity().contains("no assigned backfill"));
+        v.routes["admissible_assignment"] = serde_json::json!([1000, 1001]);
+        assert!(v.capacity().contains("1 queued") && !v.capacity().contains("E1000"));
+        Ok(())
+    }
+
+    #[test]
     fn idle_slot_distinguishes_assignment_gaps_from_repair_rechecks() -> Result<()> {
         let (_dir, db, reader) = sample()?;
         plan(&db)?;
@@ -5024,6 +5134,7 @@ mod tests {
                 turns: 0,
                 last: "incident".into(),
                 running: false,
+                reviewing: false,
                 due: v.at + 30,
             },
         );

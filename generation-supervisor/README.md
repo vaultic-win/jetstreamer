@@ -203,6 +203,14 @@ For [persistent epoch repair goals](README-replay.md#dedicated-repair-goals), ad
 
 Add `--diagnostic-replays` to reproduce a failed local replay in its own lane. The guardian stops it after 30 minutes without progress. System-scoped Agave diagnostics also retain the production runtime limit. They use the same on-disk accounts index, unpack settings and buffer size. While restoring, the watchdog counts growing storage and index allocations belonging to the private replay child. Those bytes do not count as transactions or applied slots. A managed repair stays local unless the agent requests offload and the coordinator confirms critical disk pressure.
 
+### Keep a historical lane working after an early restore abort
+
+When authorizing a single historical epoch, add `--probe-idle-restore EPOCH` to its existing `run --campaign UUID --follow` command. For a user service the option goes after the service argument separator, for example `service print -- --probe-idle-restore 1000`. Review this option before installing the service. Leave it off for live capture, multi-epoch releases and automated source repair.
+
+If normal admissions cannot fill the lane, the controller can now start one private diagnostic for that epoch without a controller switch. It requires a physically drained, unexplained Warm up SIGABRT before the first slot, clear resource evidence, a fresh ticket and the original verified input. The same authorization, placement, storage and status checks apply as for a named diagnostic below. Evidence review keeps its five-minute polling interval. Polling leaves independent restart deadlines intact.
+
+The diagnostic stops after observing post-snapshot execution. Its reservation survives controller restarts, and any earlier diagnostic for this epoch prevents another automatic attempt. Keep the original failure and use `inspect-restore` after the drain. The repair still needs a reviewed production remedy. The controller continues to enforce pause, hold, expiry and resource limits when no work can safely run.
+
 ### Reproduce one historical Agave failure
 
 Use this mode for an authorized private diagnostic on an idle campaign with one exclusive, system-scoped Agave assignment. Keep the original execution binding, replay node, three artifacts and pending ticket intact. Check the current ticket during its initial three-hour local repair window. The offline check verifies identity and eligibility. It does not reserve space.

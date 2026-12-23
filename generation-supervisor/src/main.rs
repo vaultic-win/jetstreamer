@@ -324,6 +324,9 @@ enum Cmd {
         /// Reproduce local failures privately. Stop after 30 minutes without progress.
         #[arg(long, requires = "repair_lanes")]
         diagnostic_replays: bool,
+        /// Allow one private early restore probe if this sole historical assignment aborts.
+        #[arg(long, requires_all=["campaign","follow"], conflicts_with_all=["range","recover","offload","live_plan","diagnose_ticket","resume"])]
+        probe_idle_restore: Option<std::num::NonZeroU64>,
         /// Admit only the first private reproduction of this exact Agave repair ticket.
         #[arg(long, requires_all=["campaign","execute"], conflicts_with_all=["once","follow","range","recover","resume","offload","live_plan"])]
         diagnose_ticket: Option<String>,
@@ -993,6 +996,7 @@ fn main() -> Result<()> {
             investigate_replay,
             repair_lanes,
             diagnostic_replays,
+            probe_idle_restore,
             diagnose_ticket,
             stop_after_restore,
             revision,
@@ -1010,6 +1014,15 @@ fn main() -> Result<()> {
                 ensure!(
                     State::open(&dir, None, false)?.config.id == id,
                     "campaign identity changed"
+                );
+            }
+            let probe_idle_restore = probe_idle_restore.map(std::num::NonZeroU64::get);
+            if let Some(n) = probe_idle_restore {
+                let current = State::open(&dir, None, false)?;
+                ensure!(
+                    generation_supervisor::replay::modern_epoch(n)
+                        && (current.config.first..=current.config.last).contains(&n),
+                    "restore probe requires an enrolled Agave epoch"
                 );
             }
             let target = if let Some(ticket) = diagnose_ticket {
@@ -1083,6 +1096,7 @@ fn main() -> Result<()> {
                 }),
                 daemon: listen,
                 diagnostic_replays,
+                probe_idle_restore,
                 stop_after_restore,
                 target,
                 follow,
@@ -1548,6 +1562,43 @@ mod commands {
             "--apply",
         ] {
             assert!(parse(&[k, "value"]).is_err());
+        }
+    }
+
+    #[test]
+    fn idle_probe_requires_explicit_follow_campaign_and_no_other_recovery() {
+        let base = [
+            "gs",
+            "run",
+            "--follow",
+            "--campaign",
+            "9ea9d6a9-6ac6-4b65-8da4-a81579d8e627",
+            "--probe-idle-restore",
+            "1000",
+        ];
+        assert!(Cli::try_parse_from(base).is_ok());
+        for indices in [2..3, 3..5, 6..7] {
+            let mut broken = base.to_vec();
+            broken.drain(indices);
+            assert!(Cli::try_parse_from(broken).is_err());
+        }
+        for extra in [
+            &["--once"][..],
+            &["--resume"],
+            &["--stop-after-restore"],
+            &["--live-plan", "/plan", "--live-sha256", &"a".repeat(64)],
+            &["--diagnose-ticket", "ticket"],
+            &["--range", "1000-tip"],
+            &[
+                "--repair-source",
+                "/repo",
+                "--revision",
+                "rev",
+                "--codex",
+                "/cli",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(base.iter().chain(extra)).is_err());
         }
     }
 

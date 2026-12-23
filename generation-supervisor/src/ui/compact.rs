@@ -491,7 +491,7 @@ impl View {
         Some((occupied, p.slots))
     }
 
-    fn start_gate(&self, no_backfill: bool) -> Option<&'static str> {
+    fn start_gate(&self, include_batch: bool) -> Option<&'static str> {
         if self.controller.is_none() {
             Some("controller offline")
         } else if self.shadow() {
@@ -529,14 +529,11 @@ impl View {
         {
             // The batch gate can clear between ticks without opening a lane.
             Some("All planned slots busy")
-        } else if no_backfill {
-            // Completing a scratch batch cannot add an assignment. The
-            // independent storage line still reports the transfer gate.
-            Some("no assigned backfill")
-        } else if self
-            .gates
-            .iter()
-            .any(|g| g.starts_with("Gate storage   Recheck capacity"))
+        } else if include_batch
+            && self
+                .gates
+                .iter()
+                .any(|g| g.starts_with("Gate storage   Recheck capacity"))
         {
             Some("R2 batch")
         } else {
@@ -568,7 +565,16 @@ impl View {
     pub(super) fn capacity(&self) -> String {
         let assigned = self.assignment();
         let (mut queued, mut repair, mut unassigned, mut held) = (0, 0, 0, 0);
+        let mut blocked = None;
         for e in self.epochs.iter().filter(|e| self.waiting(e)) {
+            if assigned.as_ref().is_some_and(|a| a.contains(&e.epoch))
+                && matches!(
+                    e.phase,
+                    Phase::Repair | Phase::Attention | Phase::ValidateFix
+                )
+            {
+                blocked.get_or_insert(e);
+            }
             match self.lane_state(e) {
                 LaneState::Held => held += 1,
                 LaneState::Repair | LaneState::Repairing => repair += 1,
@@ -604,15 +610,45 @@ impl View {
                     .iter()
                     .any(|e| a.contains(&e.epoch) && !e.delivery_complete() && self.storage_lane(e))
             });
-        let gate = self.start_gate(no_backfill).unwrap_or("fit required");
+        // Completing a scratch batch cannot add an assignment or resolve a repair.
+        let gate = self.start_gate(!no_backfill);
         let disk = self
             .disk_budget()
             .map(|(_, _, available)| format!("  {} after reserves", size(available)));
         let (n, label) = self.lane_activity();
-        format!(
-            "{n} {label}  {counts}  {held} held  {idle} · {gate}{}",
-            disk.unwrap_or_default()
-        )
+        let summary = format!("{n} {label}  {counts}  {held} held  {idle}");
+        let disk = disk.unwrap_or_default();
+        if no_backfill
+            && gate.is_none()
+            && n == 0
+            && let Some(e) = blocked
+        {
+            // Lead with the blocker so it survives clipping on narrow terminals.
+            let ticket = self.repairs.get(&e.epoch).filter(|t| t.pending == 1);
+            let reason = if ticket.is_some_and(|t| t.running) {
+                "repair in progress"
+            } else if ticket.is_some_and(|t| t.reviewing)
+                || self
+                    .recovery
+                    .get(&e.epoch)
+                    .is_some_and(|r| r.state() == WorkState::Running)
+            {
+                "review in progress"
+            } else if e.phase == Phase::Attention {
+                "needs attention"
+            } else if e.phase == Phase::ValidateFix {
+                "awaiting validation"
+            } else {
+                "awaiting repair"
+            };
+            return format!("E{} {reason} · {summary}{disk}", e.epoch);
+        }
+        let gate = gate.unwrap_or(if no_backfill {
+            "no assigned backfill"
+        } else {
+            "fit required"
+        });
+        format!("{summary} · {gate}{disk}")
     }
 
     fn waiting(&self, e: &Epoch) -> bool {
@@ -1295,7 +1331,7 @@ impl View {
         {
             return compact(&e.reason);
         }
-        if let Some(reason) = self.start_gate(false) {
+        if let Some(reason) = self.start_gate(true) {
             return reason.into();
         }
         match e.phase {
@@ -2347,6 +2383,7 @@ mod metric_tests {
                 turns: 0,
                 count: 1,
                 running: false,
+                reviewing: false,
                 due: 0,
             },
         );
@@ -2411,6 +2448,7 @@ mod metric_tests {
                 turns: 20,
                 count: 1,
                 running: false,
+                reviewing: false,
                 due: 0,
             },
         );
@@ -2495,6 +2533,7 @@ mod metric_tests {
                 turns: 1,
                 count: 1,
                 running: false,
+                reviewing: false,
                 due: v.at + 60,
             },
         );

@@ -556,6 +556,10 @@ pub(super) fn ticket_config(db: &State, pin: &r2::Bound) -> Result<(Config, Rele
 }
 
 impl Runtime {
+    pub(super) fn bound_config(&self) -> Result<&r2::Bound> {
+        Ok(&self.binding.as_ref().context("unbound controller")?.config)
+    }
+
     pub(super) fn pin_diagnostic(&mut self, db: &State, pin: &r2::Bound) -> Result<()> {
         self.binding = Some(Binding {
             campaign: db.config.id,
