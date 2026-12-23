@@ -495,6 +495,17 @@ pub fn record(c: &Connection, e: &mut Epoch, kind: &str) -> Result<()> {
 }
 impl State {
     pub fn open(path: &Path, init: Option<Campaign>, writer: bool) -> Result<Self> {
+        Self::open_checked(path, init, writer, |_| Ok(()))
+    }
+    // A reviewed offline transition must not advance the writer fence past
+    // a pending status operation, even on validation failure. Check under
+    // the actual writer lock before assigning a new generation.
+    pub(crate) fn open_checked(
+        path: &Path,
+        init: Option<Campaign>,
+        writer: bool,
+        check: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<Self> {
         if init.is_some() {
             ensure!(writer, "writer required");
             private(path)?
@@ -590,18 +601,20 @@ impl State {
             ensure!(config.root.is_dir(), "artifact root is unavailable");
             private(&config.root)?;
         }
-        let mut generation = get::<i64>(&conn, "generation")?.unwrap_or(0);
-        if writer {
-            generation += 1;
-            put(&conn, "generation", &generation)?;
-        }
-        Ok(Self {
+        let generation = get::<i64>(&conn, "generation")?.unwrap_or(0);
+        let mut db = Self {
             dir: path.to_path_buf(),
             conn,
             config,
             generation,
             _lock: lock,
-        })
+        };
+        check(&db)?;
+        if writer {
+            db.generation = generation.checked_add(1).context("generation overflow")?;
+            put(&db.conn, "generation", &db.generation)?;
+        }
+        Ok(db)
     }
     pub fn paused(&self) -> Result<bool> {
         Ok(get(&self.conn, "pause")?.unwrap_or(true))

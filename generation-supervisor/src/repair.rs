@@ -26,7 +26,7 @@ use std::{
 use uuid::Uuid;
 
 mod handback;
-pub(crate) use handback::diagnostic_source;
+pub(crate) use handback::{diagnostic_source, operator_restart};
 mod incident;
 mod marker;
 mod replay_site;
@@ -91,7 +91,7 @@ impl Default for Config {
         }
     }
 }
-fn digest(s: &str, n: usize) -> bool {
+pub(crate) fn digest(s: &str, n: usize) -> bool {
     s.len() == n
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
@@ -902,6 +902,9 @@ fn history(c: &Connection, t: &Ticket) -> Result<Value> {
     )
 }
 
+const REVIEW_RECEIPT: &str =
+    "Review the failure receipt. No confirmed code defect or safe retry point";
+
 fn wait(c: &Connection, t: &Ticket, q: &mut Queue, message: &str, delay: i64) -> Result<()> {
     q.running = None;
     q.due = now() + delay;
@@ -915,9 +918,19 @@ fn wait(c: &Connection, t: &Ticket, q: &mut Queue, message: &str, delay: i64) ->
     }
     q.blocker = message.into();
     let mut e = loaded(c, t.epoch)?;
-    if e.reason != message || e.restart_after != q.due {
+    // The due time of an unchanged local evidence review is not a retry
+    // deadline. Replacing restart_after on every tick starves a separately
+    // authorized diagnostic. Preserve any real, already recorded backoff.
+    let review_only = t.failed_phase == Phase::Warmup
+        && t.class == "unknown"
+        && message == REVIEW_RECEIPT
+        && q.sent == 0
+        && q.evidence_seq == 0;
+    if e.reason != message || (!review_only && e.restart_after != q.due) {
         e.reason = message.into();
-        e.restart_after = q.due;
+        if !review_only {
+            e.restart_after = q.due;
+        }
         state::record(c, &mut e, "repair_waiting")?;
     }
     Ok(())
@@ -1074,7 +1087,7 @@ fn local_decision(c: &Connection, t: &Ticket, seq: i64) -> Result<Option<Outcome
             "input" => "Check the pinned input and its generation before retrying",
             "integrity" => "Verify input and output integrity before retrying",
             "conflict" => "Resolve conflicting evidence before retrying",
-            _ => "Review the failure receipt. No confirmed code defect or safe retry point",
+            _ => REVIEW_RECEIPT,
         }
     };
     Ok(Some(escalation(t, reason)))

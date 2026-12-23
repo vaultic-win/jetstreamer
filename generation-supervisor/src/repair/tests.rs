@@ -226,6 +226,36 @@ fn fresh_replay_requires_exact_guard_classification_and_drain() {
 }
 
 #[test]
+fn recurring_unknown_warmup_review_does_not_postpone_or_clear_a_diagnostic() -> Result<()> {
+    for backoff in [0, now() - 2, now() + 600] {
+        let (_tmp, db) = init();
+        let t = fail(
+            &db,
+            201,
+            Phase::Warmup,
+            "Warm up failed: Warm up engine returned None, outputs retained",
+        );
+        assert_eq!(t.class, "unknown");
+        let mut e = db.epoch(t.epoch)?;
+        e.restart_after = backoff;
+        db.save(&mut e, "prior delay")?;
+        for _ in 0..2 {
+            assert!(tick(&db, &Config::default())?.is_empty());
+            let mut q = queue(&db.conn, &t.id)?;
+            assert!(q.due > now() && q.ready.is_none() && q.running.is_none());
+            assert_eq!(q.sent, 0);
+            let e = db.epoch(t.epoch)?;
+            assert_eq!(e.reason, REVIEW_RECEIPT);
+            assert_eq!(e.restart_after, backoff);
+            assert!(pending(&db.conn, &t)?);
+            q.due = now() - 1;
+            state::put(&db.conn, &key(&t.id), &q)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn operational_failures_never_use_the_provider_or_grant_replay() {
     for reason in [
         "worker permission denied",

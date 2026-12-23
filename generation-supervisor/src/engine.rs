@@ -39,7 +39,7 @@ mod routes;
 mod sizes;
 mod stream;
 mod takeover;
-pub use diagnostic::{check_diagnostic_ticket, inspect_restore};
+pub use diagnostic::{approve_restore, check_diagnostic_ticket, inspect_restore};
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;
 pub use routes::bind;
@@ -3421,6 +3421,7 @@ pub struct Options {
     pub live_plan: Option<r2::Bound>,
     pub daemon: bool,
     pub diagnostic_replays: bool,
+    pub probe_idle_restore: Option<u64>,
     pub stop_after_restore: bool,
     pub target: Option<(r2::Bound, String)>,
     pub follow: bool,
@@ -3447,6 +3448,22 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         !options.stop_after_restore || options.target.is_some(),
         "restore stop requires one diagnostic ticket"
     );
+    if let Some(n) = options.probe_idle_restore {
+        ensure!(
+            options.follow
+                && !options.once
+                && options.config.is_none()
+                && options.offload.is_none()
+                && options.target.is_none()
+                && options.recovery.is_none()
+                && !options.diagnostic_replays
+                && !options.resume
+                && options.live_plan.is_none()
+                && replay::modern_epoch(n)
+                && (db.config.first..=db.config.last).contains(&n),
+            "idle restore probe needs a historical follow controller without other recovery"
+        );
+    }
     if let Some(ref pin) = options.offload {
         ensure!(
             options.config.is_none() && options.recovery.is_none() && !options.follow,
@@ -3504,8 +3521,8 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         None
     };
     ensure!(
-        options.target.is_none() || capture.is_none(),
-        "named diagnostics require historical-only execution"
+        (options.target.is_none() && options.probe_idle_restore.is_none()) || capture.is_none(),
+        "restore diagnostics require historical-only execution"
     );
     let mut stream = stream::Pipeline::new(capture);
     let mut runtime = options
@@ -3807,6 +3824,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                             &mut preferred,
                             options.diagnostic_replays,
                         );
+                        let admitted = match (admitted, options.probe_idle_restore) {
+                            (Ok(false), Some(n))
+                                if preferred.is_none() && !stop.load(Ordering::SeqCst) =>
+                            {
+                                diagnostic::admit_idle_restore(db, r, &hash, n)
+                            }
+                            (outcome, _) => outcome,
+                        };
                         dirty |= matches!(admitted, Ok(true));
                         gate(&db.conn, "admission", admitted.map(|_| ()))?;
                     }
@@ -4017,4 +4042,4 @@ fn run_offload(
 mod tests;
 
 #[cfg(test)]
-pub(crate) use tests::review_fixture;
+pub(crate) use tests::{abort_fixture, review_fixture};

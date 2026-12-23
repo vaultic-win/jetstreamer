@@ -1747,3 +1747,58 @@ fn only_the_immediate_approved_retry_inherits_a_replay_marker() -> Result<()> {
     assert!(repair::replay_mark(&db, &e, &ticket, 0).is_none());
     Ok(())
 }
+pub(crate) fn abort_fixture() -> Result<(TempDir, State, Epoch, String)> {
+    let (tmp, db, mut e, _, order, mut r) = replay_in_progress()?;
+    e.sample = Sample {
+        at: now(),
+        ..Default::default()
+    };
+    r.exit = None;
+    r.safe = false;
+    r.error = Some("Warm up failed: Warm up engine returned None, outputs retained".into());
+    r.replay_failure = Some(json!({
+        "schema":"generation-supervisor-replay-failure-v2","id":r.id,
+        "spec_sha256":r.spec_sha256,"phase":e.phase,"slot":null,"exit":null,
+        "sampled_at":e.sample.at,"stderr_hint":"unknown","stderr_excerpt":null,"signal":libc::SIGABRT,
+        "resources":{"memory_oom_events":0,"memory_oom_kill_events":0,"pids_max_events":0}
+    }));
+    finished(&db, &mut e, &order, &r)?;
+    let id: String = db
+        .conn
+        .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
+    assert!(!repair_tick(&db, &repair::Config::default())?);
+    e = db.epoch(e.epoch)?;
+    Ok((tmp, db, e, id))
+}
+#[test]
+fn idle_probe_matches_real_drained_receipt_once_even_after_rechecks() -> Result<()> {
+    use crate::engine::diagnostic::idle::idle_ticket;
+    let (_tmp, db, mut e, id) = abort_fixture()?;
+    let at = now();
+    assert_eq!(idle_ticket(&db, &e, at)?, Some(id.clone()));
+    assert!(idle_ticket(&db, &e, at + 10801).is_err());
+    e.restart_after = at + 9;
+    assert!(idle_ticket(&db, &e, at)?.is_none());
+    e.restart_after = at;
+    e.held = true;
+    assert!(idle_ticket(&db, &e, at)?.is_none());
+    e.held = false;
+    e.operation = Some(Uuid::new_v4());
+    assert!(idle_ticket(&db, &e, at)?.is_none());
+    e.operation = None;
+    assert_eq!(idle_ticket(&db, &e, at)?, Some(id));
+    db.conn.execute(
+        "INSERT INTO effects (id,epoch,kind,generation,spec,started,result)
+            VALUES (?1,?2,'diagnostic',?3,?4,?5,?6)",
+        params![
+            Uuid::new_v4().to_string(),
+            e.epoch,
+            db.generation,
+            "{}",
+            at,
+            "{}"
+        ],
+    )?;
+    assert!(idle_ticket(&db, &e, at)?.is_none());
+    Ok(())
+}
