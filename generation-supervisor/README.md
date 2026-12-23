@@ -201,7 +201,23 @@ The import checker cannot apply edits, start a replay, publish to R2, release an
 
 For [persistent epoch repair goals](README-replay.md#dedicated-repair-goals), add `--repair-lanes` to the controller command above. **This authorizes direct Git pushes to `account-updates` during active execution.** An independent merge agent reviews each eligible proposal. The controller runs local checks and plays random segments from three verified R2 archives before pushing. Review the [requirements and manual checks](README-replay.md#direct-repair-merges) on each server first. A merged fix still needs a qualified execution release.
 
-Add `--diagnostic-replays` to reproduce a failed local replay in its own lane. An advancing diagnostic has no time limit. The guardian stops it after 30 minutes without progress. A managed repair stays local unless the agent requests offload and the coordinator confirms critical disk pressure.
+Add `--diagnostic-replays` to reproduce a failed local replay in its own lane. The guardian stops it after 30 minutes without progress. System-scoped Agave diagnostics also retain the production runtime limit. They use the same on-disk accounts index, unpack settings and buffer size. While restoring, the watchdog counts growing storage and index allocations belonging to the private replay child. Those bytes do not count as transactions or applied slots. A managed repair stays local unless the agent requests offload and the coordinator confirms critical disk pressure.
+
+### Reproduce one historical Agave failure
+
+Use this mode for an authorized private diagnostic on an idle campaign with one exclusive, system-scoped Agave assignment. Keep the original execution binding, replay node, three artifacts and pending ticket intact. Check the current ticket during its initial three-hour local repair window. The offline check verifies identity and eligibility. It does not reserve space.
+
+```sh
+generation-supervisor --state "$STATE" check --config "$CONFIG" --sha256 "$SHA" --diagnose-ticket "$TICKET"
+```
+
+After stopping the former controller and confirming its service cannot restart, start a single replacement under the same account with the same protected configuration. Use the original campaign UUID. This example runs in the foreground.
+
+```sh
+generation-supervisor --state "$STATE" run --headless --listen --campaign "$UUID" --execute "$CONFIG" --sha256 "$SHA" --diagnose-ticket "$TICKET"
+```
+
+The controller respects pause and drain. Confirm sole ownership before any authorized resume. It checks live inventory, status, placement and release coverage again. It may reserve one private replay and reconcile ordinary status. It cannot dispatch production work, start repair agents, take over orphan statuses, publish an archive or run storage maintenance. It stays in this mode after the run. Check the diagnostic result and physical drain, then pause before switching controllers. An interrupted reservation must be reconciled by the controller with its existing operation ID. Reissuing the ticket cannot launch a second diagnostic. A passing private diagnostic confers no production retry authority.
 
 When both orders match the same repair ticket and attempt, the repair thread can compare the selected parent, worker and guardian digests and the memory limits in the orders. It compares snapshot SHA-256 and length from the drained acquisition receipt and the diagnostic order. Missing or invalid snapshot evidence leaves the comparison unknown. Matching inputs alone cannot establish the cause of a failure or authorize a retry.
 

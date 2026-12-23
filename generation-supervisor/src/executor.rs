@@ -26,6 +26,7 @@ use std::{
 };
 use uuid::Uuid;
 mod resources;
+mod restore;
 mod sender;
 mod system_limits;
 mod system_scope;
@@ -478,7 +479,11 @@ impl Order {
         if let Action::DiagnosticReplay { snapshot, .. } = &self.action {
             let source = snapshot.path.parent().context("missing snapshot parent")?;
             let valid = match self.stall_timeout() {
-                Some(seconds) => seconds == stall::SECONDS && self.runtime == 0,
+                Some(seconds) => {
+                    seconds == stall::SECONDS
+                        && (self.runtime == 0
+                            || self.scoped_agave() && self.runtime <= i64::MAX as u64)
+                }
                 None => (1..=10_800).contains(&self.runtime),
             };
             ensure!(
@@ -498,7 +503,7 @@ impl Order {
     }
 
     fn scope_runtime(&self) -> String {
-        if self.stall_timeout().is_some() {
+        if self.stall_timeout().is_some() && self.runtime == 0 {
             // The independent guardian enforces inactivity even while the
             // controller is offline. A fixed systemd age would kill useful work.
             "infinity".into()
@@ -728,13 +733,32 @@ impl Order {
         }
         Ok(Check::Closed(Box::new(data)))
     }
+    fn scoped_agave(&self) -> bool {
+        self.system_scope.is_some()
+            && self.action.is_replay()
+            && replay::modern_epoch(self.plan.epoch)
+    }
+
+    fn configure_replay(&self, job: &mut CommandSpec) {
+        if self.scoped_agave() {
+            job.env
+                .insert("JETSTREAMER_SNAPSHOT_UNPACK_NO_PERCENT".into(), "1".into());
+            job.env.insert(
+                "JETSTREAMER_BUFFER_WINDOW".into(),
+                (512u64 << 20).to_string(),
+            );
+            job.env
+                .insert("JETSTREAMER_ACCOUNTS_INDEX_ON_DISK".into(), "1".into());
+        }
+    }
+
     fn job(
         &self,
         owner: &Owner,
         started: Instant,
         watch: &mut stall::Watch,
     ) -> Result<CommandSpec> {
-        match &self.action {
+        let mut job = match &self.action {
             Action::Probe(g) => {
                 auth::ensure_login(g)?;
                 self.plan.preflight(g)
@@ -743,21 +767,10 @@ impl Order {
             Action::Replay => {
                 let mut progress = Progress::guardian(owner, Phase::Warmup, Sample::default());
                 let mut guard = self.scan_guard(owner, started);
-                let mut job = self.execution_plan()?.replay_checked(|read| {
+                self.execution_plan()?.replay_checked(|read| {
                     guard()?;
                     progress.record_scan(self, None, read, self.plan.snapshot.size)
-                })?;
-                if self.system_scope.is_some() && replay::modern_epoch(self.plan.epoch) {
-                    job.env
-                        .insert("JETSTREAMER_SNAPSHOT_UNPACK_NO_PERCENT".into(), "1".into());
-                    job.env.insert(
-                        "JETSTREAMER_BUFFER_WINDOW".into(),
-                        (512u64 << 20).to_string(),
-                    );
-                    job.env
-                        .insert("JETSTREAMER_ACCOUNTS_INDEX_ON_DISK".into(), "1".into());
-                }
-                Ok(job)
+                })
             }
             Action::DiagnosticReplay { snapshot, .. } => {
                 let mut setup = Progress {
@@ -852,7 +865,9 @@ impl Order {
                     env: Default::default(),
                 })
             }
-        }
+        }?;
+        self.configure_replay(&mut job);
+        Ok(job)
     }
 
     fn yield_requested(&self) -> Result<bool> {
@@ -883,7 +898,7 @@ impl Order {
     }
 
     fn runtime_reached(&self, started: Instant) -> bool {
-        if self.stall_timeout().is_some() {
+        if self.stall_timeout().is_some() && self.runtime == 0 {
             return false;
         }
         // Leave time for the scope to persist the diagnostic, even if a
@@ -905,7 +920,7 @@ struct DirectorySize {
 
 /// Count each inode once without following links. Logical lengths track the
 /// same regular files as a storage manifest, even when they are sparse.
-fn directory_size(dir: &Path) -> Result<DirectorySize> {
+fn directory_size(dir: &Path, mut unpack: Option<&mut restore::Unpack>) -> Result<DirectorySize> {
     use std::collections::HashSet;
     let mut paths = vec![dir.to_owned()];
     let mut size = DirectorySize::default();
@@ -923,6 +938,9 @@ fn directory_size(dir: &Path) -> Result<DirectorySize> {
             .saturating_add(m.blocks().saturating_mul(512));
         if m.is_file() {
             size.apparent = size.apparent.saturating_add(m.len());
+            if let Some(unpack) = unpack.as_deref_mut() {
+                unpack.record(&path, &m);
+            }
         } else if m.is_dir() {
             for d in fs::read_dir(path)? {
                 paths.push(d?.path());
@@ -932,11 +950,16 @@ fn directory_size(dir: &Path) -> Result<DirectorySize> {
     Ok(size)
 }
 pub(crate) fn allocated(dir: &Path) -> Result<u64> {
-    Ok(directory_size(dir)?.allocated)
+    Ok(directory_size(dir, None)?.allocated)
 }
 
-fn sample_cache(dir: &Path, s: &mut Sample, replay: bool) -> Result<u64> {
-    let size = directory_size(dir)?;
+fn sample_cache(
+    dir: &Path,
+    s: &mut Sample,
+    replay: bool,
+    unpack: Option<&mut restore::Unpack>,
+) -> Result<u64> {
+    let size = directory_size(dir, unpack)?;
     s.cache = s.cache.max(size.allocated);
     if replay && size.apparent > 0 {
         s.cache_apparent = s.cache_apparent.max(Some(size.apparent));
@@ -944,7 +967,12 @@ fn sample_cache(dir: &Path, s: &mut Sample, replay: bool) -> Result<u64> {
     Ok(size.allocated)
 }
 
-fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Result<()> {
+fn snapshot(
+    order: &Order,
+    p: &mut Progress,
+    counters: &telemetry::Shared,
+    unpack: Option<&mut restore::Unpack>,
+) -> Result<()> {
     let plan = &order.plan;
     let mut s = p.sample.clone();
     let before = s.clone();
@@ -953,7 +981,7 @@ fn snapshot(order: &Order, p: &mut Progress, counters: &telemetry::Shared) -> Re
     let cache = if delivery {
         0
     } else {
-        sample_cache(&plan.cache_path(), &mut s, order.action.is_replay())?
+        sample_cache(&plan.cache_path(), &mut s, order.action.is_replay(), unpack)?
     };
     let size = allocated(&plan.output_dir())?
         + if delivery {
@@ -1437,8 +1465,9 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     };
     // A manifest walk over a large cache can take many seconds. The free
     // space guard must keep running while a single sampler works in parallel.
-    let mut sampler: Option<thread::JoinHandle<Result<Progress>>> = None;
-    let gather = |h: thread::JoinHandle<Result<Progress>>| -> Result<Progress> {
+    type Measurement = (Progress, Option<restore::Point>);
+    let mut sampler: Option<thread::JoinHandle<Result<Measurement>>> = None;
+    let gather = |h: thread::JoinHandle<Result<Measurement>>| -> Result<Measurement> {
         h.join()
             .map_err(|_| anyhow::anyhow!("allocation sampler panicked"))?
     };
@@ -1452,9 +1481,10 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             return Err(e.context("system scope limits changed"));
         }
         let secs = begin.elapsed().as_secs();
+        let mut unpack = None;
         if sampler.as_ref().is_some_and(|h| h.is_finished()) {
             match gather(sampler.take().unwrap()) {
-                Ok(measured) => p = measured,
+                Ok(measured) => (p, unpack) = measured,
                 Err(_) => {
                     kill(pid);
                     stopped(rf, &p, child.wait());
@@ -1487,6 +1517,9 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             let tick = Instant::now();
             if let Ok(observed) = counters.lock() {
                 watch.replay(tick, now(), &observed);
+                if let Some(point) = unpack {
+                    watch.unpack(tick, now(), point);
+                }
             }
             p.sample.diagnostic_progress_at = Some(watch.changed_at);
             if watch.expired(tick) {
@@ -1527,9 +1560,12 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             let job = order.clone();
             let mut snap = p.clone();
             let samples = counters.clone();
+            let scope = owner.clone();
             sampler = Some(thread::spawn(move || {
-                snapshot(&job, &mut snap, &samples)?;
-                Ok(snap)
+                let mut unpack = restore::Unpack::start(&job, &scope, &snap);
+                snapshot(&job, &mut snap, &samples, unpack.as_mut())?;
+                let point = unpack.and_then(|scan| scan.finish(&job, &scope, &snap));
+                Ok((snap, point))
             }));
             next = secs + 10;
         }
@@ -1559,7 +1595,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let measured = sampler.map(gather).transpose();
     let stdout = stdout.join();
     let stderr = stderr.join();
-    if let Some(sample) = measured? {
+    if let Some((sample, _)) = measured? {
         p = sample;
     }
     let stdout = stdout.map_err(|_| anyhow::anyhow!("stdout reader stopped"))?;
@@ -1574,7 +1610,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     if exit.success() && matches!(order.action, Action::Download(..)) {
         p.sample.verifying_since = Some(now());
     }
-    snapshot(order, &mut p, &counters)?;
+    snapshot(order, &mut p, &counters, None)?;
     ensure!(!disk_floor_reached(order)?, "final disk overrun");
     if !exit.success() {
         if fs::read_to_string(cg.join("memory.events"))?
@@ -1855,6 +1891,29 @@ mod tests {
         assert_eq!(resumed.scope_runtime(), "infinity");
         assert!(!resumed.runtime_reached(start));
         assert_eq!(resumed.stall_timeout(), Some(1800));
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_agave_reproduction_keeps_both_stall_and_runtime_limits() -> Result<()> {
+        let (_tmp, mut o) = diagnostic_order()?;
+        o.system_scope = Some(Default::default());
+        o.plan.epoch = 1000;
+        o.runtime = 604800;
+        if let Action::DiagnosticReplay {
+            stall_timeout_secs, ..
+        } = &mut o.action
+        {
+            *stall_timeout_secs = Some(1800);
+        }
+        o.check_diagnostic_limits()?;
+        assert_eq!(o.scope_runtime(), "604800");
+        assert_eq!(o.stall_timeout(), Some(1800));
+        assert!(!o.runtime_reached(Instant::now()));
+        o.issued -= 604799;
+        assert!(o.runtime_reached(Instant::now()));
+        o.system_scope = None;
+        assert!(o.check_diagnostic_limits().is_err());
         Ok(())
     }
 
@@ -2249,7 +2308,7 @@ mod tests {
             blocks += fs::symlink_metadata(path)?.blocks();
         }
         let mut sample = Sample::default();
-        let resident = sample_cache(&cache, &mut sample, true)?;
+        let resident = sample_cache(&cache, &mut sample, true, None)?;
         assert_eq!(resident, blocks * 512);
         assert_eq!(sample.cache, resident);
         assert_eq!(sample.cache_apparent, Some(bytes + 3));
@@ -2262,12 +2321,12 @@ mod tests {
         let file = temp.path().join("entry");
         fs::write(&file, b"initial data")?;
         let mut sample = Sample::default();
-        sample_cache(temp.path(), &mut sample, false)?;
+        sample_cache(temp.path(), &mut sample, false, None)?;
         assert_eq!(sample.cache_apparent, None);
-        sample_cache(temp.path(), &mut sample, true)?;
+        sample_cache(temp.path(), &mut sample, true, None)?;
         fs::write(&file, b"x")?;
         sample.cache = 1 << 40;
-        let current = sample_cache(temp.path(), &mut sample, true)?;
+        let current = sample_cache(temp.path(), &mut sample, true, None)?;
         assert_eq!(current, allocated(temp.path())?);
         assert_eq!(sample.cache, 1 << 40);
         assert_eq!(sample.cache_apparent, Some(12));

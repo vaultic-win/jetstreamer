@@ -39,6 +39,7 @@ mod routes;
 mod sizes;
 mod stream;
 mod takeover;
+pub use diagnostic::check_diagnostic_ticket;
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;
 pub use landed::explain_private_tail;
@@ -3470,6 +3471,7 @@ fn cycle(
     sudo: bool,
     between_batches: bool,
     repoll: Option<&Poll>,
+    takeover_allowed: bool,
 ) -> Result<Option<()>> {
     let cfg = &runtime.cfg;
     if inventory_due(db, now())? {
@@ -3479,7 +3481,7 @@ fn cycle(
     finish_cycle(
         db,
         &cfg.limits,
-        |due| takeover::report(db, runtime, due, can_audit),
+        |due| takeover::report(db, runtime, due, can_audit && takeover_allowed),
         cfg.dashboard.as_ref(),
         can_audit,
     )
@@ -3548,6 +3550,7 @@ pub struct Options {
     pub live_plan: Option<r2::Bound>,
     pub daemon: bool,
     pub diagnostic_replays: bool,
+    pub target: Option<(r2::Bound, String)>,
     pub follow: bool,
     pub recovery: Option<crate::recovery::Options>,
     pub config: Option<Config>,
@@ -3563,6 +3566,10 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 && (options.follow || options.config.is_some())
                 && !options.once),
         "diagnostic replays require live execution with repair lanes"
+    );
+    ensure!(
+        options.target.is_none() || options.offload.is_none(),
+        "diagnostic cannot run storage"
     );
     if let Some(ref pin) = options.offload {
         ensure!(
@@ -3590,6 +3597,27 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         options.recovery.is_none() || !options.once,
         "source repairs require a persistent controller"
     );
+    if let Some((pin, ticket)) = &options.target {
+        ensure!(
+            !options.once
+                && !options.resume
+                && !options.follow
+                && !options.diagnostic_replays
+                && options.recovery.is_none()
+                && options.live_plan.is_none()
+                && options.offload.is_none(),
+            "ticket-only execution cannot combine with other authority"
+        );
+        let requested = options
+            .config
+            .as_ref()
+            .context("missing diagnostic config")?;
+        let bound = check_diagnostic_ticket(db, pin, ticket)?;
+        ensure!(
+            serde_json::to_value(requested)? == serde_json::to_value(bound)?,
+            "changed diagnostic config"
+        );
+    }
     let capture = if db.config.track_tip && !options.once {
         crate::tip::capture::Capture::load(db, options.live_plan)?
     } else {
@@ -3599,11 +3627,21 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         );
         None
     };
+    ensure!(
+        options.target.is_none() || capture.is_none(),
+        "named diagnostics require historical-only execution"
+    );
     let mut stream = stream::Pipeline::new(capture);
     let mut runtime = options
         .config
         .map(|c| routes::Runtime::new(db, c))
         .transpose()?;
+    if let Some((pin, _)) = &options.target {
+        runtime
+            .as_mut()
+            .context("missing diagnostic runtime")?
+            .pin_diagnostic(db, pin)?;
+    }
     let mut recovery = options
         .recovery
         .map(|o| crate::recovery::Recovery::start(db, o))
@@ -3643,7 +3681,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut last_gc = 0;
     // The registration retains the original writer lock. Only this loop
     // may extend the enrollment, between controller-owned worker batches.
-    let mut tracked = if db.config.track_tip {
+    let mut tracked = if db.config.track_tip && options.target.is_none() {
         Some(db.maintenance()?)
     } else {
         None
@@ -3814,7 +3852,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             let mut repoll = false;
             if reports.due(now(), dirty, between_batches) && !stop.load(Ordering::SeqCst) {
                 let live = (!options.once).then_some(&workers);
-                let result = cycle(db, r, options.sudo_read, between_batches, live);
+                let result = cycle(
+                    db,
+                    r,
+                    options.sudo_read,
+                    between_batches,
+                    live,
+                    options.target.is_none(),
+                );
                 reports.checked(now(), between_batches, &result);
                 if let Some(outcome) = result.transpose() {
                     gate(&db.conn, "publication", outcome)?;
@@ -3827,7 +3872,17 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             dirty = false;
             // Reserve the first free maintenance turn for a verified landing.
             // Read the durable queue even after restart or an interrupted status CAS.
-            if !stop.load(Ordering::SeqCst)
+            if let Some((_, ticket)) = &options.target {
+                // Stay in this branch before, during and after the one allowed
+                // reservation. Never fall through to enrollment, repair,
+                // production, cleanup, handoff, or an offload batch.
+                if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
+                    replanned = plan_after_work(db, limits, replanned)?;
+                    let admitted = diagnostic::admit_ticket(db, r, &hash, ticket);
+                    dirty |= matches!(admitted, Ok(true));
+                    gate(&db.conn, "admission", admitted.map(|_| ()))?;
+                }
+            } else if !stop.load(Ordering::SeqCst)
                 && between_batches
                 && !db.paused()?
                 && let Some(job) = landed::next(db, cfg)?

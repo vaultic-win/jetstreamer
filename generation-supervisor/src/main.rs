@@ -324,6 +324,9 @@ enum Cmd {
         /// Reproduce local failures privately. Stop after 30 minutes without progress.
         #[arg(long, requires = "repair_lanes")]
         diagnostic_replays: bool,
+        /// Admit only the first private reproduction of this exact Agave repair ticket.
+        #[arg(long, requires_all=["campaign","execute"], conflicts_with_all=["once","follow","range","recover","resume","offload","live_plan"])]
+        diagnose_ticket: Option<String>,
         /// Exact source commit to analyze.
         #[arg(long, requires = "recover")]
         revision: Option<String>,
@@ -396,6 +399,9 @@ enum Cmd {
     },
     /// Confirm execution policy, destinations and all assigned replay source bindings, offline.
     Check {
+        /// Verify the existing singleton binding and drained ticket without reserving work.
+        #[arg(long)]
+        diagnose_ticket: Option<String>,
         #[arg(long)]
         config: PathBuf,
         #[arg(long)]
@@ -839,10 +845,22 @@ fn main() -> Result<()> {
             }
             print(&sender)
         }
-        Cmd::Check { config, sha256 } => {
+        Cmd::Check {
+            config,
+            sha256,
+            diagnose_ticket,
+        } => {
             let db = State::open(&dir, None, false)?;
             open_files::report(db.config.first, open_files::Launcher::Shell);
             let (count, previews) = engine::check_config(&db, &config, &sha256)?;
+            if let Some(ticket) = diagnose_ticket {
+                let pin = generation_supervisor::r2::Bound {
+                    path: config,
+                    sha256,
+                };
+                engine::check_diagnostic_ticket(&db, &pin, &ticket)?;
+                println!("Private diagnostic inputs match. Live admission is still required.");
+            }
             println!("{count} source assignments passed offline enrollment checks.");
             if !previews.is_empty() {
                 println!("Preview only, awaiting reader qualification for epochs {previews:?}.");
@@ -938,6 +956,7 @@ fn main() -> Result<()> {
             investigate_replay,
             repair_lanes,
             diagnostic_replays,
+            diagnose_ticket,
             revision,
             codex,
             probe_gcs,
@@ -955,6 +974,16 @@ fn main() -> Result<()> {
                     "campaign identity changed"
                 );
             }
+            let target = if let Some(ticket) = diagnose_ticket {
+                let pin = generation_supervisor::r2::Bound {
+                    path: execute.clone().context("missing diagnostic release")?,
+                    sha256: sha256.clone().context("missing diagnostic digest")?,
+                };
+                engine::check_diagnostic_ticket(&State::open(&dir, None, false)?, &pin, &ticket)?;
+                Some((pin, ticket))
+            } else {
+                None
+            };
             let db = if dir.join("state.db").is_file() {
                 State::open(&dir, None, true)?
             } else {
@@ -1016,6 +1045,7 @@ fn main() -> Result<()> {
                 }),
                 daemon: listen,
                 diagnostic_replays,
+                target,
                 follow,
                 recovery,
                 offload: offload.map(|path| generation_supervisor::r2::Bound {
@@ -1453,6 +1483,47 @@ mod commands {
             let mut invalid = chain.clone();
             invalid[index][1] = "not-a-sha256";
             assert!(parse(&invalid).is_err(), "invalid {}", chain[index][0]);
+        }
+    }
+
+    #[test]
+    fn named_diagnostic_requires_a_single_pinned_controller_without_recovery() {
+        let args = [
+            "gs",
+            "run",
+            "--campaign",
+            "9ea9d6a9-6ac6-4b65-8da4-a81579d8e627",
+            "--execute",
+            "/cfg",
+            "--sha256",
+            "hash",
+            "--diagnose-ticket",
+            "ticket",
+        ];
+        assert!(Cli::try_parse_from(args).is_ok());
+        for start in [2, 4, 6] {
+            let mut broken = args.to_vec();
+            broken.drain(start..start + 2);
+            assert!(Cli::try_parse_from(broken).is_err());
+        }
+        for flags in [
+            &["--once"][..],
+            &["--follow"],
+            &["--resume"],
+            &["--range", "1000-tip"],
+            &["--live-plan", "/plan", "--live-sha256", &"a".repeat(64)],
+            &[
+                "--repair-source",
+                "/repo",
+                "--revision",
+                "rev",
+                "--codex",
+                "/cli",
+                "--repair-lanes",
+                "--diagnostic-replays",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(args.iter().chain(flags)).is_err());
         }
     }
 

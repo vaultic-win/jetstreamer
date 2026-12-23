@@ -1,6 +1,6 @@
 //! One clock per diagnostic guardian. The controller can restart without
 //! resetting it. Wall time is used only for the operator-facing projection.
-use super::telemetry::Counters;
+use super::{restore, telemetry::Counters};
 use std::time::{Duration, Instant};
 
 pub(crate) const SECONDS: u64 = 30 * 60;
@@ -10,6 +10,7 @@ pub(crate) const REASON: &str = "diagnostic stalled for 30 minutes";
 struct Watermarks {
     copied: u64,
     verified: u64,
+    unpacked: Option<restore::Point>,
     applied: Option<(u64, u64)>,
     // A phase or cohort boundary can reset tx/account counts. A transition
     // can advance once, and a regressing sample cannot reset the baseline.
@@ -51,6 +52,17 @@ impl Watch {
         self.observe(tick, at, |p| {
             p.copied = p.copied.max(copied);
             p.verified = p.verified.max(verified.unwrap_or_default());
+        });
+    }
+
+    pub(super) fn unpack(&mut self, tick: Instant, at: i64, point: restore::Point) {
+        if self.expired(tick) {
+            return;
+        }
+        self.observe(tick, at, |p| {
+            if p.phase.is_none() && p.applied.is_none() && point.advances(p.unpacked) {
+                p.unpacked = Some(point);
+            }
         });
     }
 
