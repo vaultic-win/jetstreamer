@@ -1072,7 +1072,7 @@ pub(super) mod tests {
                 archive_sha256: sha("archive"),
                 archive_length: 7,
                 staged_etag: None,
-                overwrite_existing: false,
+                replace_archive: None,
                 uploader_sha256: upload.clone(),
             }),
             verify: false,

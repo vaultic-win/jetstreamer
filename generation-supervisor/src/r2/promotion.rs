@@ -514,12 +514,10 @@ fn playback_inputs(
         let (_, create) = event("create-intent")?;
         let (_, complete) = event("complete-intent")?;
         ensure!(
-            create
-                == json!({"key":key,"length":plan.archive_length,
-                "sha256":plan.archive_sha256,"part_size":part})
+            create == plan.create_intent()?
                 && complete["key"] == key
                 && complete["parts"] == plan.archive_length.div_ceil(part)
-                && complete["if_none_match"] == "*",
+                && plan.completion_matches(&complete),
             "different multipart intent"
         );
         complete["etag"]
@@ -1322,7 +1320,7 @@ mod tests {
             archive_length: archive.length,
             archive_sha256: archive.metadata["sha256"].clone(),
             staged_etag: None,
-            overwrite_existing: false,
+            replace_archive: None,
             uploader_sha256: "b".repeat(64),
             delivery: d,
         };
@@ -1467,6 +1465,28 @@ mod tests {
 
     #[test]
     fn original_timeline_recovers_only_matching_events_and_composite() -> Result<()> {
+        delivery_timeline(None, false)
+    }
+
+    #[test]
+    fn matching_archive_requires_readback_to_reconcile_a_marker_without_upload() -> Result<()> {
+        delivery_timeline(None, true)
+    }
+
+    #[test]
+    fn replacement_timeline_requires_verified_predecessor_and_conditional_completion() -> Result<()>
+    {
+        delivery_timeline(
+            Some(ArchiveReplacement {
+                etag: format!("{}-3", "a".repeat(32)),
+                length: 117,
+                sha256: "8".repeat(64),
+            }),
+            false,
+        )
+    }
+
+    fn delivery_timeline(replace_archive: Option<ArchiveReplacement>, reuse: bool) -> Result<()> {
         let root = tmp();
         let journal = tmp();
         let dir = journal.path();
@@ -1483,8 +1503,8 @@ mod tests {
             delivery: d,
             archive_length: archive.length,
             archive_sha256: proof.archive_sha256.clone(),
-            staged_etag: None,
-            overwrite_existing: false,
+            staged_etag: reuse.then(|| archive.etag.clone()),
+            replace_archive,
             uploader_sha256: "b".repeat(64),
         };
         let args = p.prepare(dir)?;
@@ -1494,7 +1514,23 @@ mod tests {
             checksum: None,
         }
         .classify()?;
-        assert_eq!(p.predecessor(dir, false, &missing)?, (false, false));
+        if let Some(old) = &p.replace_archive {
+            assert!(p.predecessor(dir, false, &missing).is_err());
+            let mut prior = InventoryEntry {
+                state: InventoryState::ArchiveOnly,
+                archive_etag: Some(old.etag.clone()),
+                archive_length: Some(old.length),
+                archive_metadata_sha256: Some(old.sha256.clone()),
+                ..missing.clone()
+            };
+            assert_eq!(p.predecessor(dir, false, &prior)?, (false, false));
+            prior.archive_length = Some(old.length + 1);
+            assert!(p.predecessor(dir, false, &prior).is_err());
+        } else if reuse {
+            assert!(p.predecessor(dir, false, &missing).is_err());
+        } else {
+            assert_eq!(p.predecessor(dir, false, &missing)?, (false, false));
+        }
         let event = |name: &str, detail: Value| -> Result<Bound> {
             let v = json!({
                 "plan_sha256":args.last().unwrap(),"event":name,"detail":detail,
@@ -1518,26 +1554,32 @@ mod tests {
                 "archive":identity(&key)?, "checksum":identity(&checksum)?, "sha256":p.archive_sha256
             }),
         )?;
-        event(
-            "create-intent",
-            json!({
+        if !reuse {
+            let mut creation = json!({
                 "key":key, "length":archive.length, "sha256":p.archive_sha256, "part_size":64 << 20
-            }),
-        )?;
-        assert!(p.predecessor(dir, false, &missing).is_err());
-        event("upload-id", json!({"key":key, "upload_id":"own"}))?;
-        event(
-            "part-1",
-            json!({
-                "number":1,"length":archive.length,"etag":tag,"md5":tag,"sha256":p.archive_sha256
-            }),
-        )?;
-        event(
-            "complete-intent",
-            json!({
-                "key":key,"parts":1,"etag":archive.etag,"composite_sha256":composite,"if_none_match":"*"
-            }),
-        )?;
+            });
+            if let Some(old) = &p.replace_archive {
+                creation["replacement_verified"] = json!(old);
+            }
+            event("create-intent", creation)?;
+            assert!(p.predecessor(dir, false, &missing).is_err());
+            event("upload-id", json!({"key":key, "upload_id":"own"}))?;
+            event(
+                "part-1",
+                json!({
+                    "number":1,"length":archive.length,"etag":tag,"md5":tag,"sha256":p.archive_sha256
+                }),
+            )?;
+            let mut completion = json!({
+                "key":key,"parts":1,"etag":archive.etag,"composite_sha256":composite
+            });
+            if let Some(old) = &p.replace_archive {
+                completion["if_match"] = json!(old.etag);
+            } else {
+                completion["if_none_match"] = json!("*");
+            }
+            event("complete-intent", completion)?;
+        }
         event(
             "staged",
             json!({
@@ -1556,7 +1598,7 @@ mod tests {
             checksum: None,
         }
         .classify()?;
-        assert_eq!(p.predecessor(dir, false, &staged)?, (true, false));
+        assert_eq!(p.predecessor(dir, false, &staged)?, (!reuse, false));
         event("playback-verified", json!(proof.remote))?;
         event(
             "commit-intent",
@@ -1593,11 +1635,32 @@ mod tests {
         })?;
         assert_eq!(polls, log.1.len());
         assert_eq!(p.events(dir, &proof, &composite, &mut || Ok(()))?, log);
-        assert_eq!(log.1.len(), 12);
-        assert!(
-            p.events(dir, &proof, "different-local-composite", &mut || Ok(()))
-                .is_err()
-        );
+        let expected_events = if reuse { 8 } else { 12 };
+        assert_eq!(log.1.len(), expected_events);
+        if p.replace_archive.is_some() {
+            for (file, field, value) in [
+                ("create-intent.json", "replacement_verified", Value::Null),
+                ("complete-intent.json", "if_match", json!(archive.etag)),
+                ("complete-intent.json", "if_none_match", json!("*")),
+            ] {
+                let path = dir.join(file);
+                let bytes = fs::read(&path)?;
+                let mut changed: Value = serde_json::from_slice(&bytes)?;
+                changed["detail"][field] = value;
+                fs::remove_file(&path)?;
+                commit(dir, file, &serde_json::to_vec(&changed)?)?;
+                assert!(p.events(dir, &proof, &composite, &mut || Ok(())).is_err());
+                assert!(p.predecessor(dir, false, &proof.pair.classify()?).is_err());
+                fs::remove_file(&path)?;
+                commit(dir, file, &bytes)?;
+            }
+        }
+        if !reuse {
+            assert!(
+                p.events(dir, &proof, "different-local-composite", &mut || Ok(()))
+                    .is_err()
+            );
+        }
         let mut wrong = p.clone();
         wrong.generation += 1;
         assert!(
@@ -1607,7 +1670,7 @@ mod tests {
         );
         assert!(p.predecessor(dir, false, &staged).is_err());
         let row = proof.pair.classify()?;
-        assert_eq!(p.predecessor(dir, false, &row)?, (true, true));
+        assert_eq!(p.predecessor(dir, false, &row)?, (!reuse, true));
         assert!(wrong.predecessor(dir, false, &row).is_err());
         let mut wrapper = json!({"schema":"generation-supervisor-landing-v1","identity":digest(&serde_json::to_vec(&json!([p.destination,proof.pair]))?),"epoch":n,"attempt_id":p.attempt_id,"operation_id":p.operation_id,"writer_generation":p.generation,"plan":log.0,"events":log.1,"delivery":proof});
         p.check_landing(dir, &wrapper, &json!(proof))?;
@@ -1616,9 +1679,14 @@ mod tests {
         event("receipt", json!(proof.receipt))?;
         assert_eq!(
             p.events(dir, &proof, &composite, &mut || Ok(()))?.1.len(),
-            13
+            expected_events + 1
         );
-        fs::remove_file(dir.join("part-1.json"))?;
+        if reuse {
+            fs::remove_file(dir.join("bytes-verified.json"))?;
+            assert!(p.predecessor(dir, false, &row).is_err());
+        } else {
+            fs::remove_file(dir.join("part-1.json"))?;
+        }
         assert!(p.events(dir, &proof, &composite, &mut || Ok(())).is_err());
         Ok(())
     }

@@ -886,14 +886,7 @@ impl Order {
                 publisher.verify()?;
                 let live = r2::LiveR2::from_env(&plan.destination)?;
                 let row = live.pair(plan.epoch)?.classify()?;
-                use r2::InventoryState::*;
-                ensure!(
-                    matches!(
-                        (row.state, *verify),
-                        (Missing, false) | (ArchiveOnly, false) | (ReadyPair, true)
-                    ) && row.archive_etag == plan.staged_etag,
-                    "destination changed before execution"
-                );
+                plan.check_destination(&row, *verify)?;
                 let dir = self.dir.join("delivery");
                 private(&dir)?;
                 private(&plan.delivery.receipt_directory)?;

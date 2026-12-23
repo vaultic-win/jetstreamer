@@ -949,10 +949,33 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
             continue;
         }
         let seen = &inventory[(n - db.config.first) as usize];
-        if e.inventory != "missing" || seen.pair.classify()?.state != r2::InventoryState::Missing {
+        let seen_state = seen.pair.classify()?.state;
+        let missing = e.inventory == "missing" && seen_state == r2::InventoryState::Missing;
+        let archive_only =
+            e.inventory == "archive-only" && seen_state == r2::InventoryState::ArchiveOnly;
+        if !missing && !archive_only {
             continue;
         }
-        if e.imported {
+        // An archive-only row is eligible for the generic fresh-generation
+        // path only while it is completely owner-free. Held/imported rows,
+        // including E256's retained-import workflow, stay on their explicit
+        // handoff path and never get adopted here.
+        if archive_only
+            && (e.imported
+                || e.held
+                || e.owner.is_some()
+                || e.operation.is_some()
+                || e.status.is_some()
+                || seen.status.is_some()
+                || waiting.contains(&n)
+                || handoff::reserved(db, n)?
+                || status_pending(&db.conn, n)?
+                || repair::pending_retry(&db.conn, n)?.is_some()
+                || stream::claimed(db, &e)? )
+        {
+            continue;
+        }
+        if e.imported && missing {
             if waiting.contains(&n)
                 || seen.status.is_some()
                 || matches!(
@@ -1182,17 +1205,26 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 owned |= created;
                 committed |= marker;
             }
-            let mut overwrite_existing = false;
+            let mut replace_archive = None;
             let mut staged_etag = None;
             let verify = match row.state {
                 Missing if !owned && !committed => false,
                 ArchiveOnly if !owned && !committed => {
-                    match r2::archive_only_recovery(&row, &a.sha256, true)? {
+                    let eligible = e.owner.is_none()
+                        && e.operation.is_none()
+                        && e.status.is_none()
+                        && !e.imported
+                        && !e.held
+                        && !handoff::reserved(db, n)?
+                        && !status_pending(&db.conn, n)?
+                        && repair::pending_retry(&db.conn, n)?.is_none()
+                        && !stream::claimed(db, e)?;
+                    match r2::archive_only_recovery(&row, &a.sha256, eligible)? {
                         r2::ArchiveOnlyRecovery::ReuseRemote { etag } => {
                             staged_etag = Some(etag);
                         }
-                        r2::ArchiveOnlyRecovery::OverwriteRemote { .. } => {
-                            overwrite_existing = true;
+                        r2::ArchiveOnlyRecovery::OverwriteRemote { pin } => {
+                            replace_archive = Some(pin);
                         }
                     }
                     false
@@ -1201,9 +1233,13 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                     staged_etag = row.archive_etag.clone();
                     false
                 }
-                ReadyPair
-                    if owned && committed && row.sidecar_sha256.as_deref() == Some(&a.sha256) =>
+                // A same-hash archive-only recovery can commit its marker
+                // without owning a multipart upload. If that marker commit
+                // is the exact predecessor for this attempt, resume with
+                // verification instead of requiring a nonexistent upload.
+                ReadyPair if committed && row.sidecar_sha256.as_deref() == Some(&a.sha256) =>
                 {
+                    staged_etag = row.archive_etag.clone();
                     true
                 }
                 _ => bail!("canonical destination conflict or missing proof of prior upload"),
@@ -1232,7 +1268,7 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                     archive_sha256: a.sha256,
                     archive_length: a.bytes,
                     staged_etag,
-                    overwrite_existing,
+                    replace_archive,
                     uploader_sha256: cfg.uploader.sha256.clone(),
                 }),
             })

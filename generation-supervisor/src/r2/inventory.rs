@@ -20,12 +20,39 @@ pub enum InventoryState {
 /// `ReuseRemote` means that a freshly regenerated local archive has the same
 /// whole-file SHA-256 as the remote HEAD, so the uploader may skip the archive
 /// transfer and continue with the normal readback, playback and marker path.
-/// `OverwriteRemote` is explicit recovery and must be passed to the guarded
-/// sync command as `--overwrite-existing`.
+/// `OverwriteRemote` binds the exact predecessor for conditional replacement.
+/// It never grants the standalone uploader's unconditional overwrite flag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArchiveOnlyRecovery {
     ReuseRemote { etag: String },
-    OverwriteRemote { etag: String },
+    OverwriteRemote { pin: ArchiveReplacement },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveReplacement {
+    pub etag: String,
+    pub length: u64,
+    pub sha256: String,
+}
+
+impl ArchiveReplacement {
+    pub(super) fn validate(&self, local_sha256: &str) -> Result<()> {
+        etag(&self.etag)?;
+        ensure!(
+            self.length > 0 && lower_hex(&self.sha256, 64) && self.sha256 != local_sha256,
+            "replacement requires a distinct authenticated predecessor"
+        );
+        Ok(())
+    }
+
+    pub fn matches(&self, row: &InventoryEntry) -> bool {
+        row.state == InventoryState::ArchiveOnly
+            && row.archive_etag.as_ref() == Some(&self.etag)
+            && row.archive_length == Some(self.length)
+            && row.archive_metadata_sha256.as_ref() == Some(&self.sha256)
+            && row.sidecar_sha256.is_none()
+    }
 }
 
 /// Decide how to recover an archive-only row after a *fresh* local generation.
@@ -40,6 +67,7 @@ pub fn archive_only_recovery(
     local_sha256: &str,
     eligible: bool,
 ) -> Result<ArchiveOnlyRecovery> {
+    entry.validate()?;
     ensure!(
         entry.state == InventoryState::ArchiveOnly,
         "expected archive-only row"
@@ -68,7 +96,13 @@ pub fn archive_only_recovery(
     if remote_sha == local_sha256 {
         Ok(ArchiveOnlyRecovery::ReuseRemote { etag: remote_etag })
     } else {
-        Ok(ArchiveOnlyRecovery::OverwriteRemote { etag: remote_etag })
+        Ok(ArchiveOnlyRecovery::OverwriteRemote {
+            pin: ArchiveReplacement {
+                etag: remote_etag,
+                length: entry.archive_length.context("missing archive length")?,
+                sha256: remote_sha.to_owned(),
+            },
+        })
     }
 }
 

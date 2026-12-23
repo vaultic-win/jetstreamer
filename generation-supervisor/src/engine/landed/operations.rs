@@ -1146,7 +1146,7 @@ mod tests {
             archive_sha256: proof["archive_sha256"].as_str().unwrap().into(),
             archive_length: pair["archive"]["length"].as_u64().unwrap(),
             staged_etag: verify.then(|| pair["archive"]["etag"].as_str().unwrap().into()),
-            overwrite_existing: false,
+            replace_archive: None,
             uploader_sha256: publisher.sha256.clone(),
             delivery: r2::Delivery {
                 epoch: N,

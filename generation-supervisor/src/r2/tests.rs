@@ -248,7 +248,11 @@ fn archive_only_recovery_requires_fresh_hash_and_owner_free_snapshot() {
     assert_eq!(
         archive_only_recovery(&entry, &"b".repeat(64), true).unwrap(),
         ArchiveOnlyRecovery::OverwriteRemote {
-            etag: "abcd-1".into()
+            pin: ArchiveReplacement {
+                etag: "abcd-1".into(),
+                length: 10,
+                sha256: sha.clone(),
+            }
         }
     );
     assert!(archive_only_recovery(&entry, &sha, false).is_err());
@@ -367,10 +371,25 @@ fn supervisor_recipe_durable_and_revocable() {
         archive_length: 13,
         archive_sha256: "a".repeat(64),
         staged_etag: None,
-        overwrite_existing: false,
+        replace_archive: None,
         uploader_sha256: "b".repeat(64),
     };
     let args = p.prepare(d.path()).unwrap();
+    // Legacy orders and affected plan hashes must round-trip byte for byte.
+    let legacy = json!({
+        "epoch":227,"generation":2,"attempt_id":"new","operation_id":"a",
+        "destination":dest(),"delivery":p.delivery,"archive_length":13,
+        "archive_sha256":"a".repeat(64),"staged_etag":null,"uploader_sha256":"b".repeat(64)
+    });
+    let old: SupervisorPlan = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(old, p);
+    assert_eq!(json!(old), legacy);
+    assert_eq!(
+        fs::read(d.path().join("plan.json")).unwrap(),
+        serde_json::to_vec(&json!({
+            "schema":"generation-supervisor-sync-v1","plan":legacy,"args":p.delivery.args(false).unwrap(),
+        })).unwrap()
+    );
     assert_eq!(args, p.prepare(d.path()).unwrap());
     assert_eq!(args[0], "sync");
     assert!(
@@ -392,17 +411,66 @@ fn supervisor_recipe_durable_and_revocable() {
     let other = tmp();
     assert_eq!(p.prepare_verify(other.path()).unwrap()[0], "verify");
 
-    p.staged_etag = None;
-    p.overwrite_existing = true;
+    let target = ArchiveReplacement {
+        etag: "a".repeat(32) + "-1",
+        length: 17,
+        sha256: "e".repeat(64),
+    };
+    p.replace_archive = Some(target.clone());
     let recovery = tmp();
+    assert!(p.prepare(recovery.path()).is_err());
+    p.staged_etag = None;
+    assert!(p.body(true).is_err());
+    let row = InventoryEntry {
+        epoch: p.epoch,
+        state: InventoryState::ArchiveOnly,
+        archive_length: Some(target.length),
+        archive_etag: Some(target.etag.clone()),
+        archive_metadata_sha256: Some(target.sha256.clone()),
+        sidecar_sha256: None,
+        native_composite_sha256: false,
+    };
+    p.check_destination(&row, false).unwrap();
+    assert!(p.check_destination(&row, true).is_err());
+    for (field, value) in [
+        ("archive_etag", json!("other")),
+        ("archive_length", json!(12)),
+        ("archive_metadata_sha256", json!("c".repeat(64))),
+        ("sidecar_sha256", json!("e".repeat(64))),
+        ("state", json!("invalid-sidecar")),
+        ("epoch", json!(228)),
+    ] {
+        let mut changed = json!(row);
+        changed[field] = value;
+        assert!(
+            p.check_destination(&serde_json::from_value(changed).unwrap(), false)
+                .is_err(),
+            "{field}"
+        );
+    }
+    for (field, value) in [
+        ("etag", json!("*")),
+        ("length", json!(0)),
+        ("sha256", json!(p.archive_sha256)),
+    ] {
+        let mut changed = json!(p);
+        changed["replace_archive"][field] = value;
+        let plan: SupervisorPlan = serde_json::from_value(changed).unwrap();
+        assert!(plan.body(false).is_err(), "{field}");
+    }
+    let mut unpinned = legacy;
+    unpinned["overwrite_existing"] = json!(true);
+    assert!(serde_json::from_value::<SupervisorPlan>(unpinned).is_err());
     let args = p.prepare(recovery.path()).unwrap();
-    assert!(args.iter().any(|arg| arg == "--overwrite-existing"));
-    assert!(
+    assert!(!args.iter().any(|arg| arg == "--overwrite-existing"));
+    assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(recovery.path().join("plan.json")).unwrap())
-            .unwrap()["args"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == "--overwrite-existing")
+            .unwrap()["plan"]["replace_archive"],
+        json!(target)
     );
+    assert!(p.completion_matches(&json!({"if_match":target.etag})));
+    assert!(!p.completion_matches(&json!({"if_match":"other"})));
+    assert!(!p.completion_matches(&json!({"if_none_match":"*"})));
+    assert!(!p.completion_matches(&json!({"if_match":target.etag,"if_none_match":"*"})));
+    p.disarm(recovery.path()).unwrap();
 }

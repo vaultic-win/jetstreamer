@@ -1,7 +1,8 @@
 //! Upload verified Horizon archives to Cloudflare R2, restore verified copies,
 //! and retire local copies.
 //!
-//! The archive API surface is intentionally append-only. The sole remote
+//! Published archives are immutable. A supervised repair may conditionally
+//! replace a pinned, verified predecessor with no marker. The sole remote
 //! deletion operation is the fail-closed removal of a mutable
 //! `epoch-N.epoch-status.json` after durable authenticated completion evidence,
 //! or through the separately qualified, exact-owner inactive cleanup profile.
@@ -16,6 +17,7 @@ use {
     aws_sdk_s3::{
         Client,
         config::{BehaviorVersion, Builder as S3ConfigBuilder, RequestChecksumCalculation},
+        operation::complete_multipart_upload::builders::CompleteMultipartUploadFluentBuilder,
         primitives::ByteStream,
         types::{ChecksumMode, ChecksumType, CompletedMultipartUpload, CompletedPart},
     },
@@ -77,7 +79,6 @@ mod fleet_memory;
 mod holding;
 mod inactive_status;
 mod inventory_batch;
-mod multipart_resume;
 mod native223_status;
 mod original_singleton_finalization;
 mod pipeline_status;
@@ -92,13 +93,14 @@ mod resource_audit;
 mod resource_verify;
 mod scan203_retention;
 mod singleton247_finalization;
+mod supervised;
 mod status_fallback_complete;
 mod status_fallback_inactive;
 mod status_fallback_ready;
 mod status_inactive;
 mod status_inspect;
-mod supervised;
 mod transport_probe;
+mod multipart_resume;
 mod upload_progress;
 
 #[derive(Debug)]
@@ -299,19 +301,9 @@ fn parse_args() -> Result<Config> {
     let mut argv = env::args_os().skip(1).collect::<Vec<_>>();
     let supervised_stage = if argv.len() >= 4 && argv[argv.len() - 4] == "--supervisor-plan" {
         let flags = argv.split_off(argv.len() - 4);
-        ensure!(
-            flags[2] == "--supervisor-plan-sha256",
-            "missing supervisor pin"
-        );
-        let args = argv
-            .iter()
-            .map(|a| a.to_str().map(str::to_owned).context("non-UTF8 argument"))
-            .collect::<Result<Vec<_>>>()?;
-        supervised::bind(
-            Path::new(&flags[1]),
-            flags[3].to_str().context("plan SHA")?,
-            &args,
-        )?
+        ensure!(flags[2] == "--supervisor-plan-sha256", "missing supervisor pin");
+        let args = argv.iter().map(|a| a.to_str().map(str::to_owned).context("non-UTF8 argument")).collect::<Result<Vec<_>>>()?;
+        supervised::bind(Path::new(&flags[1]), flags[3].to_str().context("plan SHA")?, &args)?
     } else {
         None
     };
@@ -697,24 +689,15 @@ fn parse_args() -> Result<Config> {
         "retained epoch 172 completion requires an explicit staged object pin"
     );
     ensure!(
-        !recover_staged258
-            || (command == Command::Sync
-                && epochs == BTreeSet::from([258])
-                && staged_archive.is_some()),
+        !recover_staged258 || (command == Command::Sync && epochs == BTreeSet::from([258]) && staged_archive.is_some()),
         "retained epoch 258 completion requires sync and an explicit staged object pin"
     );
     ensure!(
-        !recover_staged263
-            || (command == Command::Sync
-                && epochs == BTreeSet::from([263])
-                && staged_archive.is_some()),
+        !recover_staged263 || (command == Command::Sync && epochs == BTreeSet::from([263]) && staged_archive.is_some()),
         "retained epoch 263 completion requires sync and an explicit staged object pin"
     );
     ensure!(
-        !recover_staged271
-            || (command == Command::Sync
-                && epochs == BTreeSet::from([271])
-                && staged_archive.is_some()),
+        !recover_staged271 || (command == Command::Sync && epochs == BTreeSet::from([271]) && staged_archive.is_some()),
         "retained epoch 271 completion requires sync and an explicit staged object pin"
     );
     ensure!(
@@ -1157,26 +1140,16 @@ fn read_stable_bounded(path: &Path, maximum: u64, label: &str) -> Result<Vec<u8>
 async fn remote_sidecar(client: &Client, bucket: &str, key: &str) -> Result<Option<Vec<u8>>> {
     match client.get_object().bucket(bucket).key(key).send().await {
         Ok(mut response) => {
-            ensure!(
-                response
-                    .content_length()
-                    .is_none_or(|n| (0..=MAX_SIDECAR_BYTES as i64).contains(&n)),
-                "remote sidecar is oversized"
-            );
+            ensure!(response.content_length().is_none_or(|n| (0..=MAX_SIDECAR_BYTES as i64).contains(&n)),
+                "remote sidecar is oversized");
             let mut bytes = Vec::new();
             while let Some(chunk) = response.body.next().await {
                 let chunk = chunk?;
-                ensure!(
-                    chunk.len() <= MAX_SIDECAR_BYTES as usize - bytes.len(),
-                    "remote sidecar is oversized"
-                );
+                ensure!(chunk.len() <= MAX_SIDECAR_BYTES as usize - bytes.len(), "remote sidecar is oversized");
                 bytes.extend_from_slice(&chunk);
             }
             if let Some(session) = supervised::active() {
-                ensure!(
-                    response.content_length() == Some(bytes.len() as i64),
-                    "missing or wrong marker length"
-                );
+                ensure!(response.content_length() == Some(bytes.len() as i64), "missing or wrong marker length");
                 session.marker(serde_json::json!({
                     "key":key, "sha256":hex_lower(&Sha256::digest(&bytes)),
                     "etag":normalize_etag(response.e_tag().context("marker ETag")?),
@@ -2422,6 +2395,12 @@ async fn conditional_delete_epoch_status(
 }
 
 async fn head_archive(client: &Client, bucket: &str, key: &str) -> Result<Option<RemoteArchive>> {
+    read_archive_head(client, bucket, key, false).await
+}
+
+async fn read_archive_head(
+    client: &Client, bucket: &str, key: &str, before_write: bool,
+) -> Result<Option<RemoteArchive>> {
     match client
         .head_object()
         .bucket(bucket)
@@ -2438,27 +2417,17 @@ async fn head_archive(client: &Client, bucket: &str, key: &str) -> Result<Option
                 .ok_or_else(|| anyhow!("remote archive has no ETag"))?;
             if let Some(session) = supervised::active() {
                 let p = &session.plan;
-                let metadata = response
-                    .metadata()
-                    .context("supervised archive metadata missing")?;
-                let mib = p["delivery"]["part_size_mib"]
-                    .as_u64()
-                    .context("wrong part size")?;
-                ensure!(
-                    response.content_type() == Some("application/octet-stream")
-                        && metadata.get("horizon-format").is_some_and(|s| s == "jet")
-                        && metadata
-                            .get("sha256")
-                            .is_some_and(|s| p["archive_sha256"] == s.as_str())
-                        && metadata.get("multipart-part-size")
-                            == Some(
-                                &mib.checked_mul(1048576)
-                                    .context("part size overflow")?
-                                    .to_string()
-                            )
+                let metadata = response.metadata().context("supervised archive metadata missing")?;
+                ensure!(response.content_type() == Some("application/octet-stream")
+                    && metadata.get("horizon-format").is_some_and(|s| s == "jet"),
+                    "supervised archive format changed");
+                if !before_write || session.replacement.is_none() {
+                    let mib = p["delivery"]["part_size_mib"].as_u64().context("wrong part size")?;
+                    ensure!(metadata.get("sha256").is_some_and(|s| p["archive_sha256"] == s.as_str())
+                        && metadata.get("multipart-part-size") == Some(&mib.checked_mul(1048576).context("part size overflow")?.to_string())
                         && p["archive_length"] == length,
-                    "supervised archive metadata changed"
-                );
+                        "supervised archive metadata changed");
+                }
             }
             Ok(Some(RemoteArchive {
                 length,
@@ -2533,6 +2502,24 @@ async fn upload_archive(
     .await
 }
 
+/// Sample both keys after local playback and again immediately before
+/// completion. The writer lease covers both keys. If-Match additionally
+/// closes the archive race between HEAD and multipart completion.
+async fn check_upload_target(
+    session: &supervised::Session, client: &Client, bucket: &str, key: &str,
+    overwrite_existing: bool,
+) -> Result<()> {
+    session.check_upload_scope(key, overwrite_existing)?;
+    let previous = read_archive_head(client, bucket, key, true).await?;
+    let marker = remote_sidecar(client, bucket, &format!("{key}.sha256")).await?;
+    if let Some(old) = &session.replacement {
+        old.check(previous.as_ref(), marker.is_some())?;
+    } else {
+        ensure!(previous.is_none() && marker.is_none(), "supervised destination changed");
+    }
+    supervised::check()
+}
+
 // Shared byte transport only. Each caller owns its namespace, provenance,
 // integrity and mutation policy. Holding never creates a canonical archive.
 struct ObjectUpload<'a> {
@@ -2557,16 +2544,21 @@ async fn upload_object(
     if let Some(session) = supervised::active() {
         // Local verification can take hours. Sample both keys again rather
         // than relying on the inventory from before that work.
-        ensure!(
-            !session.verify
-                && !overwrite_existing
-                && head_archive(client, bucket, &key).await?.is_none()
-                && remote_sidecar(client, bucket, &format!("{key}.sha256"))
-                    .await?
-                    .is_none(),
-            "supervised destination changed before multipart create"
-        );
-        session.record("create-intent", serde_json::json!({"key":key, "length":local.length, "sha256":local.sha256, "part_size":part_size}))?;
+        check_upload_target(session, client, bucket, &key, overwrite_existing).await?;
+        let mut detail = serde_json::json!({"key":key, "length":local.length, "sha256":local.sha256, "part_size":part_size});
+        if let Some(old) = &session.replacement {
+            // User metadata is a hint. Prove the predecessor SHA-256 under
+            // its strong ETag before issuing any mutation, with no local copy.
+            read_remote_sha256_resumable(
+                client, RemoteReadSpec {
+                    bucket, key: &key, etag: &old.etag, expected_length: old.length,
+                    expected_sha256: &old.sha256, concurrency,
+                }, &mut std::io::sink(),
+            ).await?;
+            check_upload_target(session, client, bucket, &key, overwrite_existing).await?;
+            detail["replacement_verified"] = session.plan["replace_archive"].clone();
+        }
+        session.record("create-intent", detail)?;
     }
     let created = client
         .create_multipart_upload()
@@ -2584,20 +2576,10 @@ async fn upload_object(
         .ok_or_else(|| anyhow!("R2 returned no upload ID"))?
         .to_owned();
     if let Some(session) = supervised::active() {
-        session.record(
-            "upload-id",
-            serde_json::json!({"key":key, "upload_id":upload_id}),
-        )?;
+        session.record("upload-id", serde_json::json!({"key":key, "upload_id":upload_id}))?;
     }
     let operation = transfer_multipart(
-        client,
-        bucket,
-        local,
-        part_size,
-        concurrency,
-        overwrite_existing,
-        &upload_id,
-        Vec::new(),
+        client, bucket, local, part_size, concurrency, overwrite_existing, &upload_id, Vec::new(),
     )
     .await;
     if operation.is_err() && supervised::active().is_none() {
@@ -2618,6 +2600,22 @@ async fn upload_object(
 
 type UploadedPart = (u64, String, Vec<u8>, Vec<u8>);
 
+/// Derive the SDK condition and crash-recovery evidence together. The
+/// journal stores the normalized ETag, the HTTP condition quotes it once.
+fn supervised_completion(
+    request: CompleteMultipartUploadFluentBuilder,
+    detail: &mut Value,
+    replacement: Option<&supervised::Replacement>,
+) -> CompleteMultipartUploadFluentBuilder {
+    if let Some(old) = replacement {
+        detail["if_match"] = serde_json::json!(old.etag);
+        request.if_match(format!("\"{}\"", old.etag))
+    } else {
+        detail["if_none_match"] = serde_json::json!("*");
+        request.if_none_match("*")
+    }
+}
+
 async fn transfer_multipart(
     client: &Client,
     bucket: &str,
@@ -2636,10 +2634,7 @@ async fn transfer_multipart(
     );
     let mut tasks = tokio::task::JoinSet::new();
     let mut next_part = u64::try_from(uploaded.len())?;
-    ensure!(
-        next_part <= part_count,
-        "retained multipart prefix exceeds archive"
-    );
+    ensure!(next_part <= part_count, "retained multipart prefix exceeds archive");
     uploaded.reserve(usize::try_from(part_count - next_part)?);
     let started = Instant::now();
     let mut progress = upload_progress::UploadProgress::new(local.length, part_size)?;
@@ -2668,9 +2663,10 @@ async fn transfer_multipart(
             let offset = part_index * part_size;
             let length = usize::try_from((local.length - offset).min(part_size))?;
             tasks.spawn(async move {
-                let (bytes, digest, sha256) =
-                    tokio::task::spawn_blocking(move || read_part(&path, expected, offset, length))
-                        .await??;
+                let (bytes, digest, sha256) = tokio::task::spawn_blocking(move || {
+                    read_part(&path, expected, offset, length)
+                })
+                .await??;
                 let content_md5 = BASE64_STANDARD.encode(&digest);
                 let part_number = i32::try_from(part_index + 1)?;
                 let mut response = None;
@@ -2773,30 +2769,18 @@ async fn transfer_multipart(
                 .set_parts(Some(parts))
                 .build(),
         );
-    let request = if overwrite_existing {
+    let request = if let Some(session) = supervised::active() {
+        check_upload_target(session, client, bucket, key, overwrite_existing).await?;
+        let mut detail = serde_json::json!({"key":key, "parts":part_count, "etag":expected_etag,
+            "composite_sha256":expected_composite_sha256});
+        let request = supervised_completion(request, &mut detail, session.replacement.as_ref());
+        session.record("complete-intent", detail)?;
+        request
+    } else if overwrite_existing {
         request
     } else {
         request.if_none_match("*")
     };
-    if let Some(session) = supervised::active() {
-        let recovery_overwrite = session.plan["overwrite_existing"] == true;
-        ensure!(
-            !session.verify
-                && overwrite_existing == recovery_overwrite
-                && (recovery_overwrite
-                    || (head_archive(client, bucket, &key).await?.is_none()
-                        && remote_sidecar(client, bucket, &format!("{key}.sha256"))
-                            .await?
-                            .is_none())),
-            "supervised destination changed before multipart completion"
-        );
-        session.record(
-            "complete-intent",
-            serde_json::json!({"key":key, "parts":part_count, "etag":expected_etag,
-            "composite_sha256":expected_composite_sha256,
-            "if_none_match":if recovery_overwrite { "overwrite-existing" } else { "*" }}),
-        )?;
-    }
     let response = request
         .send()
         .await
@@ -3103,11 +3087,7 @@ fn remote_read_ranges(
 ) -> Vec<(u64, u64)> {
     let range_size = (REMOTE_READ_BUFFER_BUDGET / concurrency.max(1) as u64)
         .clamp(MIN_REMOTE_READ_RANGE_SIZE, MAX_REMOTE_READ_RANGE_SIZE)
-        .min(
-            range_size_limit
-                .unwrap_or(MAX_REMOTE_READ_RANGE_SIZE)
-                .max(1),
-        );
+        .min(range_size_limit.unwrap_or(MAX_REMOTE_READ_RANGE_SIZE).max(1));
     let mut ranges = Vec::new();
     let mut start = 0u64;
     while start < expected_length {
@@ -3166,8 +3146,7 @@ impl RemoteRangeRetry {
     }
 
     fn idle_deadline(self) -> Option<tokio::time::Instant> {
-        self.idle_timeout
-            .map(|idle| tokio::time::Instant::now() + idle)
+        self.idle_timeout.map(|idle| tokio::time::Instant::now() + idle)
     }
 
     async fn retry(self, range: &str, failures: &mut usize, error: &anyhow::Error) -> Result<()> {
@@ -3228,13 +3207,8 @@ async fn read_remote_range(
                 continue;
             }
             Err(error) => {
-                retry
-                    .retry(
-                        &range,
-                        &mut failures,
-                        &anyhow::Error::new(error).context("timed out waiting for range headers"),
-                    )
-                    .await?;
+                retry.retry(&range, &mut failures, &anyhow::Error::new(error)
+                    .context("timed out waiting for range headers")).await?;
                 continue;
             }
         };
@@ -3267,9 +3241,7 @@ async fn read_remote_range(
                     }
                 }
                 Ok(Some(Err(error))) => break error.into(),
-                Err(error) => {
-                    break anyhow::Error::new(error).context("timed out waiting for range body");
-                }
+                Err(error) => break anyhow::Error::new(error).context("timed out waiting for range body"),
                 Ok(None) => {
                     ensure!(
                         bytes.len() == range_length,
@@ -3292,10 +3264,7 @@ async fn read_remote_range(
 // in-flight and completed ranges against the previous 16 MiB per reader,
 // even if the next range needed by the ordered digest is still outstanding.
 fn supervised_read_window(concurrency: usize) -> Result<usize> {
-    ensure!(
-        (1..=64).contains(&concurrency),
-        "invalid readback concurrency"
-    );
+    ensure!((1..=64).contains(&concurrency), "invalid readback concurrency");
     let readers = concurrency as u64;
     let budget = (readers * (16 << 20)).min(REMOTE_READ_BUFFER_BUDGET);
     Ok(((budget - readers * SUPERVISED_RETRY_RANGE) / SUPERVISED_READ_RANGE) as usize)
@@ -3346,10 +3315,14 @@ async fn read_remote_sha256_windowed<W: Write>(
     let mut received = 0u64;
     let started = Instant::now();
     let mut progress = readback_progress::ReadbackProgress::default();
+    // Checking a predecessor must not advance the new archive's readback counters.
+    let prior = supervised::active()
+        .and_then(|s| s.replacement.as_ref())
+        .is_some_and(|old| old.sha256 == spec.expected_sha256);
     eprintln!(
         "{}",
         serde_json::json!({
-            "event": "r2-readback-start",
+            "event": if prior { "r2-predecessor-start" } else { "r2-readback-start" },
             "key": spec.key,
             "expected_etag": spec.etag,
             "expected_sha256": spec.expected_sha256,
@@ -3415,7 +3388,7 @@ async fn read_remote_sha256_windowed<W: Write>(
             eprintln!(
                 "{}",
                 serde_json::json!({
-                    "event": "r2-readback-progress",
+                    "event": if prior { "r2-predecessor-progress" } else { "r2-readback-progress" },
                     "key": spec.key,
                     "total_bytes": spec.expected_length,
                     "hashed_bytes": received,
@@ -3433,6 +3406,9 @@ async fn read_remote_sha256_windowed<W: Write>(
         format!("{:x}", digest.finalize()) == spec.expected_sha256,
         "remote SHA-256 mismatch"
     );
+    if prior {
+        return Ok(());
+    }
     eprintln!(
         "{}",
         serde_json::json!({
@@ -3736,23 +3712,16 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let local = read_local_archive(&config.directory, epoch)?;
     let archive_key = format!("epoch-{epoch}.jet");
     let checksum_key = format!("epoch-{epoch}.jet.sha256");
-    let existing = head_archive(client, &r2.bucket, &archive_key).await?;
+    let existing = read_archive_head(client, &r2.bucket, &archive_key, true).await?;
     let existing_sidecar = remote_sidecar(client, &r2.bucket, &checksum_key).await?;
-    supervised::start(
-        epoch,
-        public.base_url.as_str(),
-        local.length,
-        &local.sha256_hex,
-        existing.as_ref().map(|a| a.etag.as_str()),
-        existing_sidecar.is_some(),
-    )?;
-    let reuse_playback = config.recover_staged172
-        || config.recover_staged258
-        || config.recover_staged263
-        || config.recover_staged271;
+    supervised::start(epoch, public.base_url.as_str(), local.length, &local.sha256_hex,
+        existing.as_ref(), existing_sidecar.is_some())?;
+    let replacing = supervised::active().is_some_and(|session| session.replacement.is_some());
+    let reuse_playback = config.recover_staged172 || config.recover_staged258
+        || config.recover_staged263 || config.recover_staged271;
     if let Some(pin) = &config.staged_archive {
-        let already_committed =
-            reuse_playback && existing_sidecar.as_deref() == Some(local.sidecar.as_slice());
+        let already_committed = reuse_playback
+            && existing_sidecar.as_deref() == Some(local.sidecar.as_slice());
         pin.authenticate(
             existing.as_ref(),
             existing_sidecar.is_some() && !already_committed,
@@ -3785,7 +3754,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     )
     .with_context(|| format!("invalid remote pair state for epoch {epoch}"))?;
     let effective_part_size = if let Some(remote) = &existing {
-        if config.overwrite_existing {
+        if config.overwrite_existing || replacing {
             config.part_size
         } else {
             remote
@@ -3805,11 +3774,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let (proof, part_digests) = tokio::task::spawn_blocking(move || {
         let mut part_digests = Vec::new();
         let proof = hash_and_etag_parts(
-            &path,
-            expected,
-            effective_part_size,
-            |_| Ok(()),
-            |digest| {
+            &path, expected, effective_part_size, |_| Ok(()), |digest| {
                 if capture_parts {
                     part_digests.push(digest);
                 }
@@ -3859,30 +3824,10 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let mut reader_gate = tokio::task::spawn_blocking(move || {
         if let Some((object, origin)) = resume {
             match epoch {
-                258 => current_reader::Gate::resume_staged258(
-                    reader_binding,
-                    &reader_archive,
-                    object,
-                    &origin,
-                ),
-                263 => current_reader::Gate::resume_staged263(
-                    reader_binding,
-                    &reader_archive,
-                    object,
-                    &origin,
-                ),
-                271 => current_reader::Gate::resume_staged271(
-                    reader_binding,
-                    &reader_archive,
-                    object,
-                    &origin,
-                ),
-                _ => current_reader::Gate::resume_staged172(
-                    reader_binding,
-                    &reader_archive,
-                    object,
-                    &origin,
-                ),
+                258 => current_reader::Gate::resume_staged258(reader_binding, &reader_archive, object, &origin),
+                263 => current_reader::Gate::resume_staged263(reader_binding, &reader_archive, object, &origin),
+                271 => current_reader::Gate::resume_staged271(reader_binding, &reader_archive, object, &origin),
+                _ => current_reader::Gate::resume_staged172(reader_binding, &reader_archive, object, &origin),
             }
         } else {
             current_reader::Gate::prepare(
@@ -3898,22 +3843,9 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     })
     .await??;
     let retained_parts = if let Some(plan) = &config.foundation_296_multipart_resume {
-        ensure!(
-            existing.is_none() || !config.overwrite_existing,
-            "multipart recovery cannot overwrite a committed object"
-        );
+        ensure!(existing.is_none() || !config.overwrite_existing, "multipart recovery cannot overwrite a committed object");
         if existing.is_none() {
-            Some(
-                multipart_resume::verify(
-                    client,
-                    plan,
-                    &r2.bucket,
-                    &local,
-                    config.part_size,
-                    &part_digests,
-                )
-                .await?,
-            )
+            Some(multipart_resume::verify(client, plan, &r2.bucket, &local, config.part_size, &part_digests).await?)
         } else {
             None
         }
@@ -3921,14 +3853,11 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         None
     };
     if let Some(session) = supervised::active() {
-        ensure!(
-            effective_part_size == config.part_size,
-            "supervisor part size changed"
-        );
+        ensure!(effective_part_size == config.part_size, "supervisor part size changed");
         session.record("local-accepted", serde_json::json!({"archive":local.identity,"checksum":local.sidecar_identity,"sha256":local.sha256_hex}))?;
     }
     let (etag, _upload_composite_sha256) = if let Some(remote) =
-        existing.filter(|_| !config.overwrite_existing)
+        existing.filter(|_| !config.overwrite_existing && !replacing)
     {
         ensure!(
             remote.length == local.length,
@@ -3970,32 +3899,18 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         eprintln!("epoch {epoch}: uploading {} bytes", local.length);
         let (etag, _locally_expected_composite_checksum) = if let Some(prefix) = retained_parts {
             transfer_multipart(
-                client,
-                &r2.bucket,
+                client, &r2.bucket,
                 ObjectUpload {
-                    key: &archive_key,
-                    epoch: Some(epoch),
-                    path: &local.archive_path,
-                    identity: local.identity,
-                    length: local.length,
-                    sha256: &local.sha256_hex,
+                    key: &archive_key, epoch: Some(epoch), path: &local.archive_path,
+                    identity: local.identity, length: local.length, sha256: &local.sha256_hex,
                     format: "jet",
                 },
-                config.part_size,
-                config.concurrency,
-                false,
-                &prefix.upload_id,
-                prefix.parts,
+                config.part_size, config.concurrency, false, &prefix.upload_id, prefix.parts,
             )
             .await?
         } else {
             upload_archive(
-                client,
-                &r2.bucket,
-                &local,
-                config.part_size,
-                config.concurrency,
-                config.overwrite_existing,
+                client, &r2.bucket, &local, config.part_size, config.concurrency, config.overwrite_existing,
             )
             .await?
         };
@@ -4060,10 +3975,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         readback_file.sync_all()?;
         drop(readback_file);
         if let Some(session) = supervised::active() {
-            session.record(
-                "bytes-verified",
-                serde_json::json!({"etag":etag,"length":local.length,"sha256":local.sha256_hex}),
-            )?;
+            session.record("bytes-verified", serde_json::json!({"etag":etag,"length":local.length,"sha256":local.sha256_hex}))?;
         }
         let remote_object = current_reader::RemoteObject {
             bucket: r2.bucket.clone(),
@@ -4087,11 +3999,9 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         let identity = local.identity;
         let checked = tokio::task::spawn_blocking(move || {
             hash_and_etag(&path, identity, effective_part_size)
-        })
-        .await??;
+        }).await??;
         ensure!(
-            checked.sha256_hex == local.sha256_hex
-                && checked.multipart_etag == etag
+            checked.sha256_hex == local.sha256_hex && checked.multipart_etag == etag
                 && checked.composite_sha256 == proof.composite_sha256,
             "archive bytes changed before supervised commitment"
         );
@@ -4129,9 +4039,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     // canonical sidecar as meaning that the corresponding archive was fully
     // uploaded and verified by this publisher.
     match remote_sidecar(client, &r2.bucket, &checksum_key).await? {
-        Some(_) if supervised::active().is_some_and(|s| !s.verify) => {
-            bail!("supervised marker appeared; reconcile")
-        }
+        Some(_) if supervised::active().is_some_and(|s| !s.verify) => bail!("supervised marker appeared; reconcile"),
         Some(bytes) if reuse_playback && bytes == local.sidecar => (),
         Some(_) if retained.is_some() || config.staged_archive.is_some() => {
             anyhow::bail!("staged sidecar appeared during recovery")
@@ -4156,29 +4064,16 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
             let _commit_lock = supervised::commit_lock()?;
             if let Some(session) = supervised::active() {
                 revalidate_local(&local)?;
-                let recovery_overwrite = session.plan["overwrite_existing"] == true;
-                session.record(
-                    "commit-intent",
-                    serde_json::json!({
-                        "key":checksum_key,
-                        "if_none_match":if recovery_overwrite { "overwrite-existing" } else { "*" },
-                        "body":local.sidecar,
-                        "archive_etag":etag, "playback":playback_receipt
-                    }),
-                )?;
-                let staged = head_archive(client, &r2.bucket, &archive_key)
-                    .await?
+                session.record("commit-intent", serde_json::json!({
+                    "key":checksum_key, "if_none_match":"*", "body":local.sidecar,
+                    "archive_etag":etag, "playback":playback_receipt
+                }))?;
+                let staged = head_archive(client, &r2.bucket, &archive_key).await?
                     .context("supervised staged object disappeared")?;
-                ensure!(
-                    staged.etag == etag
-                        && staged.length == local.length
-                        && staged.composite_sha256 == remote.composite_sha256
-                        && staged.checksum_type == remote.checksum_type
-                        && remote_sidecar(client, &r2.bucket, &checksum_key)
-                            .await?
-                            .is_none(),
-                    "commit identity changed"
-                );
+                ensure!(staged.etag == etag && staged.length == local.length &&
+                    staged.composite_sha256 == remote.composite_sha256 && staged.checksum_type == remote.checksum_type &&
+                    remote_sidecar(client, &r2.bucket, &checksum_key).await?.is_none(),
+                    "commit identity changed");
                 supervised::check()?;
             }
             put_sidecar(client, &r2.bucket, &local, false).await?
@@ -4246,11 +4141,8 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         config.overwrite_existing,
     )?;
     if let Some(session) = supervised::active() {
-        session.record(
-            "receipt",
-            serde_json::json!({"path":receipt_path,
-            "sha256":hex_lower(&Sha256::digest(fs::read(&receipt_path)?))}),
-        )?;
+        session.record("receipt", serde_json::json!({"path":receipt_path,
+            "sha256":hex_lower(&Sha256::digest(fs::read(&receipt_path)?))}))?;
     }
     if config.delete_local {
         retire_local(&local)?;
@@ -5476,11 +5368,7 @@ mod tests {
         }
         assert_eq!(ranges.last(), Some(&(length - 17, length)));
         assert!(ranges.windows(2).all(|p| p[0].1 == p[1].0));
-        assert!(
-            ranges
-                .iter()
-                .all(|&(a, b)| (b - a) * 8 <= REMOTE_READ_BUFFER_BUDGET)
-        );
+        assert!(ranges.iter().all(|&(a, b)| (b - a) * 8 <= REMOTE_READ_BUFFER_BUDGET));
     }
 
     #[test]
@@ -5517,6 +5405,32 @@ mod tests {
                 .force_path_style(true)
                 .build(),
         )
+    }
+
+    #[tokio::test]
+    async fn replacement_completion_matches_the_exact_journaled_sdk_condition() {
+        let client = readback_test_client("http://127.0.0.1:1".into());
+        let old = supervised::Replacement {
+            etag: format!("{}-3", "a".repeat(32)),
+            length: 117,
+            sha256: "8".repeat(64),
+        };
+        for pin in [None, Some(&old)] {
+            let mut detail = serde_json::json!({});
+            let request = supervised_completion(client.complete_multipart_upload(), &mut detail, pin);
+            let expected = pin.map(|p| format!("\"{}\"", p.etag));
+            assert_eq!(request.as_input().get_if_match(), &expected);
+            assert_eq!(
+                request.as_input().get_if_none_match().as_deref(),
+                pin.is_none().then_some("*")
+            );
+            let intent = if pin.is_some() {
+                serde_json::json!({"if_match":old.etag})
+            } else {
+                serde_json::json!({"if_none_match":"*"})
+            };
+            assert_eq!(detail, intent);
+        }
     }
 
     #[tokio::test]
@@ -5559,17 +5473,10 @@ mod tests {
                 };
                 let no_more = || {
                     std::thread::sleep(Duration::from_millis(50));
-                    assert_eq!(
-                        listener.accept().unwrap_err().kind(),
-                        std::io::ErrorKind::WouldBlock
-                    );
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
                 };
                 let respond = |(i, mut conn): (usize, std::net::TcpStream)| {
-                    let tag = if i == 0 && bad_head {
-                        "changed"
-                    } else {
-                        "fixture"
-                    };
+                    let tag = if i == 0 && bad_head { "changed" } else { "fixture" };
                     write!(
                         conn,
                         "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes {i}-{i}/{}\r\nETag: \"{tag}\"\r\nConnection: close\r\n\r\n",
@@ -5658,10 +5565,8 @@ mod tests {
                 let offsets: &[usize] = match outcome {
                     "headers-stalled" => &[0, 0],
                     "subdivide-timeout" => &[0, 0, 5, 10, 15],
-                    "body-interrupted"
-                    | "body-stalled"
-                    | "resumed-etag-mismatch"
-                    | "resumed-content-range-mismatch"
+                    "body-interrupted" | "body-stalled"
+                    | "resumed-etag-mismatch" | "resumed-content-range-mismatch"
                     | "total-deadline" => &[0, cutoff],
                     _ => &[0],
                 };
@@ -5782,8 +5687,7 @@ mod tests {
                             ..RemoteRangeRetry::default()
                         },
                         &mut written,
-                    )
-                    .await
+                    ).await
                 } else if outcome == "subdivide-timeout" {
                     read_remote_sha256_with_retry(
                         &client,
@@ -5807,8 +5711,7 @@ mod tests {
                             ..RemoteRangeRetry::default()
                         },
                         &mut written,
-                    )
-                    .await
+                    ).await
                 } else {
                     read_remote_sha256_resumable(&client, spec, &mut written).await
                 }

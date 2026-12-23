@@ -90,23 +90,8 @@ pub fn sync_args(
 
 impl Delivery {
     pub fn args(&self, verify_only: bool) -> Result<Vec<String>> {
-        self.args_for_recovery(verify_only, false)
-    }
-
-    /// Build the normal supervised command, optionally enabling the explicit
-    /// archive-only recovery overwrite. The overwrite flag is valid only for
-    /// a sync, never for verify, and is never inferred from an existing ETag.
-    pub fn args_for_recovery(
-        &self,
-        verify_only: bool,
-        overwrite_existing: bool,
-    ) -> Result<Vec<String>> {
         campaign(self.epoch)?;
         self.reader_plan.validate()?;
-        ensure!(
-            !verify_only || !overwrite_existing,
-            "overwrite is invalid for verify"
-        );
         ensure!(
             (5..=5120).contains(&self.part_size_mib) && (1..=64).contains(&self.concurrency),
             "outside uploader limits"
@@ -117,7 +102,7 @@ impl Delivery {
             "overlapping archive and receipt directories"
         );
         let n = self.epoch;
-        let mut args = vec![
+        Ok(vec![
             if verify_only { "verify" } else { "sync" }.into(),
             absolute(&self.directory)?.into(),
             "--epochs".into(),
@@ -132,11 +117,7 @@ impl Delivery {
             self.part_size_mib.to_string(),
             "--concurrency".into(),
             self.concurrency.to_string(),
-        ];
-        if overwrite_existing {
-            args.push("--overwrite-existing".into());
-        }
-        Ok(args)
+        ])
     }
 }
 

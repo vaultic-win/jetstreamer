@@ -23,6 +23,61 @@ pub(super) struct Session {
     digest: String,
     pub(super) plan: Value,
     pub(super) verify: bool,
+    pub(super) replacement: Option<Replacement>,
+}
+
+/// The old object is a precondition for this single archive write. It is
+/// never the expected identity for post-upload verification or publication.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Replacement {
+    pub(super) etag: String,
+    pub(super) length: u64,
+    pub(super) sha256: String,
+}
+
+impl Replacement {
+    fn parse(p: &Value, verify: bool) -> Result<Option<Self>> {
+        ensure!(
+            p.get("overwrite_existing").is_none(),
+            "unscoped archive overwrite"
+        );
+        let Some(raw) = p.get("replace_archive") else {
+            return Ok(None);
+        };
+        let old: Self = serde_json::from_value(raw.clone())?;
+        let pin = super::StagedArchivePin::new(&old.etag, old.length)?;
+        let new = p["archive_sha256"]
+            .as_str()
+            .context("missing new SHA-256")?;
+        let hex = |s: &str| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        };
+        ensure!(
+            !verify
+                && p.get("staged_etag") == Some(&Value::Null)
+                && pin.etag == old.etag
+                && hex(&old.sha256)
+                && hex(new)
+                && old.sha256 != new,
+            "invalid markerless archive replacement"
+        );
+        Ok(Some(old))
+    }
+
+    pub(super) fn check(&self, remote: Option<&super::RemoteArchive>, marker: bool) -> Result<()> {
+        let remote = remote.context("replacement target disappeared")?;
+        ensure!(
+            !marker
+                && remote.etag == self.etag
+                && remote.length == self.length
+                && remote.metadata_sha256.as_ref() == Some(&self.sha256),
+            "replacement target changed"
+        );
+        Ok(())
+    }
 }
 
 fn check_root(path: &Path) -> Result<(u64, u64)> {
@@ -39,6 +94,23 @@ fn check_root(path: &Path) -> Result<(u64, u64)> {
 }
 
 impl Session {
+    /// The standalone overwrite switch is never valid under supervision.
+    /// Conditional replacement is selected only by the signed-off plan.
+    pub(super) fn check_upload_scope(&self, key: &str, overwrite_existing: bool) -> Result<()> {
+        let epoch = self.plan["epoch"]
+            .as_u64()
+            .context("missing upload epoch")?;
+        ensure!(
+            !self.verify
+                && !overwrite_existing
+                && self.plan.get("staged_etag") == Some(&Value::Null)
+                && self.replacement.is_some() == self.plan.get("replace_archive").is_some()
+                && key == format!("epoch-{epoch}.jet"),
+            "supervised upload scope changed"
+        );
+        Ok(())
+    }
+
     fn read(&self) -> Result<Value> {
         ensure!(
             check_root(&self.directory)? == self.identity
@@ -175,6 +247,7 @@ pub(super) fn bind(
         digest: digest.into(),
         plan: Value::Null,
         verify: argv[0] == "verify",
+        replacement: None,
     };
     let v = s.read()?;
     ensure!(
@@ -184,7 +257,6 @@ pub(super) fn bind(
     let p = &v["plan"];
     let d = &p["delivery"];
     let n = p["epoch"].as_u64().context("epoch")?;
-    let recovery_overwrite = p["overwrite_existing"] == true;
     let recipe = json!([
         argv[0],
         d["directory"],
@@ -201,17 +273,7 @@ pub(super) fn bind(
         "--concurrency",
         d["concurrency"].to_string()
     ]);
-    let mut expected = recipe
-        .as_array()
-        .cloned()
-        .context("invalid supervisor recipe")?;
-    if recovery_overwrite {
-        expected.push(json!("--overwrite-existing"));
-    }
-    ensure!(
-        Value::Array(expected) == v["args"],
-        "noncanonical supervisor recipe"
-    );
+    ensure!(recipe == v["args"], "noncanonical supervisor recipe");
     let target = &p["destination"];
     let account = target["account"].as_str().context("account")?;
     let bucket = "solana-archive-with-accounts-data";
@@ -232,17 +294,13 @@ pub(super) fn bind(
             && !argv.iter().any(|s| s.starts_with("--recover")
                 || matches!(
                     s.as_str(),
-                    "--delete-local"
+                    "--overwrite-existing"
+                        | "--delete-local"
                         | "--repair-orphaned-archive"
                         | "--legacy-etag-only"
                         | "--foundation-296-verification-sha256"
                 )),
         "supervisor scope mismatch"
-    );
-    ensure!(
-        argv.iter().any(|s| s == "--overwrite-existing") == recovery_overwrite
-            && (!recovery_overwrite || (!s.verify && p["staged_etag"].is_null())),
-        "invalid archive-only overwrite authority"
     );
     let mut hash = Sha256::new();
     std::io::copy(&mut File::open("/proc/self/exe")?, &mut hash)?;
@@ -250,6 +308,7 @@ pub(super) fn bind(
         p["uploader_sha256"] == format!("{:x}", hash.finalize()),
         "supervised uploader changed"
     );
+    s.replacement = Replacement::parse(p, s.verify)?;
     let pin = staged_pin(p, s.verify)?;
     s.plan = p.clone();
     s.record("started", json!({"pid":std::process::id()}))?;
@@ -264,24 +323,26 @@ pub(super) fn start(
     origin: &str,
     length: u64,
     hash: &str,
-    etag: Option<&str>,
+    archive: Option<&super::RemoteArchive>,
     marker: bool,
 ) -> Result<()> {
     if let Some(s) = active() {
         let p = &s.plan;
+        if let Some(old) = &s.replacement {
+            old.check(archive, marker)?;
+        } else {
+            ensure!(
+                p["staged_etag"] == json!(archive.map(|a| &a.etag)),
+                "supervised destination changed"
+            );
+        }
         ensure!(
             p["epoch"] == epoch
                 && p["destination"]["public_origin"] == origin
                 && p["archive_sha256"] == hash
                 && p["archive_length"] == length
-                && ((p["overwrite_existing"] == true
-                    && !s.verify
-                    && !marker
-                    && etag.is_some()
-                    && p["staged_etag"].is_null())
-                    || p["staged_etag"] == json!(etag))
                 && marker == s.verify
-                && (!s.verify || etag.is_some()),
+                && (!s.verify || archive.is_some()),
             "supervisor source or remote inventory changed"
         );
         check()?;
@@ -328,6 +389,82 @@ pub(super) fn commit_lock() -> Result<Option<File>> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn conditional_replacement_rejects_changed_object_marker_or_unbound_plan() -> Result<()> {
+        let plan = json!({
+            "epoch":256, "staged_etag":null, "archive_sha256":"a".repeat(64),
+            "replace_archive":{"etag":"b".repeat(32) + "-2", "length":70000000, "sha256":"c".repeat(64)}
+        });
+        let pin = Replacement::parse(&plan, false)?.context("expected replacement")?;
+        let mut session = Session {
+            directory: PathBuf::new(),
+            identity: (0, 0),
+            digest: String::new(),
+            plan: plan.clone(),
+            verify: false,
+            replacement: Replacement::parse(&plan, false)?,
+        };
+        session.check_upload_scope("epoch-256.jet", false)?;
+        assert!(session.check_upload_scope("epoch-256.jet", true).is_err());
+        assert!(session.check_upload_scope("epoch-257.jet", false).is_err());
+        assert!(
+            session
+                .check_upload_scope("epoch-256.jet.sha256", false)
+                .is_err()
+        );
+        session.verify = true;
+        assert!(session.check_upload_scope("epoch-256.jet", false).is_err());
+        session.verify = false;
+        session.replacement = None;
+        assert!(session.check_upload_scope("epoch-256.jet", false).is_err());
+        session
+            .plan
+            .as_object_mut()
+            .unwrap()
+            .remove("replace_archive");
+        session.check_upload_scope("epoch-256.jet", false)?;
+        session.plan["staged_etag"] = json!(pin.etag);
+        assert!(session.check_upload_scope("epoch-256.jet", false).is_err());
+        let mut remote = super::super::RemoteArchive {
+            etag: pin.etag.clone(),
+            length: pin.length,
+            metadata_sha256: Some(pin.sha256.clone()),
+            composite_sha256: None,
+            checksum_type: None,
+            multipart_part_size: Some(64 << 20),
+        };
+        pin.check(Some(&remote), false)?;
+        assert!(pin.check(Some(&remote), true).is_err());
+        assert!(pin.check(None, false).is_err());
+        remote.length -= 1;
+        assert!(pin.check(Some(&remote), false).is_err());
+        remote.length += 1;
+        remote.metadata_sha256 = None;
+        assert!(pin.check(Some(&remote), false).is_err());
+        remote.metadata_sha256 = Some("a".repeat(64));
+        assert!(pin.check(Some(&remote), false).is_err());
+        remote.metadata_sha256 = Some(pin.sha256.clone());
+        remote.etag.replace_range(..1, "e");
+        assert!(pin.check(Some(&remote), false).is_err());
+        assert!(Replacement::parse(&plan, true).is_err());
+        assert!(Replacement::parse(&json!({"staged_etag":null}), false)?.is_none());
+        assert!(Replacement::parse(&json!({"overwrite_existing":true}), false).is_err());
+        for (k, v) in [
+            ("/replace_archive/sha256", json!("a".repeat(64))),
+            ("/replace_archive/etag", json!("*")),
+            ("/replace_archive/etag", json!(format!("\"{}\"", pin.etag))),
+            ("/replace_archive/length", json!(0)),
+            ("/replace_archive", Value::Null),
+            ("/staged_etag", json!(pin.etag)),
+            ("/archive_sha256", json!("bad")),
+        ] {
+            let mut edited = plan.clone();
+            *edited.pointer_mut(k).unwrap() = v;
+            assert!(Replacement::parse(&edited, false).is_err(), "{k}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn staged_epoch_256_requires_the_pinned_object_and_absent_marker() -> Result<()> {
@@ -397,6 +534,7 @@ mod tests {
             digest: format!("{:x}", Sha256::digest(b"{}")),
             plan: Value::Null,
             verify: false,
+            replacement: None,
         };
         session.record("started", json!({"pid":15}))?;
         assert!(session.record("started", json!({"pid":16})).is_err());

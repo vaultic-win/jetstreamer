@@ -359,7 +359,7 @@ fn delivery(
             archive_sha256: SHA.into(),
             archive_length: BYTES,
             staged_etag: Some(TAG.into()),
-            overwrite_existing: false,
+            replace_archive: None,
             uploader_sha256: g.uploader_sha256.clone(),
         }),
     })

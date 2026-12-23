@@ -122,10 +122,10 @@ pub struct SupervisorPlan {
     pub archive_length: u64,
     /// Only assigned after the parent proves an owned immutable handoff.
     pub staged_etag: Option<String>,
-    /// Explicit recovery of an archive-only remote object whose authenticated
-    /// SHA-256 differs from the freshly regenerated local archive. This flag
-    /// is never inferred from a missing sidecar or an existing ETag.
-    pub overwrite_existing: bool,
+    /// An exclusive, markerless replacement. Preserve the exact original
+    /// serialized plan and every historical order digest when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace_archive: Option<ArchiveReplacement>,
     pub uploader_sha256: String,
 }
 
@@ -145,9 +145,14 @@ impl SupervisorPlan {
         if let Some(tag) = &self.staged_etag {
             etag(tag)?;
         }
-        let args = self
-            .delivery
-            .args_for_recovery(verify, self.overwrite_existing)?;
+        if let Some(old) = &self.replace_archive {
+            ensure!(
+                !verify && self.staged_etag.is_none(),
+                "conflicting replacement plan"
+            );
+            old.validate(&self.archive_sha256)?;
+        }
+        let args = self.delivery.args(verify)?;
         ensure!(
             self.archive_length
                 .div_ceil(self.delivery.part_size_mib << 20)
@@ -159,6 +164,52 @@ impl SupervisorPlan {
         )?;
         ensure!(bytes.len() <= 65536, "oversized supervised plan");
         Ok((args, bytes))
+    }
+
+    pub(crate) fn check_destination(&self, row: &InventoryEntry, verify: bool) -> Result<()> {
+        use InventoryState::*;
+        row.validate()?;
+        ensure!(row.epoch == self.epoch, "wrong destination epoch");
+        if let Some(old) = &self.replace_archive {
+            old.validate(&self.archive_sha256)?;
+            ensure!(
+                !verify && self.staged_etag.is_none() && old.matches(row),
+                "replacement target changed before execution"
+            );
+        } else {
+            ensure!(
+                matches!(
+                    (row.state, verify),
+                    (Missing, false) | (ArchiveOnly, false) | (ReadyPair, true)
+                ) && row.archive_etag == self.staged_etag,
+                "destination changed before execution"
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn completion_condition(&self) -> (&'static str, &str) {
+        match &self.replace_archive {
+            Some(old) => ("if_match", &old.etag),
+            None => ("if_none_match", "*"),
+        }
+    }
+
+    pub(super) fn completion_matches(&self, complete: &Value) -> bool {
+        let (key, value) = self.completion_condition();
+        complete[key] == value
+            && !(complete.get("if_match").is_some() && complete.get("if_none_match").is_some())
+    }
+
+    pub(super) fn create_intent(&self) -> Result<Value> {
+        let mut intent = json!({
+            "key": archive_key(self.epoch)?, "length": self.archive_length,
+            "sha256": self.archive_sha256, "part_size": self.delivery.part_size_mib << 20
+        });
+        if let Some(old) = &self.replace_archive {
+            intent["replacement_verified"] = json!(old);
+        }
+        Ok(intent)
     }
 
     /// Call only after locking the destination, pinning this generation at
@@ -214,8 +265,7 @@ impl SupervisorPlan {
         let key = archive_key(self.epoch)?;
         let part = self.delivery.part_size_mib << 20;
         ensure!(
-            event("create-intent")?
-                == json!({"key":key,"length":self.archive_length,"sha256":self.archive_sha256,"part_size":part}),
+            event("create-intent")? == self.create_intent()?,
             "multipart intent changed"
         );
         let id = event("upload-id")?;
@@ -243,9 +293,10 @@ impl SupervisorPlan {
         }
         use base64::Engine;
         let composite = base64::engine::general_purpose::STANDARD.encode(hash.finalize());
+        let (condition, value) = self.completion_condition();
         let expected = json!({
             "key":key, "parts":count, "etag":etag,
-            "composite_sha256":composite, "if_none_match":"*"
+            "composite_sha256":composite, (condition):value
         });
         ensure!(
             local_composite.is_none_or(|expected| composite == expected)
@@ -300,10 +351,25 @@ impl SupervisorPlan {
             for key in ["upload-id", "part-1", "complete-intent"] {
                 ensure!(exists(key)?.is_none(), "orphaned multipart event")
             }
+            if let Some(old) = &self.replace_archive {
+                ensure!(
+                    !commit && exists("staged")?.is_none(),
+                    "replacement bypassed multipart creation"
+                );
+                // An interrupted read of the old archive creates no upload
+                // rights. It is safe to start over with an unchanged pin.
+                if old.matches(row) {
+                    return Ok((false, false));
+                }
+            }
         }
         if row.state == InventoryState::Missing {
             ensure!(
-                !create && !commit && self.staged_etag.is_none() && exists("staged")?.is_none(),
+                !create
+                    && !commit
+                    && self.staged_etag.is_none()
+                    && self.replace_archive.is_none()
+                    && exists("staged")?.is_none(),
                 "unresolved multipart or marker intent, preserve the original upload"
             );
             return Ok((false, false));
@@ -327,9 +393,16 @@ impl SupervisorPlan {
         }
         if commit {
             let v = event("commit-intent")?;
+            let staged = event("staged")?;
             ensure!(
                 !verify
+                    && (create || self.staged_etag.is_some())
                     && row.state == InventoryState::ReadyPair
+                    && event("local-accepted")?["sha256"] == self.archive_sha256
+                    && staged["length"] == self.archive_length
+                    && staged["etag"] == tag
+                    && event("bytes-verified")?
+                        == json!({"length": self.archive_length, "etag": tag, "sha256": self.archive_sha256})
                     && v["key"] == checksum_key(self.epoch)?
                     && v["archive_etag"] == tag
                     && v["if_none_match"] == "*"
@@ -405,7 +478,7 @@ impl SupervisorPlan {
     ) -> Result<(Bound, Vec<Bound>)> {
         private_dir(dir)?;
         let plan = existing(&dir.join("plan.json"))?.context("absent upload intent")?;
-        let verify = plan.sha256 == digest(&self.body(true)?.1);
+        let verify = self.replace_archive.is_none() && plan.sha256 == digest(&self.body(true)?.1);
         ensure!(
             verify || plan.sha256 == digest(&self.body(false)?.1),
             "wrong upload generation or intent"
