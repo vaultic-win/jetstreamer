@@ -292,6 +292,34 @@ If interrupted after consumption and before the config switch, restart with
 limited to that epoch. A different reviewed runtime still requires the
 ordinary repair approval.
 
+#### Repair a consumed v1 handoff
+
+If an older v1 handoff was already consumed before it wrote the fresh ordinary
+GCS binding, do not repeat the handoff. First run the read-only migration check
+against the original v1 handoff digest while the current controller is still
+running:
+
+```sh
+generation-supervisor --state "$STATE" check-diagnostic-migration \
+  --campaign "$UUID" --sha256 "$V1_HANDOFF_SHA"
+```
+
+After the existing controller is paused, drained, and stopped, run exactly one
+replacement with the same source revision:
+
+```sh
+generation-supervisor --state "$STATE" run --headless --listen \
+  --campaign "$UUID" --follow \
+  --migrate-diagnostic-follow "$V1_HANDOFF_SHA"
+```
+
+This migration requires the original failed receipt, physical drain, immutable
+supersession evidence, an empty E1000 owner/effect state, and the exact current
+binding. It writes a new config with only the spent E1000 bootstrap handoff
+removed, records a separate migration receipt, and rebinds ordinary GCS for
+attempt 2. It never retries the diagnostic, fabricates restore evidence, or
+allocates the new attempt by itself.
+
 #### First restore observation after local repair expires
 
 A stopped singleton may have missed its initial three-hour window. The normal ticket stays expired. For an independently authorized private observation, first confirm the original attempt is untouched, the controller owns no active work, and the campaign has no pause or drain request. This path accepts only a first pre-slot Warm up SIGABRT with an unknown cause, a verified acquisition, the original local artifacts and no previous diagnostic, transfer or replacement. Keep the original controller running while reviewing the read-only proposal.

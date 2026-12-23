@@ -41,7 +41,10 @@ mod staged;
 use staged::regenerate;
 mod stream;
 mod takeover;
-pub use diagnostic::follow::{open_follow_state, prepare_diagnostic_handoff};
+pub use diagnostic::follow::{
+    check_diagnostic_migration, open_follow_state, open_migrated_follow_state,
+    prepare_diagnostic_handoff,
+};
 pub use diagnostic::{
     approve_restore, check_diagnostic_ticket, check_restore_request, inspect_restore, plan_restore,
 };

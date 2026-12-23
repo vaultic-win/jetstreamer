@@ -327,6 +327,9 @@ enum Cmd {
         /// Accept exactly one prepared E1000 diagnostic handoff and stay paused.
         #[arg(long, requires_all=["campaign","follow"], conflicts_with_all=["range","recover","offload","live_plan","diagnose_ticket","resume","probe_idle_restore","review_status_request"],value_parser=parse_review)]
         accept_diagnostic_handoff: Option<String>,
+        /// Migrate the already-consumed v1 E1000 handoff to ordinary GCS acquisition.
+        #[arg(long, requires_all=["campaign","follow"], conflicts_with_all=["range","recover","offload","live_plan","diagnose_ticket","resume","probe_idle_restore","review_status_request","accept_diagnostic_handoff"],value_parser=parse_review)]
+        migrate_diagnostic_follow: Option<String>,
         /// Review one unresolved replay status replacement by its exact request.json SHA-256.
         #[arg(long, requires = "follow", value_parser = parse_review)]
         review_status_request: Option<String>,
@@ -435,6 +438,13 @@ enum Cmd {
         sha256: String,
         #[arg(long)]
         ticket: String,
+    },
+    /// Read-only preflight for the exact consumed E1000 v1 diagnostic handoff.
+    CheckDiagnosticMigration {
+        #[arg(long)]
+        campaign: uuid::Uuid,
+        #[arg(long, value_parser=parse_review)]
+        sha256: String,
     },
     /// Prepare or check a private restore observation request. No reservation or execution.
     PlanRestore {
@@ -927,6 +937,10 @@ fn main() -> Result<()> {
             println!("Reviewed replacement bound. Campaign paused. Verify before resuming.");
             Ok(())
         }
+        Cmd::CheckDiagnosticMigration { campaign, sha256 } => {
+            let db = State::open(&dir, None, false)?;
+            print(&engine::check_diagnostic_migration(&db, campaign, &sha256)?)
+        }
         Cmd::PrepareDiagnosticHandoff {
             config,
             sha256,
@@ -1094,6 +1108,7 @@ fn main() -> Result<()> {
             offload,
             follow,
             accept_diagnostic_handoff,
+            migrate_diagnostic_follow,
             review_status_request,
             recover,
             investigate_replay,
@@ -1151,7 +1166,13 @@ fn main() -> Result<()> {
             } else {
                 None
             };
-            let db = if follow
+            let db = if let Some(hash) = migrate_diagnostic_follow {
+                engine::open_migrated_follow_state(
+                    &dir,
+                    campaign.context("missing campaign")?,
+                    &hash,
+                )?
+            } else if follow
                 && (accept_diagnostic_handoff.is_some() || dir.join("state.db").is_file())
             {
                 engine::open_follow_state(&dir, campaign, accept_diagnostic_handoff)?
@@ -1780,6 +1801,46 @@ mod commands {
             assert!(parse(&[&extra[..], &[flag]].concat()).is_err());
         }
     }
+    #[test]
+    fn diagnostic_follow_migration_is_explicit_and_exclusive() {
+        let digest = "a".repeat(64);
+        let id = "9ea9d6a9-6ac6-4b65-8da4-a81579d8e627";
+        let flag = "--migrate-diagnostic-follow";
+        let args = ["gs", "run", "--campaign", id, "--follow", flag, &digest];
+        assert!(Cli::try_parse_from(args).is_ok());
+        for bad in [
+            &["--once"][..],
+            &["--resume"],
+            &["--probe-idle-restore", "1000"],
+            &["--review-status-request", &digest],
+            &["--accept-diagnostic-handoff", &digest],
+            &["--range", "1000-tip"],
+            &["--live-plan", "/plan", "--live-sha256", &digest],
+            &[
+                "--repair-source",
+                "/repo",
+                "--revision",
+                "abc",
+                "--codex",
+                "/bin/codex",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(args.iter().chain(bad)).is_err());
+        }
+        assert!(Cli::try_parse_from(["gs", "run", "--follow", flag, &digest]).is_err());
+        assert!(Cli::try_parse_from(["gs", "run", "--campaign", id, flag, &digest]).is_err());
+        let check = [
+            "gs",
+            "check-diagnostic-migration",
+            "--campaign",
+            id,
+            "--sha256",
+            &digest,
+        ];
+        assert!(Cli::try_parse_from(check).is_ok());
+        assert!(Cli::try_parse_from(&check[..4]).is_err());
+    }
+
     #[test]
     fn diagnostic_handoff_is_an_explicit_paused_follow_only() {
         let digest = "a".repeat(64);

@@ -1,6 +1,8 @@
 //! An explicit fresh acquisition after a failed diagnostic. The observation
 //! remains a failure and cannot attest a successful restore.
 use super::*;
+mod migration;
+pub use migration::{check_diagnostic_migration, open_migrated_follow_state};
 
 const N: u64 = 1000;
 pub(in crate::engine) const KEY: &str = "diagnostic-follow:1000";
@@ -57,15 +59,22 @@ fn fresh_config(
 }
 
 fn quiet(db: &State) -> Result<()> {
+    ensure!(
+        get::<i64>(&db.conn, "follow")? == Some(0)
+            && get::<bool>(&db.conn, "pause")? == Some(true)
+            && get::<Value>(&db.conn, KEY)?.is_none(),
+        "expected a paused, unconsumed E1000 ticket controller"
+    );
+    settled(db)
+}
+
+fn settled(db: &State) -> Result<()> {
     let c = &db.conn;
     ensure!(
         db.config.first == N
             && db.config.track_tip
             && get::<i64>(c, "generation")? == Some(db.generation)
-            && get::<i64>(c, "follow")? == Some(0)
             && get::<String>(c, "mode")?.as_deref() == Some("execute")
-            && get::<bool>(c, "pause")? == Some(true)
-            && get::<Value>(c, KEY)?.is_none()
             && !get::<bool>(c, "report_pending")?.unwrap_or(false)
             && get::<BTreeMap<u64, String>>(c, "status_failures")?
                 .unwrap_or_default()
@@ -77,7 +86,7 @@ fn quiet(db: &State) -> Result<()> {
                 [],
                 |r| r.get(0)
             )?,
-        "expected the paused, settled E1000 ticket controller"
+        "expected the settled E1000 execute controller"
     );
     for key in [
         "capture_binding",
@@ -438,6 +447,9 @@ pub(in crate::engine) fn supersession(
 ) -> Result<()> {
     let hash = get::<String>(c, KEY)?.context("missing diagnostic approval")?;
     let body = receipt(c, N, "diagnostic_follow", &hash)?;
+    if body["schema"] == migration::V1 {
+        return self::migration::supersession(c, archived, n, attempt, operation, drain, &hash);
+    }
     let doc: Request = serde_json::from_value(body)?;
     let (request, result): (String, String) = c.query_row(
         "SELECT request,result FROM tickets WHERE epoch=? AND id=?",

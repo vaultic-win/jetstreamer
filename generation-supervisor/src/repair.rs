@@ -588,25 +588,89 @@ pub(crate) fn supersede_diagnostic(
     approval: &str,
 ) -> Result<()> {
     let t = lookup(c, ticket)?;
-    let q = queue(c, ticket)?;
+    ensure!(pending(c, &t)?, "expected an open diagnostic repair");
+    close_diagnostic(c, e, t, approval)
+}
+
+// The v1 handoff already moved the lane out of Repair. Do not weaken
+// pending() for other callers or resurrect a ticket by changing the phase.
+pub(crate) fn migrated_replay(
+    db: &State,
+    e: &Epoch,
+    ticket: &str,
+    artifacts: &[Uuid; 3],
+) -> Result<(crate::executor::Order, String)> {
+    let t = lookup(&db.conn, ticket)?;
     ensure!(
-        !c.is_autocommit()
-            && e.epoch == 1000
+        t.epoch == 1000
+            && t.attempt == 1
+            && t.failed_phase == Phase::Warmup
+            && t.session == format!("{}:1000", db.config.id),
+        "different original repair ticket"
+    );
+    idle_diagnostic_ticket(&db.conn, e, &t)?;
+    let case = checked_stop(db, t, false).context("changed original replay failure")?;
+    ensure!(
+        case.failure["artifacts"] == json!(artifacts)
+            && case.failure["archive_bytes"] == 0
+            && case.failure["snapshot_bytes"] == e.snapshot_bytes,
+        "different failed replay artifacts"
+    );
+    let (order, _, _, drain) = incident::checked_replay(db, &case)?;
+    Ok((order, drain))
+}
+
+pub(crate) fn supersede_migrated_diagnostic(
+    c: &Connection,
+    e: &Epoch,
+    ticket: &str,
+    approval: &str,
+) -> Result<()> {
+    ensure!(
+        e == &loaded(c, 1000)?
+            && e.attempt == 1
+            && e.phase == Phase::Reconcile
+            && !e.held
+            && !e.imported
+            && e.inventory == "missing"
+            && e.artifacts.is_empty()
+            && e.owner.is_none()
+            && e.operation.is_none()
+            && e.landed.is_none()
+            && state::get::<String>(c, "diagnostic-follow:1000")?.as_deref() == Some(approval),
+        "expected an unallocated, reconciled E1000 handoff"
+    );
+    close_diagnostic(c, e, lookup(c, ticket)?, approval)
+}
+
+fn idle_diagnostic_ticket(c: &Connection, e: &Epoch, t: &Ticket) -> Result<()> {
+    let q = queue(c, &t.id)?;
+    ensure!(
+        e.epoch == 1000
             && t.epoch == e.epoch
             && t.attempt == e.attempt
             && t.failed_phase == Phase::Warmup
-            && pending(c, &t)?
             && q.running.is_none()
             && q.ready.is_none()
             && q.handback.is_none()
-            && digest(approval, 64)
             && c.query_row::<bool, _, _>(
-                "SELECT COUNT(*)=1 FROM tickets WHERE epoch=? AND result IS NULL",
-                [e.epoch],
+                "SELECT COUNT(*)=1 AND COUNT(CASE WHEN id=?2 THEN 1 END)=1
+                 FROM tickets WHERE epoch=?1 AND result IS NULL",
+                params![e.epoch, t.id],
                 |r| r.get(0)
             )?,
         "expected one idle open diagnostic ticket"
     );
+    Ok(())
+}
+
+fn close_diagnostic(c: &Connection, e: &Epoch, t: Ticket, approval: &str) -> Result<()> {
+    ensure!(
+        !c.is_autocommit() && digest(approval, 64),
+        "missing diagnostic approval or transaction"
+    );
+    idle_diagnostic_ticket(c, e, &t)?;
+    let ticket = t.id.as_str();
     let mut out = escalation(
         &t,
         &format!("Fresh replay approved by diagnostic handoff {approval}"),
