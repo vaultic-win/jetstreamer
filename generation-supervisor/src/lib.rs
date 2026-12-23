@@ -7,6 +7,7 @@ pub mod executor;
 pub mod foundation;
 pub mod legacy_exit;
 pub mod memory;
+pub mod open_files;
 pub mod planner;
 pub mod r2;
 pub mod recovery;

@@ -451,7 +451,26 @@ fn renewal_only_retunes_the_next_lane_count() {
     assert!(!same_running_policy(cfg, next));
 }
 
+pub(super) fn ticket_config(db: &State, pin: &r2::Bound) -> Result<(Config, Release)> {
+    let current = Binding::read(db)?.context("missing execution binding")?;
+    ensure!(
+        current.config == *pin,
+        "ticket requires the unchanged bound execution config"
+    );
+    let cfg = current.config()?;
+    let release = reviewed(db, &cfg)?;
+    Ok((cfg, release))
+}
+
 impl Runtime {
+    pub(super) fn pin_diagnostic(&mut self, db: &State, pin: &r2::Bound) -> Result<()> {
+        self.binding = Some(Binding {
+            campaign: db.config.id,
+            config: pin.clone(),
+        });
+        self.check_binding(db)
+    }
+
     pub(super) fn fence(&self) -> Fence {
         Fence {
             binding: self.binding.clone(),

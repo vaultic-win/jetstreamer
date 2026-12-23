@@ -7,6 +7,9 @@ use storage::policy::REPAIR_SECONDS;
 mod capture;
 pub(crate) mod cleanup;
 mod legacy;
+mod target;
+pub(super) use target::admit_ticket;
+pub use target::check_diagnostic_ticket;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -289,6 +292,9 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
     view["cgroup_memory_limit_bytes"] = json!(order.memory);
     if let Some(seconds) = order.stall_timeout() {
         let at = sample.diagnostic_progress_at.unwrap_or(order.issued);
+        if order.runtime > 0 {
+            view["deadline"] = json!(order.issued.saturating_add(order.runtime as i64));
+        }
         view["stall_timeout_secs"] = json!(seconds);
         view["last_progress_at"] = json!(at);
         view["stall_deadline"] = json!(at.saturating_add(seconds as i64));
@@ -652,7 +658,18 @@ fn launch(
     );
     executable_volume(parent)?;
     let issued = now();
-    if release.valid_until.saturating_sub(issued) < executor::stall::SECONDS as i64 + 125
+    let runtime = if cfg.limits.system_scope.is_some() && replay::modern_epoch(n) {
+        let cap = cfg.limits.runtime(Phase::Warmup);
+        ensure!(
+            cap > 0 && cap == old.runtime,
+            "changed scoped diagnostic runtime"
+        );
+        cap
+    } else {
+        0
+    };
+    let covered = i64::try_from(runtime.max(executor::stall::SECONDS))?.saturating_add(125);
+    if release.valid_until.saturating_sub(issued) < covered
         || issued - plan.at > 70
         || !snapshot_ok(db, cfg)?
     {
@@ -676,7 +693,7 @@ fn launch(
         issued,
         cpus,
         memory,
-        runtime: 0,
+        runtime,
         disk_floor: cfg.limits.floor,
         budget,
         image: hash.into(),

@@ -251,6 +251,10 @@ impl Order {
         Ok(limits)
     }
 
+    fn agave_replay(&self) -> bool {
+        self.action.is_replay() && replay::modern_epoch(self.plan.epoch)
+    }
+
     fn launch_command(&self, limits: &SystemLimits, program: &Path, id: Uuid) -> Result<Command> {
         let (uid, gid) = account()?;
         ensure!(
@@ -276,23 +280,31 @@ impl Order {
             ])
             .args(self.scope_properties())
             .args(limits.properties(&self.cpus))
-            .args([
-                "--",
-                "/usr/bin/setpriv",
-                &format!("--reuid={uid}"),
-                &format!("--regid={gid}"),
-                "--init-groups",
-                "--no-new-privs",
-                "/usr/bin/env",
-                "-i",
-                "PATH=/usr/bin:/bin",
-            ])
-            .arg(program)
-            .arg("executor")
-            .arg(&self.dir)
-            .arg("--system-channel")
-            .arg(format!("{id}:{}", controller(std::process::id())?))
-            .stdin(Stdio::null());
+            .arg("--");
+        // Scope processes inherit rlimits. Set both on this child only, inside
+        // the existing privileged scope, then drop privilege as usual.
+        if self.agave_replay() {
+            let max = crate::open_files::maximum()?;
+            cmd.arg("/usr/bin/prlimit")
+                .arg(format!("--nofile={max}:{max}"))
+                .arg("--");
+        }
+        cmd.args([
+            "/usr/bin/setpriv",
+            &format!("--reuid={uid}"),
+            &format!("--regid={gid}"),
+            "--init-groups",
+            "--no-new-privs",
+            "/usr/bin/env",
+            "-i",
+            "PATH=/usr/bin:/bin",
+        ])
+        .arg(program)
+        .arg("executor")
+        .arg(&self.dir)
+        .arg("--system-channel")
+        .arg(format!("{id}:{}", controller(std::process::id())?))
+        .stdin(Stdio::null());
         Ok(cmd)
     }
 
@@ -440,6 +452,9 @@ pub fn enter(dir: &Path, channel: &str) -> Result<()> {
     );
     order.validate_system_order()?;
     order.verify_system_scope(&group)?;
+    if order.agave_replay() {
+        crate::open_files::verify_replay()?;
+    }
     let mut socket = UnixStream::connect_addr(&endpoint(id)?)?;
     socket.set_read_timeout(Some(Duration::from_secs(25)))?;
     check_controller(&socket, expected)?;
@@ -683,6 +698,60 @@ mod tests {
         assert!(args.iter().all(|s| !s.contains("HORIZON_")
             && !s.contains("SSH_AUTH")
             && !s.contains("--setenv")));
+        Ok(())
+    }
+
+    #[test]
+    fn set_kernel_limit_only_for_modern_replay_before_dropping_privileges() -> Result<()> {
+        if unsafe { libc::geteuid() } == 0 {
+            return Ok(());
+        }
+        let (_dir, mut order) = diagnostic_order()?;
+        let profile = policy();
+        order.system_scope = Some(profile.clone());
+        let maximum = crate::open_files::maximum()?;
+        let diagnostic = order.action.clone();
+        let probe = Action::Probe(replay::Gcloud {
+            executable: "/test/tool".into(),
+            config: "/test/config".into(),
+            account: "example".into(),
+            billing_project: None,
+        });
+        for (epoch, action, expected) in [
+            (1000, diagnostic.clone(), true),
+            (1000, Action::Replay, true),
+            (1001, Action::Replay, true),
+            (1000, probe, false),
+            (256, diagnostic, false),
+            (256, Action::Replay, false),
+        ] {
+            order.plan.epoch = epoch;
+            order.action = action;
+            let cmd =
+                order.launch_command(&profile, Path::new("/example/supervisor"), Uuid::new_v4())?;
+            let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+            let split = args.iter().position(|&s| s == "--").unwrap();
+            let drop = args.iter().position(|&s| s == "/usr/bin/setpriv").unwrap();
+            if expected {
+                assert_eq!(
+                    &args[split + 1..drop],
+                    [
+                        "/usr/bin/prlimit",
+                        &format!("--nofile={maximum}:{maximum}"),
+                        "--"
+                    ]
+                );
+            } else {
+                assert_eq!(drop, split + 1);
+                assert!(
+                    !args
+                        .iter()
+                        .any(|s| s.contains("prlimit") || s.contains("nofile"))
+                );
+            }
+            assert_eq!(args[drop + 4], "--no-new-privs");
+            assert_eq!(args[drop + 8], "/example/supervisor");
+        }
         Ok(())
     }
 
