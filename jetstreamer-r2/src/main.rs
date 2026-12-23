@@ -297,12 +297,14 @@ fn usage() -> ! {
 
 fn parse_args() -> Result<Config> {
     let mut argv = env::args_os().skip(1).collect::<Vec<_>>();
-    if argv.len() >= 4 && argv[argv.len() - 4] == "--supervisor-plan" {
+    let supervised_stage = if argv.len() >= 4 && argv[argv.len() - 4] == "--supervisor-plan" {
         let flags = argv.split_off(argv.len() - 4);
         ensure!(flags[2] == "--supervisor-plan-sha256", "missing supervisor pin");
         let args = argv.iter().map(|a| a.to_str().map(str::to_owned).context("non-UTF8 argument")).collect::<Result<Vec<_>>>()?;
-        supervised::bind(Path::new(&flags[1]), flags[3].to_str().context("plan SHA")?, &args)?;
-    }
+        supervised::bind(Path::new(&flags[1]), flags[3].to_str().context("plan SHA")?, &args)?
+    } else {
+        None
+    };
     let mut args = argv.into_iter();
     let command = match args
         .next()
@@ -637,7 +639,7 @@ fn parse_args() -> Result<Config> {
             );
             Some(StagedArchivePin::new(&etag, length)?)
         }
-        (None, None) => None,
+        (None, None) => supervised_stage,
         _ => bail!("--staged-archive-etag and --staged-archive-bytes must be supplied together"),
     };
     if let Some(digest) = &foundation_296_verification_sha256 {
