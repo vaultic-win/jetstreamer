@@ -375,6 +375,18 @@ impl View {
                 .as_deref()
                 .unwrap_or("Host 1m   CPU —   RAM —");
             let mut host = Line::from(format!("  {}", clip(usage, w - 2))).fg(TEXT);
+            let psi = self
+                .host_psi
+                .map_or_else(|| "—".into(), |p| format!("{p:.1}%"));
+            let label = format!("   I/O PSI 60s {psi}");
+            if host.width() + label.chars().count() <= w {
+                host.push_span(label);
+                if let Some(p) = self.host_psi
+                    && host.width() + 12 <= w
+                {
+                    host.push_span(format!("  {}", meter(p, 10)).fg(AQUA));
+                }
+            }
             if self.host_average.is_some() {
                 for note in [" · RAM excludes reclaimable cache", " · cache reclaimable"] {
                     if host.width() + note.chars().count() <= w {

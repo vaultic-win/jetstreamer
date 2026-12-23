@@ -155,17 +155,30 @@ def disk(block):
 
 
 def resources(lines):
-    full = ' '.join(norm(s) for s in lines)
-    cpu = match(r'CPU ([\d.]+%)', full)
-    ram = match(r'RAM ([\d.]+%)', full)
+    lines = [norm(s) for s in lines]
+    full = ' '.join(lines)
+    host = next((s for s in lines if s.startswith('Host ')), '')
+    cpu = match(r'CPU ([\d.]+%)', host)
+    ram = match(r'RAM ([\d.]+%)', host)
+    # The kernel's avg60 is independent of the viewer's CPU/RAM sample window.
+    psi = re.search(r'\bI/O PSI 60s (—|\d+(?:\.\d+)?%)(?=\s|[━─█]|$)', host)
     slots = match(r'Forecast (\d+) slot', full)
     n = match(r'(\d+) active', full)
-    html = '<div class="strip">'
-    for name, value, caption, color in [
-        ('CPU', cpu, match(r'Host (.*?) CPU', full), 'b'),
-        ('RAM', ram, match(r'RAM [\d.]+% (\S+ / \S+)', full), 'c'),
+    cells = [
+        ('CPU', cpu, match(r'Host (.*?) CPU', host), 'b'),
+        ('RAM', ram, match(r'RAM [\d.]+% (\S+ / \S+)', host), 'c'),
+    ]
+    if psi:
+        if psi[1] != '—' and float(psi[1][:-1]) > 100:
+            raise ValueError('invalid host I/O pressure')
+        cells.append(('I/O pressure', psi[1], 'PSI 60s', 'y'))
+        full += ' · I/O pressure is the percentage of time at least one task stalled on I/O over 60 seconds.'
+    cells += [
         ('Active lanes', n + ' / ' + slots, 'Target ' + match(r'Target (\d+)', full), 'a'),
-        ('After reserves', match(r'(\S+) after reserves', full), 'Disk available', 'g')]:
+        ('After reserves', match(r'(\S+) after reserves', full), 'Disk available', 'g'),
+    ]
+    html = '<div class="strip psi">' if psi else '<div class="strip">'
+    for name, value, caption, color in cells:
         html += f'<div><small>{name}</small><b class="big">{safe(value)}</b> <small>{safe(caption)}</small>'
         if value.endswith('%'):
             html += bar([(color, float(value[:-1]))])
@@ -212,6 +225,20 @@ def overview(lines, disk_current):
     return ''.join(page)
 
 
+def lane_progress(stage, progress):
+    pct = re.match(r'[━─ ]*(~?([\d.]+)%)', progress)
+    if pct:
+        return bar([('a', float(pct[2]))]) + f'<b>{pct[1]}</b>'
+    label = re.split(r'  +', progress)[0]
+    if stage == 'Restore snapshot':
+        rate = r'(?:[\d.,]+[kMGT]?B/s|—)'
+        if re.fullmatch(fr'[WR] {rate}(?: [WR] {rate})?', label):
+            names = {'W': 'Write', 'R': 'Read'}
+            return ' '.join(f'<span class="rate" title="{names[op]}">{op} {safe(value)}</span>'
+                            for op, value in re.findall(r'([WR]) (\S+)', label))
+    return safe(label)
+
+
 def lane_table(cols, rows):
     result = ['<div class="grid head"><b>Epoch</b><b>Stage</b><b>Progress</b><b>ETA</b>'
               '<b>Disk</b><b>RAM</b><b>TPS</b><b>Slots/s</b></div>']
@@ -224,11 +251,7 @@ def lane_table(cols, rows):
             result.append(f'<details class="lane total"><summary class="line">{values[0]} · '
                           f'{values[13]} TPS · {values[14]} slots/s</summary>')
         else:
-            pct = re.match(r'[━─ ]*(~?([\d.]+)%)', row[-1])
-            if pct:
-                meter = bar([('a', float(pct[2]))]) + f'<b>{pct[1]}</b>'
-            else:
-                meter = safe(re.split(r'  +', row[-1])[0])
+            meter = lane_progress(row[2], row[-1])
             state = values[1]
             color = 'a' if state == 'Run' else 'y'
             result.append('<details class="lane"><summary class="grid">'

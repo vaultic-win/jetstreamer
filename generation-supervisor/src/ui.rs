@@ -31,6 +31,7 @@ use std::{
 #[cfg(test)]
 use uuid::Uuid;
 
+mod activity;
 mod compact;
 pub mod connect;
 mod dashboard;
@@ -582,6 +583,8 @@ impl Recovery {
 struct View {
     tip: Option<String>,
     host_average: Option<String>,
+    host_psi: Option<f64>,
+    activity: BTreeMap<uuid::Uuid, activity::Activity>,
     // Display only. Never write estimated timing into a worker receipt or SQLite.
     readback_at: BTreeMap<u64, i64>,
     intake: state::Intake,
@@ -984,6 +987,8 @@ impl View {
         Ok(Self {
             tip,
             host_average: None,
+            host_psi: None,
+            activity: BTreeMap::new(),
             readback_at: BTreeMap::new(),
             intake,
             at: state::now(),
@@ -1122,7 +1127,7 @@ impl View {
     fn forecast(&self, e: &Epoch) -> Option<&Forecast> {
         // Repairs and local checks can begin between plans. The preceding
         // production percentage and ETA don't describe this work.
-        if checking_local(e) {
+        if checking_local(e) || self.startup(e).is_some() {
             return None;
         }
         self.forecasts.get(&e.epoch).filter(|f| {
@@ -1229,7 +1234,11 @@ impl View {
             Some(scan) => scan
                 .archive
                 .map_or_else(|| "Check snapshot".into(), |n| format!("Check {n} JET")),
-            None => phase(e),
+            None => match self.startup(e) {
+                Some(a) if a.restoring => "Restore snapshot".into(),
+                Some(_) => "Starting replay".into(),
+                None => phase(e),
+            },
         };
         if !self.active_scope(e) {
             if self.carryover(e) {
@@ -1566,6 +1575,9 @@ impl View {
         if checking_local(e) {
             return self.local_scan(e).map_or_else(|| "—".into(), scan_progress);
         }
+        if let Some(start) = self.startup(e) {
+            return start.progress();
+        }
         if e.delivery_complete() {
             return "100%".into();
         }
@@ -1591,7 +1603,7 @@ impl View {
         self.measured_pct(e).map_or_else(|| "—".into(), pct)
     }
     fn schedule(&self, e: &Epoch) -> String {
-        if checking_local(e) {
+        if checking_local(e) || self.startup(e).is_some() {
             return "Live ETA unknown".into();
         }
         if e.delivery_complete() {
@@ -2010,6 +2022,11 @@ impl View {
             if let Some(traffic) = self.traffic_line(e) {
                 lines.push(traffic);
             }
+        }
+        if let Some(a) = self.startup(e) {
+            let psi = a.psi.map_or_else(|| "—".into(), |n| format!("{n:.1}%"));
+            lines.push(format!("Lane disk   {}    I/O PSI 60s {psi}", a.progress()));
+            lines.push("TPS and slots/s begin with measured replay. Disk traffic counts reads and writes across the scope.".into());
         }
         let sample = &e.sample;
         if sample.at > 0 && (!diagnostic_replay(e) || sample.at >= e.since) {
@@ -2960,6 +2977,7 @@ pub fn run(db: &State, stop: &AtomicBool, attached: bool) -> Result<()> {
     let mut version = -1;
     let mut view = View::read(db)?;
     let mut usage = usage::Window::default();
+    let mut startup = activity::Tracker::default();
     while !stop.load(Ordering::Relaxed) {
         let current = db
             .conn
@@ -2975,6 +2993,10 @@ pub fn run(db: &State, stop: &AtomicBool, attached: bool) -> Result<()> {
         }
         view.at = state::now();
         view.host_average = usage.read();
+        view.host_psi = std::fs::read_to_string("/proc/pressure/io")
+            .ok()
+            .and_then(|s| activity::pressure(&s));
+        startup.sample(&mut view, &db.config.root);
         terminal.draw(|f| browser.draw(f, &view))?;
         if !event::poll(Duration::from_secs(1))? {
             continue;
@@ -5078,6 +5100,78 @@ mod tests {
         view.plan.as_mut().unwrap().slots = 1;
         view.at += 71;
         assert!(next(&view).contains("R2 batch"));
+        Ok(())
+    }
+
+    #[test]
+    fn startup_shows_pressure_and_disk_without_credit_or_estimates() -> Result<()> {
+        let (mut v, worker) = traffic_fixture()?;
+        let mut e = v.epochs[1].clone();
+        let id = Uuid::new_v4();
+        e.operation = Some(id);
+        e.owner = worker.owner;
+        e.since = v.at - 90;
+        e.phase = Phase::Warmup;
+        e.sample = state::Sample {
+            at: v.at,
+            tps: Some(9999.),
+            sps: Some(999.),
+            ..Default::default()
+        };
+        v.activity.insert(
+            id,
+            activity::Activity {
+                restoring: true,
+                rates: Some([169000000, 0]),
+                psi: Some(90.48),
+            },
+        );
+        assert_eq!(v.row_phase(&e), "Restore snapshot");
+        assert_eq!(v.progress(&e), "W 169.0MB/s R 0B/s");
+        assert_eq!(v.schedule(&e), "Live ETA unknown");
+        assert!(v.details(&e).join(" ").contains("I/O PSI 60s 90.5%"));
+        v.epochs = vec![e.clone()];
+        v.host_psi = Some(3.125);
+        for width in [176, 215] {
+            let line = v.lanes(width).items[0].rows.join(" ");
+            assert!(
+                line.contains("Restore snapshot")
+                    && line.contains("W 169.0MB/s R 0B/s")
+                    && !line.contains("9,999"),
+                "{line}"
+            );
+            assert!(
+                Browser::default()
+                    .compose(&v, width, 49)
+                    .iter()
+                    .any(|s| s.to_string().contains("I/O PSI 60s 3.1%"))
+            );
+        }
+        v.activity.get_mut(&id).unwrap().restoring = false;
+        assert_eq!(v.row_phase(&e), "Starting replay");
+        let fresh = e.clone();
+        e.owner.as_mut().unwrap().remote = true;
+        assert!(v.startup(&e).is_none());
+        e = fresh.clone();
+        e.sample.at -= 21;
+        assert!(v.startup(&e).is_none());
+        e = fresh.clone();
+        e.sample.slot = Some(1);
+        assert_eq!(v.row_phase(&e), "Warm up");
+        e = fresh.clone();
+        e.operation = Some(Uuid::new_v4());
+        assert!(v.startup(&e).is_none());
+        e = fresh.clone();
+        e.sample.local_scan = Some(state::LocalScan {
+            read: 1,
+            total: 2,
+            since: v.at - 10,
+            archive: None,
+        });
+        assert_eq!(v.row_phase(&e), "Check snapshot");
+        e = fresh;
+        e.phase = Phase::Repair;
+        assert!(v.startup(&e).is_none());
         Ok(())
     }
 

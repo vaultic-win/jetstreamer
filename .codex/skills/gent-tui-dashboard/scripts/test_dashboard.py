@@ -37,6 +37,29 @@ def example():
             for v in r.VIEWS]
 
 
+def restore_example():
+    frames = example()
+    # Wide TUI columns, including the complete 16-character stage.
+    widths = (5, 7, 16, 7, 7, 7, 7, 8, 7, 7, 7, 7, 7, 9, 9, 60)
+
+    def row(*values):
+        return '│   ' + ' '.join(v.ljust(w) for v, w in zip(values, widths)) + '│'
+
+    cols = 'Epoch State Stage Elapsed ETA Disk RAM Snapshot .jet .car JET:CAR Anon File TPS Slots/s Progress'
+    frames[0][-7:] = [
+        '  Host  4s / 1m   CPU 12.4%   RAM 91.0%  455.0GB / 500.0GB   I/O PSI 60s 90.5%  ━━━─',
+        '  Forecast 4 slots   Target 6',
+        '  2 active   1.6TB after reserves',
+        '1 Lanes  2 Entire plan  3 Storage  4 Repairs  5 Forecast history',
+        header('Lanes · 2 active'), row(*cols.split()),
+        row('1000', 'Run', 'Restore snapshot', '3m 44s', '—', '124GB', '20GB', '108.3GB',
+            *['—']*7, 'W 169MB/s R 36MB/s  dev-temp06  PID 2188'),
+        row('1001', 'Run', 'Starting replay', '2s', *['—']*11, 'Awaiting first slot  host  PID 2189'),
+        '╰──╯', ' 1/2',
+    ]
+    return frames
+
+
 class Tests(unittest.TestCase):
     def test_tabs_and_freshness(self):
         for age in (30, 900, 901, None):
@@ -67,6 +90,44 @@ class Tests(unittest.TestCase):
         self.assertIn('host PID 123', text)
         self.assertNotIn('━━', text)
 
+    def test_restore_and_host_gauge(self):
+        html = r.render(restore_example(), dict(generation=9, captured=10000, disk_age=1))
+        strip = html.split('<div class="strip psi">')[1].split('<div class="tools">')[0]
+        self.assertEqual(strip.count('class="big"'), 5)
+        self.assertEqual(strip.count('class="bar"'), 3)
+        for text in ('4s / 1m', '455.0GB / 500.0GB', 'I/O pressure', '90.5%', 'PSI 60s',
+                     'width:90.50%', '2 / 4', 'Target 6', '1.6TB'):
+            self.assertIn(text, strip)
+        self.assertIn('at least one task stalled on I/O', html)
+        lanes = html.split('<main id="p1">')[1].split('</main>')[0]
+        active, starting = lanes.split('<details class="lane">')[1:]
+        summary, rest = active.split('</summary>')
+        for text in ('1000', 'Restore snapshot', 'W 169MB/s', 'R 36MB/s', '<span>—</span>'):
+            self.assertIn(text, summary)
+        self.assertNotIn('PID', summary)
+        self.assertNotIn('class="bar"', lanes)
+        self.assertIn('W 169MB/s R 36MB/s dev-temp06 PID 2188', rest)
+        self.assertIn('Starting replay', starting)
+        self.assertIn('Awaiting first slot', starting)
+
+    def test_partial_and_legacy_samples(self):
+        legacy = 'Host 1m   CPU —   RAM —'
+        self.assertNotIn('I/O pressure', r.resources([legacy, 'Route I/O PSI 60s 90.5%']))
+        missing = r.resources([legacy + '   I/O PSI 60s —'])
+        self.assertIn('I/O pressure</small><b class="big">—', missing)
+        self.assertNotIn('class="bar"', missing)
+        for value in ('0.0%', '100.0%'):
+            html = r.resources([legacy + '   I/O PSI 60s ' + value])
+            self.assertIn('class="big">' + value, html)
+            self.assertEqual(html.count('class="bar"'), 1)
+        with self.assertRaises(ValueError):
+            r.resources([legacy + '   I/O PSI 60s 100.1%'])
+        for progress in ('W 0B/s', 'R 7.2GB/s', 'I/O pending', 'Stale', '—'):
+            label = r.lane_progress('Restore snapshot', progress + '  host  PID 1')
+            self.assertIn(progress, label)
+            self.assertNotIn('host', label)
+        self.assertNotIn('<img>', r.lane_progress('Restore snapshot', 'W <img> R 0B/s'))
+
     def test_web_filters(self):
         cols = ['Ln', 'Epoch', 'State']
         rows = [['01', '201', 'Generate'], ['—', '202', 'Verified']]
@@ -85,7 +146,7 @@ class Tests(unittest.TestCase):
                 self.assertIn(field, html)
 
     def test_history_and_card_size(self):
-        frames = example()
+        frames = restore_example()
         cols = ['Rev', 'Measured', 'Finish', 'Change', 'P10', 'P90', 'Constraint']
         def row(*cells):
             return table_row(*(s.ljust(24) for s in cells))
@@ -98,6 +159,8 @@ class Tests(unittest.TestCase):
         self.assertIn('P90 2027-01-16 EST', html)
         self.assertIn('16:00', html)
         self.assertIn('Constraint · RAM', html)
+        self.assertIn('Restore snapshot', html)
+        self.assertIn('90.5%', html)
         self.assertLessEqual(len(html.encode()), r.LIMIT)
         frames[4][-3:-2] = [row('1', '—', '—', '—', '—', '—', 'Disk')]
         html = r.render(frames, dict(generation=9, captured=1, disk_age=1))

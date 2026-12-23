@@ -759,7 +759,8 @@ impl View {
         let (elapsed, remaining) = self.stage_times(e, state);
         let eta = remaining.map_or_else(|| "—".into(), duration);
         let current = recent && !stale && e.sample.at >= e.since;
-        let rates = if current && self.traffic_sample(e).is_none() {
+        let startup = self.startup(e);
+        let rates = if current && startup.is_none() && self.traffic_sample(e).is_none() {
             self.lane_rates(e)
         } else {
             LaneRates::default()
@@ -839,7 +840,7 @@ impl View {
             // should neither add throughput nor mark the total partial.
             totals.add(
                 bytes,
-                (!checking && e.phase != Phase::Upload).then_some(rates),
+                (!checking && startup.is_none() && e.phase != Phase::Upload).then_some(rates),
                 width,
             );
             Group::Server
@@ -847,10 +848,16 @@ impl View {
         let [disk, ram, jet, car, snapshot, anon, file] =
             bytes.map(|n| n.map_or_else(|| "—".into(), size));
         let position = (!checking
+            && startup.is_none()
             && matches!(e.phase, Phase::Warmup | Phase::Generate | Phase::Repair))
         .then(|| self.replay_position(e))
         .flatten();
-        let measured = if checking || !current || verifying.is_some() || position.is_some() {
+        let measured = if checking
+            || startup.is_some()
+            || !current
+            || verifying.is_some()
+            || position.is_some()
+        {
             None
         } else if diagnostic_replay(e) {
             self.diagnostic_pct(e)
@@ -875,6 +882,8 @@ impl View {
             } else {
                 "Awaiting sample".into()
             }
+        } else if let Some(start) = startup {
+            start.progress()
         } else if verifying.is_some() {
             "Checksum pending".into()
         } else if measured.is_some() || (current && position.is_some() && e.sample.slot.is_some()) {
@@ -929,7 +938,32 @@ impl View {
         let mut bar = None;
         if width >= 70 {
             let room = width.saturating_sub(metrics.row(width).chars().count());
-            if let Some(position) = position.filter(|_| room >= 3) {
+            if let Some(start) = startup {
+                // Fit whole values. A clipped PID or a missing rate unit is misleading.
+                let mut fields = vec![start.progress()];
+                if let Some(psi) = start.psi {
+                    fields.push(format!("Lane PSI 60s {psi:.1}%"));
+                }
+                if let Some(o) = &e.owner {
+                    fields.push(format!("PID {}", o.pid));
+                    fields.push(clip(&label(&o.host), 12));
+                }
+                progress.clear();
+                for field in fields {
+                    let space = if progress.is_empty() { "" } else { "  " };
+                    if progress.chars().count() + space.len() + field.chars().count() <= room {
+                        progress.push_str(space);
+                        progress.push_str(&field);
+                    } else if progress.is_empty() {
+                        let write = field.split_once(" R ").map(|(w, _)| w).unwrap_or("—");
+                        progress = if write.chars().count() <= room {
+                            write.into()
+                        } else {
+                            "—".into()
+                        };
+                    }
+                }
+            } else if let Some(position) = position.filter(|_| room >= 3) {
                 let meter = position.bar(if room < 12 { room } else { (room - 7).min(21) });
                 progress =
                     position.progress(&meter, room, &progress, e.owner.as_ref().map(|o| o.pid));
