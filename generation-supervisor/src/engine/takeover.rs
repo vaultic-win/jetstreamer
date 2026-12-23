@@ -95,6 +95,13 @@ impl Scope<'_> {
         }
         // Imported receipts remain accounted for until an explicit drain
         // or fresh replay handoff. Never turn a hold into a replay release.
+        if staged::prior(&db.conn, n)? || staged::selected(self.release, n)? {
+            // A staged handoff cannot retire a status before its own landing.
+            return Ok(e.phase == Phase::Landed
+                && e.held
+                && e.imported
+                && staged::prior(&db.conn, n)?);
+        }
         if self.release.transfers.contains_key(&n) && e.imported {
             return check_transfer(db, e, self.release);
         }
@@ -155,6 +162,14 @@ impl Scope<'_> {
         if (row.status.is_none() && prior.is_none()) || !self.idle(e)? {
             return Ok(false);
         }
+        let staged = staged::prior(&db.conn, n)?;
+        if staged {
+            // An old cut may still predate the just-committed marker.
+            if row.pair.checksum.is_none() {
+                return Ok(false);
+            }
+            staged::post_landing(db, e, self.release, row)?;
+        }
         let key = r2::status_key(n)?;
         ensure!(
             row.pair.epoch == n && row.destination == self.release.destination,
@@ -172,6 +187,12 @@ impl Scope<'_> {
             observed.destination == row.destination && observed.pair == row.pair,
             "orphan status pair changed"
         );
+        if staged {
+            ensure!(
+                observed.status.is_some() || prior.is_some(),
+                "missing E256 status without removal intent"
+            );
+        }
         let mut sent = None;
         let mut acknowledged = false;
         if let Some(object) = &observed.status {
@@ -215,6 +236,9 @@ impl Scope<'_> {
                 "before":row,"status_sha256":sha(&object.bytes),"previous":prior});
             let hash = db.transaction(|c| {
                 self.fence(e)?;
+                if staged {
+                    staged::post_landing(db, e, self.release, row)?;
+                }
                 let hash = evidence(c, n, "orphan_status_request", &intent)?;
                 put(c, &pending, &hash)?;
                 Ok(hash)
@@ -256,6 +280,12 @@ impl Scope<'_> {
                 "destination":row.destination,"pair":row.pair}),
             )?;
             put(c, &pending, &Value::Null)?;
+            if staged {
+                let mut delivered = e.clone();
+                delivered.status = None;
+                delivered.held = false;
+                record(c, &mut delivered, "staged_status_retired")?;
+            }
             event(c, Some(n), "orphan_status_reconciled", &receipt)
         })?;
         Ok(true)

@@ -257,6 +257,28 @@ fn running_renewal(
             },
         "changed runtime deferred until existing jobs drain"
     );
+    if !old.assigned.contains(&staged::N)
+        && next.assigned.contains(&staged::N)
+        && staged::selected(release, staged::N)?
+    {
+        // A reviewed handoff can only add the single new lane. It cannot
+        // change the uploader, any prior grant or another lane's policy.
+        let mut expected = active.clone();
+        ensure!(
+            expected.exclusive == old.assigned
+                && expected.exclusive.insert(staged::N)
+                && expected.exclusive == next.assigned
+                && expected
+                    .transfers
+                    .insert(staged::N, release.transfers[&staged::N].clone())
+                    .is_none()
+                && serde_json::to_value(expected)? == serde_json::to_value(release)?
+                && serde_json::to_value(&old.limits)? == serde_json::to_value(&next.limits)?,
+            "staged delivery must preserve the running release"
+        );
+        singleton_extension(old, next)?;
+        return staged::extension(db, next, release);
+    }
     if old.replay.workers != next.replay.workers {
         store8_extension(old, active, next, release)?;
     } else if active.trace_sender != release.trace_sender {

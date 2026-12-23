@@ -252,6 +252,34 @@ fn inspect(s: &Store<'_>, a: &Artifact, files: &Group<'_>, complete: bool) -> Re
     Ok(manifest)
 }
 
+impl Store<'_> {
+    /// Re-open an exact, single-member recovery import without transferring
+    /// the recovery pin. Metadata alone never verifies the archive contents.
+    pub(crate) fn held_archive(
+        &self,
+        epoch: u64,
+        id: Uuid,
+        digest: &str,
+        member: &str,
+    ) -> Result<PathBuf> {
+        let a = self.load(id)?;
+        ensure!(
+            a.epoch == epoch
+                && a.kind == Kind::Archive
+                && a.phase == Retained
+                && a.released.is_empty()
+                && a.manifest.0.len() == 2
+                && a.manifest.0[1].path == member
+                && !self.compaction_pending(&a)?
+                && self.confirmed_import(&a)? == digest,
+            "expected an intact, confirmed single-archive import"
+        );
+        let (parent, name) = self.location(&a)?;
+        local::recovery_remainder(&parent, &name, &a.manifest, false)?;
+        Ok(self.disk_path(&a).join(member))
+    }
+}
+
 /// An exclusive controller operation. Reusing a plan resumes the same
 /// reservation. A different plan cannot adopt a partially moved directory.
 pub fn import_held_jets(
@@ -480,6 +508,32 @@ mod tests {
                 .map(|k| base.join(k))
                 .collect())
         }
+    }
+
+    #[test]
+    fn staged_input_needs_original_single_link_and_confirmed_recovery_pin() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let mut plan: Value = serde_json::from_slice(&f.plan.read()?)?;
+        plan["files"].as_array_mut().unwrap().truncate(1);
+        let bytes = serde_json::to_vec(&plan)?;
+        f.plan.path = f.dir.path().join("single.json");
+        f.plan.sha256 = sha(&bytes);
+        state::publish(&f.plan.path, &bytes)?;
+        let dest = f.destinations()?.remove(0);
+        fs::rename(&f.sources[0], &dest)?;
+        let receipt = f.run(Confirm)?;
+        let mapping = &receipt["artifacts"][0]["mapping"];
+        let id = serde_json::from_value(mapping["artifact"].clone())?;
+        let digest = sha(&serde_json::to_vec(mapping)?);
+        let member = "000000-epoch-229.jet";
+        let s = manage::managed_store(&f.db)?;
+        assert_eq!(s.held_archive(229, id, &digest, member)?, dest);
+        assert!(s.held_archive(229, id, &sha(b"changed"), member).is_err());
+        assert!(s.held_archive(229, id, &digest, "other").is_err());
+        assert!(s.held_archive(230, id, &digest, member).is_err());
+        fs::hard_link(&dest, f.dir.path().join("alias"))?;
+        assert!(s.held_archive(229, id, &digest, member).is_err());
+        Ok(())
     }
 
     #[test]

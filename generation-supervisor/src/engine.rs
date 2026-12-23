@@ -37,6 +37,7 @@ pub(crate) mod public_playback;
 pub(crate) mod relief;
 mod routes;
 mod sizes;
+mod staged;
 mod stream;
 mod takeover;
 pub use diagnostic::{
@@ -1762,12 +1763,13 @@ fn admission_intent(c: &Connection, generation: i64, epoch: u64, choice: &Value)
 
 fn admit(
     db: &State,
-    cfg: &Config,
-    release: &Release,
+    runtime_state: &routes::Runtime,
     hash: &str,
     preferred: &mut Option<storage::ResumeRequest>,
     diagnostics: bool,
 ) -> Result<bool> {
+    let cfg = &runtime_state.cfg;
+    let release = &runtime_state.release;
     if db.paused()?
         || !snapshot_ok(db, cfg)?
         || get::<bool>(&db.conn, "report_pending")?.unwrap_or(false)
@@ -1801,10 +1803,39 @@ fn admit(
         .and_then(|p| storage::Offload::load(db, p).ok());
     let mut repairing = Vec::new();
     let mut ready = Vec::new();
+    let mut original = None;
     let intake = Intake::load(&db.conn, &db.config)?;
     for mut e in rows {
         if !intake.includes(e.epoch) || !cfg.assigned.contains(&e.epoch) {
             continue;
+        }
+        if e.phase == Phase::External
+            && e.imported
+            && e.held
+            && e.epoch == staged::N
+            && release.transfers.contains_key(&e.epoch)
+        {
+            let key = "staged:256";
+            match staged::selected(release, e.epoch) {
+                Ok(true) => {
+                    match staged::candidate(db, &e) {
+                        Ok(projected) if ready_for_dispatch(db, &e)? => {
+                            original = Some(e);
+                            ready.push(projected);
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            gate(&db.conn, key, Err(err))?;
+                        }
+                    }
+                    continue;
+                }
+                Err(err) => {
+                    gate(&db.conn, key, Err(err))?;
+                    continue;
+                }
+                Ok(false) => {}
+            }
         }
         match storage::policy::intent(db, &e, now())? {
             storage::policy::Intent::Dispatch => ready.push(e),
@@ -1835,6 +1866,7 @@ fn admit(
     };
     let mut fresh_diagnostic = diagnostics;
     for mut e in ready {
+        let staged = original.as_ref().filter(|old| old.epoch == e.epoch);
         if fresh_diagnostic && dispatch_rank(&e, &inventory) > storage::Refill::Restore {
             fresh_diagnostic = false;
             if diagnostic::admit(db, cfg, release, hash, &pass, &repairing, true)? {
@@ -1901,7 +1933,9 @@ fn admit(
         let runtime = cfg.limits.runtime(e.phase);
         if release.valid_until.saturating_sub(now()) < runtime as i64 + 125 {
             let reason = "Extend ownership through the full operation before dispatch";
-            if e.reason != reason {
+            if staged.is_some() {
+                gate(&db.conn, "staged:256", Err(anyhow::anyhow!(reason)))?;
+            } else if e.reason != reason {
                 e.reason = reason.into();
                 db.save(&mut e, "renewal_needed")?;
             }
@@ -1928,16 +1962,24 @@ fn admit(
             None
         };
         let id = Uuid::new_v4();
+        let mut held_storage = None;
         let prepare = (|| -> Result<Order> {
-            allocate(db, &mut e)?;
-            let replay = plan_for(db, cfg, &e)?;
-            if matches!(e.phase, Phase::Planned | Phase::Preflight) {
-                if !replay::modern_epoch(e.epoch) {
-                    executable_volume(&db.config.root)?;
+            let (replay, action) = if let Some(old) = staged {
+                let (plan, action, lock) = staged::prepare(db, cfg, release, old, id)?;
+                held_storage = Some(lock);
+                (plan, action)
+            } else {
+                allocate(db, &mut e)?;
+                let replay = plan_for(db, cfg, &e)?;
+                if matches!(e.phase, Phase::Planned | Phase::Preflight) {
+                    if !replay::modern_epoch(e.epoch) {
+                        executable_volume(&db.config.root)?;
+                    }
+                    replay.verify_enrollment()?;
                 }
-                replay.verify_enrollment()?;
-            }
-            let action = author(db, cfg, &e, &replay, id)?;
+                let action = author(db, cfg, &e, &replay, id)?;
+                (replay, action)
+            };
             if matches!(action, Action::Replay) {
                 store(db)?.pin(e.artifacts[0], &format!("replay-{}-{}", e.epoch, e.attempt))?;
             }
@@ -1969,6 +2011,10 @@ fn admit(
         })();
         let order = match prepare {
             Ok(o) => o,
+            Err(err) if staged.is_some() => {
+                gate(&db.conn, "staged:256", Err(err))?;
+                continue;
+            }
             Err(err) => {
                 let failed = e.phase;
                 db.transaction(|c| fault(c, &mut e, failed, &err.to_string()))?;
@@ -1989,7 +2035,18 @@ fn admit(
         e.operation = Some(id);
         e.sample = Sample::default();
         e.since = order.issued;
-        db.transaction(|c| {
+        // Serialize the one-time ownership change with binding and import.
+        let _directory = if staged.is_some() {
+            let dir = File::open(&db.dir)?;
+            FileExt::try_lock_exclusive(&dir)?;
+            Some(dir)
+        } else {
+            None
+        };
+        let committed = db.transaction(|c| {
+            if let Some(old) = staged {
+                staged::consume(db, runtime_state, old, &order)?;
+            }
             c.execute(
                 "INSERT INTO effects(id,epoch,generation,started,kind,spec) VALUES(?,?,?,?,?,?)",
                 params![
@@ -2011,7 +2068,15 @@ fn admit(
                 &json!({"action":action,"repairing":repairing,"operation":id}),
             )?;
             record(c, &mut e, "dispatched")
-        })?;
+        });
+        if staged.is_some() {
+            if !gate(&db.conn, "staged:256", committed)? {
+                continue;
+            }
+        } else {
+            committed?;
+        }
+        drop(held_storage);
         if let Err(err) = order.dispatch() {
             event(
                 &db.conn,
@@ -2176,12 +2241,23 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
         );
         publish(&order.dir.join("archive-batch.json"), &bytes)?;
     }
+    // The storage fence must be acquired outside a SQLite transaction.
+    let staged = staged::claimed(&db.conn, order)?;
+    let custody = (staged && success).then(|| staged::check_result(db, order, &r.result));
     db.transaction(|c|{
  let changed=c.execute("UPDATE effects SET result=? WHERE id=? AND result IS NULL AND epoch=?",params![serde_json::to_string(r)?,order.id.to_string(),n])?;
  ensure!(changed==1,"duplicate result");e.operation=None;e.owner=None;
  let hash=evidence(c,n,"drain",&drain)?;
  if matches!(order.action,Action::Replay | Action::Deliver{..}){
     repair::clear_retry_dispatch(c,n)?;
+ }
+ if staged {
+    e.imported=true;
+    e.held=true;
+    if !success || !matches!(&custody, Some(Ok(_))) {
+        e.transition(Phase::Attention, "Staged delivery inconclusive. Preserve the original claim and reconcile without retry.")?;
+        return record(c,e,"staged_delivery_unconfirmed");
+    }
  }
  if !success{
  let message=r.error.as_deref().unwrap_or("unsuccessful closure");
@@ -2524,7 +2600,12 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 let key = format!("interrupted:{}:{}", e.epoch, e.attempt);
                 let count = get::<u64>(c, &key)?.unwrap_or_default() + 1;
                 put(c, &key, &count)?;
-                if can_retry && count <= 3 {
+                if staged::claimed(c, &order)? {
+                    e.imported = true;
+                    e.held = true;
+                    e.transition(Phase::Attention, msg)?;
+                    record(c, e, "staged_delivery_lost")
+                } else if can_retry && count <= 3 {
                     e.transition(
                         Phase::Reconcile,
                         "Interrupted before external writes. Revalidate before retry.",
@@ -3962,14 +4043,8 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                             .flatten()
                             .is_none()
                     {
-                        let admitted = admit(
-                            db,
-                            cfg,
-                            release,
-                            &hash,
-                            &mut preferred,
-                            options.diagnostic_replays,
-                        );
+                        let admitted =
+                            admit(db, r, &hash, &mut preferred, options.diagnostic_replays);
                         let admitted = match (admitted, options.probe_idle_restore) {
                             (Ok(false), Some(n))
                                 if preferred.is_none() && !stop.load(Ordering::SeqCst) =>
