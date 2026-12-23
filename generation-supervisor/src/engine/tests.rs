@@ -1991,10 +1991,8 @@ fn only_the_immediate_approved_retry_inherits_a_replay_marker() -> Result<()> {
     assert!(repair::replay_mark(&db, &e, &ticket, 0).is_none());
     Ok(())
 }
-#[test]
-fn idle_probe_matches_real_drained_receipt_once_even_after_rechecks() -> Result<()> {
-    use crate::engine::diagnostic::idle::idle_ticket;
-    let (_tmp, db, mut e, _, order, mut r) = replay_in_progress()?;
+pub(crate) fn abort_fixture() -> Result<(TempDir, State, Epoch, String)> {
+    let (tmp, db, mut e, _, order, mut r) = replay_in_progress()?;
     e.sample = Sample {
         at: now(),
         ..Default::default()
@@ -2012,9 +2010,15 @@ fn idle_probe_matches_real_drained_receipt_once_even_after_rechecks() -> Result<
     let id: String = db
         .conn
         .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
-    let at = now();
     assert!(!repair_tick(&db, &repair::Config::default())?);
     e = db.epoch(e.epoch)?;
+    Ok((tmp, db, e, id))
+}
+#[test]
+fn idle_probe_matches_real_drained_receipt_once_even_after_rechecks() -> Result<()> {
+    use crate::engine::diagnostic::idle::idle_ticket;
+    let (_tmp, db, mut e, id) = abort_fixture()?;
+    let at = now();
     assert_eq!(idle_ticket(&db, &e, at)?, Some(id.clone()));
     assert!(idle_ticket(&db, &e, at + 10801).is_err());
     e.restart_after = at + 9;
@@ -2023,7 +2027,7 @@ fn idle_probe_matches_real_drained_receipt_once_even_after_rechecks() -> Result<
     e.held = true;
     assert!(idle_ticket(&db, &e, at)?.is_none());
     e.held = false;
-    e.operation = Some(order.id);
+    e.operation = Some(Uuid::new_v4());
     assert!(idle_ticket(&db, &e, at)?.is_none());
     e.operation = None;
     assert_eq!(idle_ticket(&db, &e, at)?, Some(id));

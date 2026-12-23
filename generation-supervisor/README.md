@@ -241,6 +241,23 @@ The controller respects pause and drain. Confirm sole ownership before any autho
 
 When both orders match the same repair ticket and attempt, the repair thread can compare the selected parent, worker and guardian digests and the memory limits in the orders. It compares snapshot SHA-256 and length from the drained acquisition receipt and the diagnostic order. Missing or invalid snapshot evidence leaves the comparison unknown. Matching inputs alone cannot establish the cause of a failure or authorize a retry.
 
+#### Separate operator approval after a restore probe
+
+Only use this route for the first unexpected pre-slot Warm up SIGABRT on a single historical, system-scoped Agave assignment. Keep every original attempt artifact. A human operator reviews the diagnostic outcome and a **changed** qualified replay image independently. The operator must have authority for the replacement release. Never give the repair agent the approval command or the authority to issue a review.
+
+1. Confirm the private replay reached a post-snapshot applied entry, stopped intentionally and drained physically. Pause and drain the controller. Resolve pending status writes before stopping it. Preserve its binding and rule out automatic restart and competing writers.
+2. Prepare a separately qualified release and run `inspect-restore` with both replacement options. Retain the entire JSON result as the observation. Keep the original release valid. The replacement must cover a full Warm up budget plus 125 seconds. Use another staging inode with an attempt-2 proof or the same generation from GCS.
+3. Independently verify the test transcript and scoped launch limits. Pin an operator-authored qualification record with schema `generation-supervisor-restore-qualification-v1`, the replacement's `source_revision` and `node_sha256`, `transcript` file pin, `tests_passed` true, positive integer `tests_run`, integer `exit` zero, `physically_drained` true and `command_nofile_max` equal to the tested kernel maximum. The operator attests to these facts. The tool checks the fields and digest without executing the transcript.
+4. The operator supplies a private JSON review with schema `generation-supervisor-restore-approval-v1`, `campaign` UUID, `boot` ID, current stopped `generation`, `epoch`, `ticket`, file pins `original`, `replacement` and `qualification`, full `observation` object, `one_time_handback` true, and Unix seconds `issued_at` and `valid_until` at most one hour apart. File pins contain only canonical absolute `path` and lowercase `sha256`. Authenticate the exact review digest separately.
+
+```sh
+generation-supervisor --state "$STATE" approve-restore --review "$REVIEW" --sha256 "$REVIEW_SHA"
+```
+
+The command leaves the campaign paused. Verify the approved configuration and new binding, then start one compatible follower. Verify ownership, status reconciliation and placement before an authorized resume. The next production attempt still requires normal acquisition, verification, conditional publication and authenticated readback.
+
+If interrupted, check the durable decision before doing anything else. A committed `restore-binding-pending` blocks execution. Use the same command with `--finish-binding` only for that exact review to finish the rename and readback. It cannot grant another attempt. A refusal after taking a writer generation can invalidate the original review. If there is no committed decision, recheck all evidence and have the operator review the fresh generation. Never edit a ticket or the binding by hand.
+
 For one-shot advice on stopped local replays, add `--investigate-replay` to the `run --repair-source` command above. This separate opt-in permits paid, advisory model calls for pending failures with valid receipts. It leaves retry and approval decisions unchanged. See [Investigate a stopped replay](README-replay.md#investigate-a-stopped-replay) for evidence and privacy limits.
 
 ### Closing a legacy claim

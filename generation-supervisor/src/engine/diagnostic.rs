@@ -4,6 +4,8 @@
 use super::*;
 use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
+mod approval;
+pub use approval::approve_restore;
 mod capture;
 pub(crate) mod cleanup;
 pub(super) mod idle;

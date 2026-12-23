@@ -426,6 +426,16 @@ enum Cmd {
         #[arg(long, requires = "replacement")]
         replacement_sha256: Option<String>,
     },
+    /// Apply one independently reviewed restore handback offline. Leaves the campaign paused.
+    ApproveRestore {
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        /// Finish only a previously committed binding interrupted by a crash.
+        #[arg(long)]
+        finish_binding: bool,
+    },
     /// Verify conditional writes on one encrypted disposable object under the exact node prefix.
     ProbeCampaign {
         #[arg(long)]
@@ -863,6 +873,22 @@ fn main() -> Result<()> {
                 sender = sender.with_opening_273(&cfg.replay)?;
             }
             print(&sender)
+        }
+        Cmd::ApproveRestore {
+            review,
+            sha256,
+            finish_binding,
+        } => {
+            engine::approve_restore(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: review,
+                    sha256,
+                },
+                finish_binding,
+            )?;
+            println!("Reviewed replacement bound. Campaign paused. Verify before resuming.");
+            Ok(())
         }
         Cmd::InspectRestore {
             config,

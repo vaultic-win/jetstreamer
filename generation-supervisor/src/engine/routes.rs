@@ -115,6 +115,10 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
         running_renewal(db, &prior, &active, &cfg, &release)?;
     }
     probe_sender(&release)?;
+    publish_binding(db, &directory, &pin)
+}
+
+fn publish_binding(db: &State, directory: &File, pin: &Binding) -> Result<()> {
     let next = db.dir.join(format!(".binding-{}", Uuid::new_v4()));
     publish(&next, &serde_json::to_vec(&pin)?)?;
     fs::rename(next, db.dir.join(PIN))?;
@@ -544,6 +548,46 @@ fn renewal_only_retunes_future_lane_counts_and_smt_placement() {
     assert!(!same_running_policy(cfg, next));
 }
 
+pub(super) const RESTORE_PENDING: &str = "restore-binding-pending";
+
+// The database records the exact intended change first. Between commit and
+// directory fsync neither pin can start a writer runtime. Complete only that
+// transition, including after a crash on either side of the atomic rename.
+pub(super) fn finish_restore_binding(
+    db: &State,
+    directory: &File,
+    original: &r2::Bound,
+    replacement: &r2::Bound,
+) -> Result<()> {
+    let prior = Binding::read(db)?.context("missing execution binding")?;
+    let next = Binding {
+        campaign: db.config.id,
+        config: replacement.clone(),
+    };
+    ensure!(
+        prior.config == *original || prior == next,
+        "foreign execution binding"
+    );
+    let cfg = next.config()?;
+    let release = cfg.validate(db)?;
+    ensure!(
+        get::<String>(&db.conn, "approved_config")?.as_ref() == Some(&replacement.sha256)
+            && get::<String>(&db.conn, "approved_runtime")? == Some(cfg.runtime_hash(&release)?),
+        "changed handback approval"
+    );
+    cfg.verify_inputs(db)?;
+    if prior != next {
+        publish_binding(db, directory, &next)?;
+    } else {
+        directory.sync_all()?;
+    }
+    ensure!(
+        Binding::read(db)?.as_ref() == Some(&next),
+        "binding readback mismatch"
+    );
+    Ok(())
+}
+
 pub(super) fn ticket_config(db: &State, pin: &r2::Bound) -> Result<(Config, Release)> {
     let current = Binding::read(db)?.context("missing execution binding")?;
     ensure!(
@@ -665,6 +709,10 @@ fn probe_sender(release: &Release) -> Result<()> {
 }
 
 fn reviewed(db: &State, c: &Config) -> Result<Release> {
+    ensure!(
+        get::<Value>(&db.conn, RESTORE_PENDING)?.is_none(),
+        "interrupted restore handback, finish the reviewed binding first"
+    );
     let active = c.validate(db)?;
     if let Some(reviewed) = get::<String>(&db.conn, "approved_runtime")? {
         ensure!(

@@ -2,7 +2,7 @@
 //! admissions always run first. A probe spends the normal diagnostic slot.
 use super::*;
 
-fn early_abort(view: &Value) -> bool {
+pub(super) fn early_abort(view: &Value) -> bool {
     let failure = &view["diagnostic"];
     let resources = &failure["resources"];
     view["phase"] == "warmup"

@@ -22,7 +22,8 @@ pub(super) fn awaiting_cache_review(c: &Connection, e: &Epoch) -> Result<bool> {
         return Ok(false);
     };
     let v: Value = serde_json::from_str(&raw)?;
-    Ok(v["reason"] == repair::RETRY
+    Ok(!preserved_retry(c, &v)?
+        && v["reason"] == repair::RETRY
         && v["retry"].is_string()
         && get::<bool>(c, &format!("released:{}", sha(&raw)))? != Some(true)
         && get::<Option<String>>(c, &format!("gate:{key}"))?
@@ -65,6 +66,15 @@ pub(super) fn sweep_failed_bound(
     Ok(())
 }
 
+fn preserved_retry(c: &Connection, v: &Value) -> Result<bool> {
+    if v["reason"] == repair::RETRY
+        && let Some(retry) = v["retry"].as_str()
+    {
+        return Ok(get::<bool>(c, &format!("preserve-retry:{retry}"))?.unwrap_or(false));
+    }
+    Ok(false)
+}
+
 fn failed(
     db: &State,
     rows: &[storage::StorageSummary],
@@ -79,7 +89,9 @@ fn failed(
     let attempt = v["attempt"].as_u64().context("attempt")?;
     let ids: [Uuid; 3] = serde_json::from_value(v["artifacts"].clone())?;
     let e = db.epoch(n)?;
-    if v["reason"] == repair::RETRY && (v["retry"].is_null() || e.attempt > attempt) {
+    if preserved_retry(c, &v)?
+        || v["reason"] == repair::RETRY && (v["retry"].is_null() || e.attempt > attempt)
+    {
         // Older handbacks never authorized cleanup. Once the next attempt
         // has started we also leave any previously blocked cleanup alone.
         return Ok(());
@@ -763,6 +775,29 @@ mod tests {
     fn sweep(db: &State, cfg: &Config) -> Result<()> {
         let rows = storage::explain(&db.conn, &db.config.node)?;
         sweep_failed_bound(db, &rows, Some((cfg, "approved", None)))
+    }
+
+    #[test]
+    fn operator_preservation_keeps_all_artifacts_available_without_stalling_dispatch() -> Result<()>
+    {
+        let (_root, db, old, _order, cfg) = restart()?;
+        let e = db.epoch(old.epoch)?;
+        let retry = repair::pending_retry(&db.conn, e.epoch)?.unwrap();
+        let before = serde_json::to_value(storage::explain(&db.conn, &db.config.node)?)?;
+        put(&db.conn, &format!("preserve-retry:{retry}"), &true)?;
+        assert!(!awaiting_cache_review(&db.conn, &e)?);
+        sweep(&db, &cfg)?;
+        assert_eq!(
+            before,
+            serde_json::to_value(storage::explain(&db.conn, &db.config.node)?)?
+        );
+        assert!(
+            old.artifacts
+                .iter()
+                .all(|id| store(&db).unwrap().path(*id).is_ok())
+        );
+        repair::check_retry_dispatch(&db.conn, &e, &cfg, "approved", None)?;
+        Ok(())
     }
 
     #[test]

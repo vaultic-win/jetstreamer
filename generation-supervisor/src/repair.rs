@@ -26,7 +26,7 @@ use std::{
 use uuid::Uuid;
 
 mod handback;
-pub(crate) use handback::diagnostic_source;
+pub(crate) use handback::{diagnostic_source, operator_restart};
 mod incident;
 mod marker;
 mod replay_site;

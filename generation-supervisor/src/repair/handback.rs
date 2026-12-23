@@ -34,6 +34,10 @@ pub(super) struct Grant {
     stage: String,
     #[serde(default)]
     restart_stage: bool,
+    // Present only for a paused, offline, independently reviewed restore.
+    // Legacy grants retain their exact wire representation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    operator_review: Option<String>,
     reason: String,
 }
 
@@ -59,6 +63,10 @@ impl Grant {
     }
 
     fn controller_turn(&self) -> Value {
+        if let Some(pin) = &self.operator_review {
+            return json!({"status":"operator_handback","basis":self.id,"reason":self.reason,
+                "review":pin, "stage":self.stage,"restart_stage":self.restart_stage});
+        }
         json!({"status":"agent_handback","basis":self.id,"reason":self.reason,
             "stage":self.stage,"restart_stage":self.restart_stage})
     }
@@ -96,6 +104,7 @@ impl Grant {
             dispatch,
             stage: stage.into(),
             restart_stage,
+            operator_review: None,
             reason: reason.into(),
         })
     }
@@ -510,12 +519,22 @@ pub(crate) fn diagnostic_source(
 }
 
 fn grant(db: &State, cfg: &engine::Config, epoch: u64, ticket: &str) -> Result<Option<Grant>> {
+    if db.paused()? || get::<bool>(&db.conn, "drain")?.unwrap_or(false) {
+        return Ok(None);
+    }
+    checked_grant(db, cfg, epoch, ticket)
+}
+
+// Both paths require the original incident, a distinct enrolled correction,
+// immutable inventory, remaining incident budget and a fresh dispatch scope.
+fn checked_grant(
+    db: &State,
+    cfg: &engine::Config,
+    epoch: u64,
+    ticket: &str,
+) -> Result<Option<Grant>> {
     let c = &db.conn;
-    if db.paused()?
-        || get::<bool>(c, "drain")?.unwrap_or(false)
-        || get::<i64>(c, "generation")? != Some(db.generation)
-        || !cfg.assigned.contains(&epoch)
-    {
+    if get::<i64>(c, "generation")? != Some(db.generation) || !cfg.assigned.contains(&epoch) {
         return Ok(None);
     }
     let Some(case) = incident::lane(db, epoch, ticket)? else {
@@ -652,6 +671,13 @@ fn consume(db: &State, out: &Outcome, current: Option<&Grant>) -> Result<bool> {
         journal(c, &t, "controller", &json!({"status":"stale_handback"}))?;
         return Ok(false);
     }
+    persist(db, &t, g)?;
+    Ok(true)
+}
+
+fn persist(db: &State, t: &Ticket, g: &Grant) -> Result<()> {
+    let c = &db.conn;
+    ensure!(!c.is_autocommit(), "disposition transaction required");
     let receipt = state::evidence(
         c,
         t.epoch,
@@ -669,8 +695,73 @@ fn consume(db: &State, out: &Outcome, current: Option<&Grant>) -> Result<bool> {
         "INSERT INTO settings(k,v) VALUES(?,?)",
         params![pending_key(t.epoch), serde_json::to_string(&receipt)?],
     )?;
-    state::event(c, Some(t.epoch), "lane_retry_verified", &receipt)?;
-    Ok(true)
+    state::event(c, Some(t.epoch), "lane_retry_verified", &receipt)
+}
+
+// This entry point has no queueing phase, no provider and no lane-agent
+// claim. The caller owns the writer and storage locks and has verified the
+// signed-off document, both drained orders and the replacement release.
+pub(crate) fn operator_restart(
+    db: &State,
+    cfg: &engine::Config,
+    epoch: u64,
+    ticket: &str,
+    review: &str,
+) -> Result<Outcome> {
+    let g = checked_grant(db, cfg, epoch, ticket)?.context("missing qualified correction")?;
+    commit_review(db, cfg, epoch, ticket, review, g)
+}
+
+fn commit_review(
+    db: &State,
+    cfg: &engine::Config,
+    epoch: u64,
+    ticket: &str,
+    review: &str,
+    mut g: Grant,
+) -> Result<Outcome> {
+    let c = &db.conn;
+    ensure!(
+        !c.is_autocommit()
+            && db.paused()?
+            && digest(review, 64)
+            && !cfg.repairs.enabled
+            && !claimed(db, ticket)?
+            && get::<Value>(c, &format!("lane-agent:{ticket}"))?.is_none()
+            && evidence_seq(c, ticket)? == 0,
+        "requires isolated paused operator review"
+    );
+    let mut q = queue(c, ticket)?;
+    let t = lookup(c, ticket)?;
+    ensure!(
+        t.epoch == epoch
+            && t.attempt == 1
+            && t.failed_phase == Phase::Warmup
+            && t.class == "unknown"
+            && q.running.is_none()
+            && q.ready.is_none()
+            && q.handback.is_none()
+            && evidence(c, epoch, "restore_review", review)?["ticket"] == ticket,
+        "not an unclaimed first restore failure"
+    );
+    ensure!(
+        g.generation == db.generation
+            && g.operator_review.is_none()
+            && g.restart_stage
+            && g.matches_phase(&t),
+        "requires replay restart"
+    );
+    g.operator_review = Some(review.into());
+    let out = g.outcome(&t);
+    journal(c, &t, "human", &json!({"restore_review":review}))?;
+    journal(c, &t, "controller", &g.controller_turn())?;
+    q.config = sha(serde_json::to_vec(&cfg.repairs)?);
+    q.evidence_seq = 0;
+    q.ready = Some(out.clone());
+    persist(db, &t, &g)?;
+    q.handback = Some(g);
+    put(c, &key(ticket), &q)?;
+    Ok(out)
 }
 
 pub(super) fn verified(c: &Connection, t: &Ticket, q: &Queue, out: &Outcome) -> Result<bool> {
@@ -683,8 +774,16 @@ pub(super) fn verified(c: &Connection, t: &Ticket, q: &Queue, out: &Outcome) -> 
     Ok(g.matches_phase(t)
         && &g.outcome(t) == out
         && get::<i64>(c, "generation")? == Some(g.generation)
-        && !get::<bool>(c, "pause")?.unwrap_or(true)
-        && !get::<bool>(c, "drain")?.unwrap_or(false)
+        && match &g.operator_review {
+            None => {
+                !get::<bool>(c, "pause")?.unwrap_or(true)
+                    && !get::<bool>(c, "drain")?.unwrap_or(false)
+            }
+            Some(pin) => {
+                get::<bool>(c, "pause")? == Some(true)
+                    && evidence(c, t.epoch, "restore_review", pin)?["ticket"] == t.id
+            }
+        }
         && evidence(c, t.epoch, "lane_retry", &receipt)?
             == json!({
                 "ticket":t.id,"attempt":t.attempt,"epoch":t.epoch,"failure":t.evidence,
@@ -783,6 +882,67 @@ pub(super) mod tests {
         assert!(consume(db, &out, Some(&g))?);
         record(c, &out)?;
         Ok(cfg)
+    }
+
+    #[test]
+    fn operator_review_is_paused_single_use_and_never_an_agent_claim() -> Result<()> {
+        let (_tmp, db, e, id) = engine::abort_fixture()?;
+        let n = e.epoch;
+        let c = &db.conn;
+        let t = lookup(c, &id)?;
+        let case = incident::lane(&db, n, &id)?.unwrap();
+        let cfg = config(&case.order.plan)?;
+        let g = Grant::new(
+            db.generation,
+            &t,
+            "qualified",
+            dispatch_scope(&cfg, &cfg.plan(n)?, "approved", None)?,
+            &json!(["replay", "release", sha("different")]),
+            "qualified",
+        )?;
+        let review = state::evidence(c, n, "restore_review", &json!({"ticket":id}))?;
+        let accept = || commit_review(&db, &cfg, n, &id, &review, g.clone());
+        assert!(accept().is_err());
+        put(c, "pause", &false)?;
+        assert!(db.transaction(|_| accept()).is_err());
+        put(c, "pause", &true)?;
+        let old = g.generation;
+        assert!(
+            db.transaction(|_| {
+                let mut other = g.clone();
+                other.generation = old + 1;
+                commit_review(&db, &cfg, n, &id, &review, other)
+            })
+            .is_err()
+        );
+        assert!(
+            db.transaction(|_| commit_review(&db, &cfg, n, &id, &sha("unbound"), g.clone()))
+                .is_err()
+        );
+        let disposition = || -> Result<()> {
+            let out = accept()?;
+            assert!(!claimed(&db, &id)?);
+            let q = queue(c, &id)?;
+            assert_eq!(
+                q.handback.as_ref().unwrap().controller_turn()["status"],
+                "operator_handback"
+            );
+            record(c, &out)?;
+            replay_restart(&db, &e, &pending_retry(c, n)?.unwrap())?;
+            Ok(())
+        };
+        assert!(
+            db.transaction::<()>(|_| {
+                disposition()?;
+                anyhow::bail!("interrupt")
+            })
+            .is_err()
+        );
+        assert!(pending_retry(c, n)?.is_none() && pending(c, &t)?);
+        db.transaction(|_| disposition())?;
+        assert!(!pending(c, &t)? && db.paused()?);
+        assert!(db.transaction(|_| accept()).is_err());
+        Ok(())
     }
 
     #[test]
