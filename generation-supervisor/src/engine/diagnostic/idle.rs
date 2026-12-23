@@ -94,7 +94,7 @@ pub(in crate::engine) fn admit_idle_restore(
         serde_json::to_value(&cfg)? == serde_json::to_value(&r.cfg)?,
         "changed diagnostic configuration"
     );
-    target::admit_ticket(db, r, hash, &ticket, true)
+    target::admit_ticket(db, r, hash, &ticket, true, None)
 }
 
 #[cfg(test)]

@@ -12,7 +12,9 @@ mod capture;
 pub(crate) mod cleanup;
 mod legacy;
 mod replacement;
+mod request;
 mod review;
+pub use request::{check_restore_request, plan_restore};
 mod target;
 pub use review::inspect_restore;
 pub(super) use target::admit_ticket;
@@ -480,7 +482,7 @@ pub(crate) fn closed_status_fixture() -> Result<(
 
 #[cfg(test)]
 fn reserve(db: &State, e: &mut Epoch, ticket: &str, original: Uuid, order: &Order) -> Result<()> {
-    reserve_checked(db, e, ticket, original, order, &store(db)?)
+    reserve_checked(db, e, ticket, original, order, &store(db)?, None)
 }
 
 fn reserve_checked(
@@ -490,6 +492,7 @@ fn reserve_checked(
     original: Uuid,
     order: &Order,
     storage: &Store<'_>,
+    observation: Option<&r2::Bound>,
 ) -> Result<()> {
     ensure!(
         order.plan.root == workspace(db, e.epoch, order.id) && empty_workspace_slot(db, e.epoch)?,
@@ -520,6 +523,7 @@ fn reserve_checked(
             && c.query_row::<bool,_,_>("SELECT EXISTS(SELECT 1 FROM tickets WHERE id=? AND epoch=? AND result IS NULL AND json_extract(request,'$.attempt')=?)",
                 params![ticket,e.epoch,e.attempt],|r|r.get(0))?,
             "diagnostic ticket no longer eligible");
+        if let Some(bound)=observation {request::consume(db,bound,ticket,original,order)?;}
         let current=load(c,e)?;
         ensure!(bound == current.as_ref().map(|r|r.operation), "diagnostic predecessor changed");
         if let Some(prior) = current {
@@ -568,6 +572,7 @@ fn launch(
     n: u64,
     ticket: &str,
     stop_after_restore: bool,
+    observation: Option<&r2::Bound>,
 ) -> Result<bool> {
     let mut e = db.epoch(n)?;
     if !eligible(&e)
@@ -652,7 +657,16 @@ fn launch(
             "changed diagnostic input custody"
         );
     }
-    let source = snapshot(db, &e, &old, &s)?;
+    let source = if observation.is_some() {
+        let file = acquired_snapshot(db, &e, &old)?;
+        ensure!(
+            file.identity == (&fs::symlink_metadata(&file.path)?).into(),
+            "changed snapshot"
+        );
+        file
+    } else {
+        snapshot(db, &e, &old, &s)?
+    };
     let id = Uuid::new_v4();
     p.storage = None;
     p.root = workspace(db, n, id);
@@ -708,7 +722,11 @@ fn launch(
         budget,
         image: hash.into(),
     };
-    reserve_checked(db, &mut e, ticket, old.id, &order, &s)?;
+    if observation.is_some() {
+        let retained = acquired_snapshot(db, &e, &old)?;
+        review::compare_orders(&old, &order, &retained, cfg.plan(n)?)?;
+    }
+    reserve_checked(db, &mut e, ticket, old.id, &order, &s, observation)?;
     if order.dispatch().is_err() {
         event(&db.conn, Some(n), "diagnostic_dispatch_interrupted", &id)?;
     }
@@ -884,7 +902,7 @@ pub(super) fn admit(
         return Ok(false);
     }
     for (n, t) in queue(&db.conn, repairing, fresh, now())? {
-        let result = launch(db, cfg, release, hash, plan, n, &t, false);
+        let result = launch(db, cfg, release, hash, plan, n, &t, false, None);
         let launched = matches!(result, Ok(true));
         gate(&db.conn, &format!("diagnostic:{n}"), result.map(|_| ()))?;
         if launched {

@@ -39,7 +39,9 @@ mod routes;
 mod sizes;
 mod stream;
 mod takeover;
-pub use diagnostic::{approve_restore, check_diagnostic_ticket, inspect_restore};
+pub use diagnostic::{
+    approve_restore, check_diagnostic_ticket, check_restore_request, inspect_restore, plan_restore,
+};
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;
 pub use routes::bind;
@@ -3423,6 +3425,7 @@ pub struct Options {
     pub diagnostic_replays: bool,
     pub probe_idle_restore: Option<u64>,
     pub stop_after_restore: bool,
+    pub restore_request: Option<r2::Bound>,
     pub target: Option<(r2::Bound, String)>,
     pub follow: bool,
     pub recovery: Option<crate::recovery::Options>,
@@ -3447,6 +3450,10 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     ensure!(
         !options.stop_after_restore || options.target.is_some(),
         "restore stop requires one diagnostic ticket"
+    );
+    ensure!(
+        options.restore_request.is_none() || options.stop_after_restore,
+        "private request requires restore stop"
     );
     if let Some(n) = options.probe_idle_restore {
         ensure!(
@@ -3505,7 +3512,11 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             .config
             .as_ref()
             .context("missing diagnostic config")?;
-        let bound = check_diagnostic_ticket(db, pin, ticket)?;
+        let bound = if let Some(request) = &options.restore_request {
+            check_restore_request(db, pin, ticket, request, true)?
+        } else {
+            check_diagnostic_ticket(db, pin, ticket)?
+        };
         ensure!(
             serde_json::to_value(requested)? == serde_json::to_value(bound)?,
             "changed diagnostic config"
@@ -3771,8 +3782,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 // production, cleanup, handoff, or an offload batch.
                 if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
                     replanned = plan_after_work(db, limits, replanned)?;
-                    let admitted =
-                        diagnostic::admit_ticket(db, r, &hash, ticket, options.stop_after_restore);
+                    let admitted = diagnostic::admit_ticket(
+                        db,
+                        r,
+                        &hash,
+                        ticket,
+                        options.stop_after_restore,
+                        options.restore_request.as_ref(),
+                    );
                     dirty |= matches!(admitted, Ok(true));
                     gate(&db.conn, "admission", admitted.map(|_| ()))?;
                 }

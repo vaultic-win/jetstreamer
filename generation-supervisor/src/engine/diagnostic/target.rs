@@ -21,7 +21,7 @@ pub(super) fn single_epoch(cfg: &Config, release: &Release) -> Result<u64> {
     Ok(n)
 }
 
-fn candidate(db: &State, n: u64, ticket: &str, at: i64) -> Result<Epoch> {
+pub(super) fn unowned(db: &State, n: u64) -> Result<Epoch> {
     let e = db.epoch(n)?;
     ensure!(
         eligible(&e) && load(&db.conn, &e)?.is_none(),
@@ -39,15 +39,19 @@ fn candidate(db: &State, n: u64, ticket: &str, at: i64) -> Result<Epoch> {
         "another operation or owner is present"
     );
     ensure!(
+        empty_workspace_slot(db, n)?,
+        "occupied diagnostic workspace"
+    );
+    Ok(e)
+}
+fn candidate(db: &State, n: u64, ticket: &str, at: i64) -> Result<Epoch> {
+    let e = unowned(db, n)?;
+    ensure!(
         matches!(
             storage::policy::intent(db, &e, at)?,
             storage::policy::Intent::RepairLocal { .. }
         ) && queue(&db.conn, &[n], true, at)? == [(n, ticket.to_string())],
         "expected one matching fresh local ticket"
-    );
-    ensure!(
-        empty_workspace_slot(db, n)?,
-        "occupied diagnostic workspace"
     );
     Ok(e)
 }
@@ -62,6 +66,12 @@ pub fn check_diagnostic_ticket(db: &State, pin: &r2::Bound, ticket: &str) -> Res
     let e = candidate(db, n, ticket, now())?;
     let old = repair::diagnostic_source(db, &e, ticket)?
         .context("missing original replay failure or drain")?;
+    check_inputs(db, &cfg, &e, &old)?;
+    Ok(cfg)
+}
+
+pub(super) fn check_inputs(db: &State, cfg: &Config, e: &Epoch, old: &Order) -> Result<()> {
+    let n = e.epoch;
     let mut plan = cfg.plan(n)?;
     plan.root = old.plan.root.clone();
     plan.storage = old.plan.storage.clone();
@@ -69,16 +79,19 @@ pub fn check_diagnostic_ticket(db: &State, pin: &r2::Bound, ticket: &str) -> Res
         old.plan == plan
             && old.system_scope == cfg.limits.system_scope
             && old.runtime == cfg.limits.runtime(Phase::Warmup)
+            && old.memory == cfg.limits.ram_per_lane
+            && old.disk_floor == cfg.limits.floor
+            && old.host_ram_floor == cfg.limits.scope_ram_floor()
+            && old.cpus.len() == cfg.limits.cpu_per_lane
             && e.private_tail == cfg.replay.private_tails.get(&n).copied(),
         "changed replay inputs or scope"
     );
-    let file = acquired_snapshot(db, &e, &old)?;
+    let file = acquired_snapshot(db, e, old)?;
     ensure!(
         file.identity == (&fs::symlink_metadata(&file.path)?).into(),
         "changed retained snapshot"
     );
-    executable_volume(&db.dir)?;
-    Ok(cfg)
+    executable_volume(&db.dir)
 }
 
 pub(in crate::engine) fn admit_ticket(
@@ -87,6 +100,7 @@ pub(in crate::engine) fn admit_ticket(
     hash: &str,
     ticket: &str,
     stop_after_restore: bool,
+    observation: Option<&r2::Bound>,
 ) -> Result<bool> {
     let (cfg, release) = (&r.cfg, &r.release);
     let n = single_epoch(cfg, release)?;
@@ -112,8 +126,23 @@ pub(in crate::engine) fn admit_ticket(
     if !(0..=70).contains(&(at - plan.at)) {
         return Ok(false);
     }
-    candidate(db, n, ticket, at)?;
-    launch(db, cfg, release, hash, &plan, n, ticket, stop_after_restore)
+    if let Some(bound) = observation {
+        ensure!(stop_after_restore, "private request requires restore stop");
+        request::pending(db, r.bound_config()?, n, ticket, bound, hash)?;
+    } else {
+        candidate(db, n, ticket, at)?;
+    }
+    launch(
+        db,
+        cfg,
+        release,
+        hash,
+        &plan,
+        n,
+        ticket,
+        stop_after_restore,
+        observation,
+    )
 }
 
 #[cfg(test)]
