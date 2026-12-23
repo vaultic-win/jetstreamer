@@ -55,6 +55,8 @@ fn quiet(db: &State) -> Result<()> {
     );
     for key in [
         "capture_binding",
+        "capture_range",
+        "capture_reservation",
         "capture_intent",
         "capture_owner",
         routes::RESTORE_PENDING,
@@ -295,10 +297,26 @@ pub fn open_follow_state(
 ) -> Result<State> {
     let Some(hash) = hash else {
         return State::open_checked(dir, None, true, |db| {
-            ensure!(
-                !path(db).try_exists()? || get::<String>(&db.conn, KEY)?.is_some(),
-                "prepared diagnostic handoff needs explicit digest approval"
-            );
+            // A setup command or any other writer can advance the generation
+            // after preparation. It must neither validate the now stale request
+            // nor make that request invisible to an ordinary restart.
+            if db.config.first == N
+                && db.config.track_tip
+                && get::<String>(&db.conn, KEY)?.is_none()
+            {
+                for entry in fs::read_dir(&db.dir)? {
+                    let file = entry?.file_name();
+                    let pending = file
+                        .to_str()
+                        .and_then(|s| s.strip_prefix("diagnostic-follow-"))
+                        .and_then(|s| s.strip_suffix(".json"))
+                        .is_some_and(|s| s.parse::<i64>().is_ok());
+                    ensure!(
+                        !pending,
+                        "prepared diagnostic handoff needs explicit digest approval"
+                    );
+                }
+            }
             Ok(())
         });
     };
@@ -446,6 +464,28 @@ mod tests {
     }
 
     #[test]
+    fn residual_capture_state_cannot_consume_the_approval() -> Result<()> {
+        let (_t, db, doc, pin) = fixture()?;
+        for key in [
+            "capture_binding",
+            "capture_range",
+            "capture_reservation",
+            "capture_intent",
+            "capture_owner",
+        ] {
+            put(&db.conn, key, &json!([1001, 1002]))?;
+            assert!(consume(&db, &pin, &doc).is_err(), "{key}");
+            assert_eq!(get::<String>(&db.conn, KEY)?, None);
+            assert!(db.paused()?);
+            assert_eq!(get::<bool>(&db.conn, "drain")?, Some(true));
+            db.conn.execute("DELETE FROM settings WHERE k=?", [key])?;
+        }
+        consume(&db, &pin, &doc)?;
+        assert!(restricted(&db)?);
+        Ok(())
+    }
+
+    #[test]
     fn accepted_follow_request_is_once_only_and_preserves_repair() -> Result<()> {
         let (_t, db, mut doc, pin) = fixture()?;
         let e = db.epoch(N)?;
@@ -522,6 +562,10 @@ mod tests {
             assert_eq!(snapshot.generation, generation);
             assert_eq!(get::<String>(&snapshot.conn, KEY)?, None);
         }
+        let next = State::open(&root, None, true)?.generation;
+        assert_eq!(next, generation + 1);
+        assert!(open_follow_state(&root, Some(doc.campaign), None).is_err());
+        assert_eq!(State::open(&root, None, false)?.generation, next);
         Ok(())
     }
 
