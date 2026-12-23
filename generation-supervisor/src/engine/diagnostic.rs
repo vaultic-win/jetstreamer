@@ -551,6 +551,7 @@ fn reserve_checked(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn launch(
     db: &State,
     cfg: &Config,
@@ -559,6 +560,7 @@ fn launch(
     plan: &planner::Plan,
     n: u64,
     ticket: &str,
+    stop_after_restore: bool,
 ) -> Result<bool> {
     let mut e = db.epoch(n)?;
     if !eligible(&e)
@@ -686,6 +688,7 @@ fn launch(
         action: Action::DiagnosticReplay {
             snapshot: Box::new(source),
             stall_timeout_secs: Some(executor::stall::SECONDS),
+            stop_after_restore,
         },
         node: db.config.node.clone(),
         boot: boot()?,
@@ -874,7 +877,7 @@ pub(super) fn admit(
         return Ok(false);
     }
     for (n, t) in queue(&db.conn, repairing, fresh, now())? {
-        let result = launch(db, cfg, release, hash, plan, n, &t);
+        let result = launch(db, cfg, release, hash, plan, n, &t, false);
         let launched = matches!(result, Ok(true));
         gate(&db.conn, &format!("diagnostic:{n}"), result.map(|_| ()))?;
         if launched {
@@ -912,6 +915,7 @@ mod tests {
         order.action = Action::DiagnosticReplay {
             snapshot: Box::new(proof),
             stall_timeout_secs: None,
+            stop_after_restore: false,
         };
         let txt: String = db.conn.query_row(
             "SELECT result FROM effects WHERE id=?",

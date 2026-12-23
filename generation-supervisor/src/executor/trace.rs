@@ -116,6 +116,18 @@ impl Receiver {
         self.worker.report(order, mismatch, trace)
     }
 
+    pub(super) fn restored(&self, order: &Order, bootstrap: u64) -> bool {
+        self.report(order).is_some_and(|t| {
+            t.valid(order)
+                && !t.stderr_fallback
+                && t.last.stage != Stage::Failure
+                && t.last.epoch == order.plan.epoch
+                && t.last.applied.is_some_and(|e| {
+                    e.slot > bootstrap && e.slot < order.plan.epoch * crate::planner::SLOTS
+                })
+        })
+    }
+
     pub(super) fn latest(&self) -> Option<Frame> {
         self.last.map(|t| t.last)
     }
@@ -373,6 +385,62 @@ mod tests {
                 ..Counts::default()
             },
         }
+    }
+
+    #[test]
+    fn restore_probe_requires_actual_applied_work_and_is_digest_bound() -> Result<()> {
+        let (_root, mut order) = diagnostic_order()?;
+        order.plan.epoch = 1000;
+        order.plan.snapshot.name = "snapshot-431981560-proof.tar.zst".into();
+        order.system_scope = Some(Default::default());
+        order.runtime = 604800;
+        if let Action::DiagnosticReplay {
+            stall_timeout_secs, ..
+        } = &mut order.action
+        {
+            *stall_timeout_secs = Some(1800);
+        }
+        let old = order.digest()?;
+        assert!(!serde_json::to_string(&order)?.contains("stop_after_restore"));
+        assert_eq!(order.restore_boundary(), None);
+        if let Action::DiagnosticReplay {
+            stop_after_restore, ..
+        } = &mut order.action
+        {
+            *stop_after_restore = true;
+        }
+        order.check_diagnostic_limits()?;
+        assert_ne!(order.digest()?, old);
+        let bootstrap = order.restore_boundary().unwrap();
+        assert_eq!(bootstrap, 431981560);
+        let mut f = frame(1, Stage::Execute);
+        f.epoch = 1000;
+        f.counts.latest_slot = bootstrap + 54;
+        f.current.as_mut().unwrap().slot = bootstrap + 2;
+        let mut applied = f.applied.take().unwrap();
+        let seen = |f: Frame| -> Result<bool> {
+            let mut rx = Receiver::default();
+            rx.observe(Scope::new(&order), &serde_json::to_vec(&f)?);
+            Ok(rx.restored(&order, bootstrap))
+        };
+        assert!(!seen(f)?);
+        for (slot, expected) in [
+            (bootstrap, false),
+            (bootstrap + 1, true),
+            (432000000, false),
+        ] {
+            applied.slot = slot;
+            f.applied = Some(applied);
+            assert_eq!(seen(f)?, expected);
+        }
+        f.applied.as_mut().unwrap().slot = bootstrap + 1;
+        f.stage = Stage::Failure;
+        assert!(!seen(f)?);
+        order.system_scope = None;
+        assert!(order.check_diagnostic_limits().is_err());
+        order.action = Action::Replay;
+        assert!(order.restore_boundary().is_none());
+        Ok(())
     }
 
     #[test]

@@ -86,6 +86,7 @@ pub(in crate::engine) fn admit_ticket(
     r: &routes::Runtime,
     hash: &str,
     ticket: &str,
+    stop_after_restore: bool,
 ) -> Result<bool> {
     let (cfg, release) = (&r.cfg, &r.release);
     let n = single_epoch(cfg, release)?;
@@ -112,7 +113,7 @@ pub(in crate::engine) fn admit_ticket(
         return Ok(false);
     }
     candidate(db, n, ticket, at)?;
-    launch(db, cfg, release, hash, &plan, n, ticket)
+    launch(db, cfg, release, hash, &plan, n, ticket, stop_after_restore)
 }
 
 #[cfg(test)]

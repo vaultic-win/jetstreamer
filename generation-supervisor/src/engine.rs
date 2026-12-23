@@ -3421,6 +3421,7 @@ pub struct Options {
     pub live_plan: Option<r2::Bound>,
     pub daemon: bool,
     pub diagnostic_replays: bool,
+    pub stop_after_restore: bool,
     pub target: Option<(r2::Bound, String)>,
     pub follow: bool,
     pub recovery: Option<crate::recovery::Options>,
@@ -3441,6 +3442,10 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     ensure!(
         options.target.is_none() || options.offload.is_none(),
         "diagnostic cannot run storage"
+    );
+    ensure!(
+        !options.stop_after_restore || options.target.is_some(),
+        "restore stop requires one diagnostic ticket"
     );
     if let Some(ref pin) = options.offload {
         ensure!(
@@ -3749,7 +3754,8 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 // production, cleanup, handoff, or an offload batch.
                 if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
                     replanned = plan_after_work(db, limits, replanned)?;
-                    let admitted = diagnostic::admit_ticket(db, r, &hash, ticket);
+                    let admitted =
+                        diagnostic::admit_ticket(db, r, &hash, ticket, options.stop_after_restore);
                     dirty |= matches!(admitted, Ok(true));
                     gate(&db.conn, "admission", admitted.map(|_| ()))?;
                 }
