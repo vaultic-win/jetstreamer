@@ -498,3 +498,38 @@ fn fresh_enrollment_requires_both_inventory_views_to_be_missing() -> Result<()> 
     }
     Ok(())
 }
+
+pub(in crate::engine) fn replay_fixture()
+-> Result<(tempfile::TempDir, State, Release, r2::Observation, Config)> {
+    let mut f = Fixture::new()?;
+    let dir = f._tmp.path();
+    f.release.destination.account = "1".repeat(32);
+    f.observed.destination = f.release.destination.clone();
+    f.release.valid_until = now() + 2_000_000;
+    let transfer = json!({"approved_action":"regenerate-markerless-archive","regenerate":{
+        "before":f.observed,"reader_plan":f.grant.reader_plan,"uploader_sha256":f.grant.uploader_sha256,
+        "valid_until":f.release.valid_until}});
+    let write = |name: &str, v: &Value| -> Result<r2::Bound> {
+        let data = serde_json::to_vec(v)?;
+        let path = dir.join(name);
+        publish(&path, &data)?;
+        Ok(r2::Bound {
+            path,
+            sha256: sha(data),
+        })
+    };
+    f.release
+        .transfers
+        .insert(N, write("transfer-replay", &transfer)?);
+    let ownership = write("release-replay", &json!(f.release))?;
+    let mut replay = crate::replay::tests::single_epoch(dir, N);
+    replay
+        .readers
+        .insert(N, serde_json::from_value(json!(f.grant.reader_plan))?);
+    let cfg: Config = serde_json::from_value(json!({
+       "destination":f.release.destination,"assigned":[N],"rules":pin(dir,"rules"),
+       "ownership":ownership,"uploader":pin(dir,"uploader"),"replay":replay
+    }))?;
+    cfg.plan(N)?;
+    Ok((f._tmp, f.db, f.release, f.observed, cfg))
+}

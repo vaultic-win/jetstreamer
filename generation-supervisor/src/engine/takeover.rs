@@ -31,9 +31,15 @@ pub(super) fn report(db: &State, r: &routes::Runtime, cycle: bool, idle: bool) -
         pin: &r.cfg.ownership,
         intake: &intake,
         at,
-        binding: &|| r.check_binding(db),
+        binding: &|e| {
+            r.check_binding(db)?;
+            regenerate::fence(db, e, &r.release)
+        },
     };
     let result = r2::report_with_takeover(db, dest, cycle, |e, row| {
+        if e.imported && regenerate::selected(&r.release, e.epoch)? {
+            regenerate::extension(db, &r.cfg, &r.release)?;
+        }
         scope.reconcile(
             e,
             row,
@@ -53,7 +59,7 @@ struct Scope<'a> {
     pin: &'a r2::Bound,
     intake: &'a Intake,
     at: i64,
-    binding: &'a dyn Fn() -> Result<()>,
+    binding: &'a dyn Fn(&Epoch) -> Result<()>,
 }
 
 impl Scope<'_> {
@@ -102,6 +108,9 @@ impl Scope<'_> {
                 && e.imported
                 && staged::prior(&db.conn, n)?);
         }
+        if regenerate::selected(self.release, n)? {
+            return regenerate::idle(db, e, self.release);
+        }
         if self.release.transfers.contains_key(&n) && e.imported {
             return check_transfer(db, e, self.release);
         }
@@ -124,7 +133,7 @@ impl Scope<'_> {
     fn fence(&self, e: &Epoch) -> Result<()> {
         let db = self.db;
         let r = self.release;
-        (self.binding)()?;
+        (self.binding)(e)?;
         self.pin.verify()?;
         ensure!(
             r.campaign == db.config.id
@@ -162,6 +171,10 @@ impl Scope<'_> {
         if (row.status.is_none() && prior.is_none()) || !self.idle(e)? {
             return Ok(false);
         }
+        let regenerate = regenerate::selected(self.release, n)?;
+        if regenerate {
+            regenerate::before_removal(db, e, self.release, self.pin, row, prior.as_deref())?;
+        }
         let staged = staged::prior(&db.conn, n)?;
         if staged {
             // An old cut may still predate the just-committed marker.
@@ -187,7 +200,7 @@ impl Scope<'_> {
             observed.destination == row.destination && observed.pair == row.pair,
             "orphan status pair changed"
         );
-        if staged {
+        if staged || regenerate {
             ensure!(
                 observed.status.is_some() || prior.is_some(),
                 "missing E256 status without removal intent"
@@ -280,6 +293,13 @@ impl Scope<'_> {
                 "destination":row.destination,"pair":row.pair}),
             )?;
             put(c, &pending, &Value::Null)?;
+            if regenerate {
+                let request = sent
+                    .as_deref()
+                    .or(prior.as_deref())
+                    .context("missing E256 status removal request")?;
+                regenerate::consume(c, e, self.release, self.pin, request, &receipt)?;
+            }
             if staged {
                 let mut delivered = e.clone();
                 delivered.status = None;

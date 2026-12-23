@@ -259,7 +259,7 @@ fn running_renewal(
     );
     if !old.assigned.contains(&staged::N)
         && next.assigned.contains(&staged::N)
-        && staged::selected(release, staged::N)?
+        && (staged::selected(release, staged::N)? || regenerate::selected(release, staged::N)?)
     {
         // A reviewed handoff can only add the single new lane. It cannot
         // change the uploader, any prior grant or another lane's policy.
@@ -277,6 +277,9 @@ fn running_renewal(
             "staged delivery must preserve the running release"
         );
         singleton_extension(old, next)?;
+        if regenerate::selected(release, staged::N)? {
+            return regenerate::extension(db, next, release);
+        }
         return staged::extension(db, next, release);
     }
     if old.replay.workers != next.replay.workers {

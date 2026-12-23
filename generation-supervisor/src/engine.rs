@@ -38,6 +38,7 @@ pub(crate) mod relief;
 mod routes;
 mod sizes;
 mod staged;
+use staged::regenerate;
 mod stream;
 mod takeover;
 pub use diagnostic::{
@@ -765,6 +766,7 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
                 }
                 Missing => {}
                 ArchiveOnly | ReadyPair if !e.artifacts.is_empty() => {}
+                ArchiveOnly if regenerate::expected(&db.conn, o)? => {}
                 _ => {
                     e.held = true;
                     e.transition(
@@ -949,10 +951,31 @@ fn enroll(db: &State, cfg: &Config, release: &Release) -> Result<bool> {
             continue;
         }
         let seen = &inventory[(n - db.config.first) as usize];
-        // Markerless recovery can use a qualified local archive or an
-        // explicit staged handoff. An inventory row alone grants no replay.
-        if e.inventory != "missing" || seen.pair.classify()?.state != r2::InventoryState::Missing {
-            continue;
+        // Inventory alone grants no replay. The E256 exception is created
+        // only by the legacy status CAS and survives waiting for a free slot.
+        let missing =
+            e.inventory == "missing" && seen.pair.classify()?.state == r2::InventoryState::Missing;
+        if !missing || regenerate::issued(&db.conn, n)? {
+            if n != staged::N
+                || e.phase != Phase::Reconcile
+                || e.imported
+                || e.held
+                || e.inventory != "archive-only"
+                || waiting.contains(&n)
+                || seen.status.is_some()
+                || !regenerate::expected(&db.conn, seen)?
+            {
+                continue;
+            }
+            let approved =
+                regenerate::authorized(db, &e, cfg, release, cfg.limits.runtime(Phase::Planned))
+                    .and_then(|ok| {
+                        ensure!(ok, "missing E256 replay approval");
+                        Ok(())
+                    });
+            if !gate(&db.conn, "handoff:256", approved)? {
+                continue;
+            }
         }
         if e.imported {
             if waiting.contains(&n)
@@ -1184,6 +1207,7 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 owned |= created;
                 committed |= marker;
             }
+            let regenerated = regenerate::delivery(db, e, &status, owned, committed)?;
             let mut replace_archive = None;
             let mut staged_etag = None;
             let verify = match row.state {
@@ -1191,8 +1215,7 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 ArchiveOnly if !owned && !committed => {
                     let eligible = e.owner.is_none()
                         && e.operation.is_none()
-                        && e.status.is_none()
-                        && status.status.is_none()
+                        && (regenerated || (e.status.is_none() && status.status.is_none()))
                         && !e.imported
                         && !e.held
                         && !handoff::reserved(db, n)?
@@ -1217,8 +1240,7 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 // without owning a multipart upload. If that marker commit
                 // is the exact predecessor for this attempt, resume with
                 // verification instead of requiring a nonexistent upload.
-                ReadyPair if committed && row.sidecar_sha256.as_deref() == Some(&a.sha256) =>
-                {
+                ReadyPair if committed && row.sidecar_sha256.as_deref() == Some(&a.sha256) => {
                     staged_etag = row.archive_etag.clone();
                     true
                 }
@@ -1904,6 +1926,13 @@ fn admit(
             fresh_diagnostic = false;
             if diagnostic::admit(db, cfg, release, hash, &pass, &repairing, true)? {
                 return Ok(true);
+            }
+        }
+        if e.epoch == staged::N && staged.is_none() && !e.imported {
+            let permission =
+                regenerate::authorized(db, &e, cfg, release, cfg.limits.runtime(e.phase));
+            if !gate(&db.conn, "handoff:256", permission.map(|_| ()))? {
+                continue;
             }
         }
         // Reconciliation can precede placement by hours. A replacement

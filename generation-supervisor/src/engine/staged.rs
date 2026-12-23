@@ -3,6 +3,7 @@
 //! the legacy status until the new delivery has its own durable proof.
 use super::*;
 use std::os::fd::AsRawFd;
+pub(super) mod regenerate;
 
 pub(super) const N: u64 = 256;
 const ACTION: &str = "finish-staged-delivery";
@@ -61,7 +62,14 @@ pub(super) fn selected(r: &Release, n: u64) -> Result<bool> {
 
 fn grant(db: &State, e: &Epoch, r: &Release, runtime: u64) -> Result<Grant> {
     let pin = r.transfers.get(&N).context("missing staged handoff")?;
-    validate_handoff(db, e, pin, ACTION)?;
+    let v = failed_handoff(db, e, pin, ACTION)?;
+    let g: Grant = serde_json::from_value(v["staged"].clone())?;
+    g.authorized(r, runtime, now())?;
+    Ok(g)
+}
+
+fn failed_handoff(db: &State, e: &Epoch, pin: &r2::Bound, action: &str) -> Result<Value> {
+    validate_handoff(db, e, pin, action)?;
     let v: Value = serde_json::from_slice(&pin.read()?)?;
     let drain: r2::Bound = serde_json::from_value(v["drain"].clone())?;
     let closed: Value = serde_json::from_slice(&drain.read()?)?;
@@ -78,9 +86,7 @@ fn grant(db: &State, e: &Epoch, r: &Release, runtime: u64) -> Result<Grant> {
             && get::<Value>(&db.conn, "exit:256")?.is_some_and(|x| x["sha"] == EXIT),
         "unmatched original E256 failed terminal"
     );
-    let g: Grant = serde_json::from_value(v["staged"].clone())?;
-    g.authorized(r, runtime, now())?;
-    Ok(g)
+    Ok(v)
 }
 
 impl Grant {
@@ -109,44 +115,13 @@ impl Grant {
     }
 
     fn observed(&self, e: &Epoch, row: &r2::Observation) -> Result<()> {
-        let s = e.status.as_ref().context("missing imported E256 status")?;
-        let o = row
-            .status
-            .as_ref()
-            .context("missing authenticated E256 status")?;
-        o.validate(r2::STATUS_LIMIT)?;
-        let h = row
-            .pair
-            .archive
-            .as_ref()
-            .context("missing staged E256 object")?;
-        ensure!(
-            e.epoch == N
-                && row.pair.epoch == N
-                && row.destination == self.destination
-                && row.pair.classify()?.state == r2::InventoryState::ArchiveOnly
-                && h.etag == TAG
-                && h.length == BYTES
-                && h.content_type == "application/octet-stream"
-                && h.metadata
-                    == [
-                        ("sha256".into(), SHA.into()),
-                        ("horizon-format".into(), "jet".into()),
-                        ("multipart-part-size".into(), "67108864".into())
-                    ]
-                    .into()
-                && h.checksum_sha256.is_none()
-                && h.checksum_type.is_none()
-                && s["ownership"] == "legacy"
-                && s["key"] == r2::status_key(N)?
-                && s["sha256"] == self.status_sha256
-                && sha(&o.bytes) == self.status_sha256
-                && o.etag == self.status_etag
-                && (s["etag"] == o.etag || s["etag"] == format!("\"{}\"", o.etag))
-                && serde_json::from_slice::<Value>(&o.bytes)?["epoch"] == N,
-            "staged E256 archive or status changed"
-        );
-        Ok(())
+        observed(
+            e,
+            row,
+            &self.destination,
+            &self.status_etag,
+            &self.status_sha256,
+        )
     }
 
     fn custody<'a>(&self, db: &'a State) -> Result<Store<'a>> {
@@ -200,6 +175,53 @@ impl Grant {
     }
 }
 
+fn observed(
+    e: &Epoch,
+    row: &r2::Observation,
+    destination: &r2::Destination,
+    status_etag: &str,
+    status_sha256: &str,
+) -> Result<()> {
+    let s = e.status.as_ref().context("missing imported E256 status")?;
+    let o = row
+        .status
+        .as_ref()
+        .context("missing authenticated E256 status")?;
+    o.validate(r2::STATUS_LIMIT)?;
+    let h = row
+        .pair
+        .archive
+        .as_ref()
+        .context("missing staged E256 object")?;
+    ensure!(
+        e.epoch == N
+            && row.pair.epoch == N
+            && row.destination == *destination
+            && row.pair.classify()?.state == r2::InventoryState::ArchiveOnly
+            && h.etag == TAG
+            && h.length == BYTES
+            && h.content_type == "application/octet-stream"
+            && h.metadata
+                == [
+                    ("sha256".into(), SHA.into()),
+                    ("horizon-format".into(), "jet".into()),
+                    ("multipart-part-size".into(), "67108864".into())
+                ]
+                .into()
+            && h.checksum_sha256.is_none()
+            && h.checksum_type.is_none()
+            && s["ownership"] == "legacy"
+            && s["key"] == r2::status_key(N)?
+            && s["sha256"] == status_sha256
+            && sha(&o.bytes) == status_sha256
+            && o.etag == status_etag
+            && (s["etag"] == o.etag || s["etag"] == format!("\"{}\"", o.etag))
+            && serde_json::from_slice::<Value>(&o.bytes)?["epoch"] == N,
+        "staged E256 archive or status changed"
+    );
+    Ok(())
+}
+
 fn view_member(source: &Path, view: &Path, bytes: u64) -> Result<fs::Metadata> {
     let open = |path: &Path| -> Result<File> {
         ensure!(
@@ -236,7 +258,7 @@ fn view_member(source: &Path, view: &Path, bytes: u64) -> Result<fs::Metadata> {
     Ok(a)
 }
 
-pub(super) fn candidate(db: &State, e: &Epoch) -> Result<Epoch> {
+fn unclaimed(db: &State, e: &Epoch) -> Result<()> {
     let c = &db.conn;
     let owner = e.owner.as_ref().context("missing original uploader")?;
     ensure!(
@@ -247,15 +269,25 @@ pub(super) fn candidate(db: &State, e: &Epoch) -> Result<Epoch> {
             && crate::legacy_exit::original_uploader(owner) && !owner.matched
             && owner.host == db.config.node && owner.cgroup == format!("/system.slice/{}",owner.unit)
             && Intake::load(c,&db.config)?.active(N) && !handoff::reserved(db,N)?
-            && !status_pending(c,N)? && repair::pending_retry(c,N)?.is_none()
+            && !get::<Value>(c,"pending_status_256")?.is_some_and(|v| !v.is_null())
+            && repair::pending_retry(c,N)?.is_none()
             && !get::<Value>(c,"recovery:256")?.is_some_and(|v| matches!(v["stage"].as_str(),Some("Queued"|"Coding"|"Auditing")))
             && !c.query_row::<bool,_,_>(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=?1)
                   OR EXISTS(SELECT 1 FROM tickets WHERE epoch=?1)
                   OR EXISTS(SELECT 1 FROM landings WHERE epoch=?1)
-                  OR EXISTS(SELECT 1 FROM settings WHERE k IN (?2,'legacy_drain:256','retired_legacy_owner:256','delivery:256','archive:256'))",
+                  OR EXISTS(SELECT 1 FROM settings WHERE k IN (?2,'markerless_replay:256','legacy_drain:256','retired_legacy_owner:256','delivery:256','archive:256'))",
                 params![N,KEY],|r|r.get(0))?,
         "unavailable, conflicting or previously consumed E256 archive handoff"
+    );
+    Ok(())
+}
+
+pub(super) fn candidate(db: &State, e: &Epoch) -> Result<Epoch> {
+    unclaimed(db, e)?;
+    ensure!(
+        orphan_request(&db.conn, N)?.is_none(),
+        "pending legacy status removal"
     );
     // Project only for admission. Until the effect commits, the original
     // epoch and every one of its ownership fields remain unchanged.

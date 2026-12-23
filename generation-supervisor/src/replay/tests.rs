@@ -90,6 +90,20 @@ fn template(dir: &Path, mut m: Value) -> ReplayTemplate {
         bootstrap_handoffs: BTreeMap::new(),
     }
 }
+pub(crate) fn single_epoch(dir: &Path, n: u64) -> ReplayTemplate {
+    let mut m = manifest();
+    m["first_epoch"] = json!(n);
+    m["last_epoch"] = json!(n);
+    let cohort = &mut m["verification_cohorts"][0];
+    cohort["first_epoch"] = json!(n);
+    cohort["last_epoch"] = json!(n);
+    cohort["bootstrap"] = record(n * SLOTS - 4);
+    cohort["root_checkpoints"] = json!([record((n + 1) * SLOTS - 2)]);
+    let mut replay = template(dir, m);
+    replay.car_bytes = BTreeMap::from([(n, 500)]);
+    replay
+}
+
 pub(crate) fn fixture() -> (TempDir, ReplayPlan) {
     let tmp = tempfile::tempdir().unwrap();
     let p = template(tmp.path(), manifest())

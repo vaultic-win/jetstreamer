@@ -1561,7 +1561,7 @@ fn report_inner(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{dest, object, status, tmp};
     use super::*;
 
@@ -1973,8 +1973,12 @@ mod tests {
     }
 
     fn replay_order(db: &State, e: &Epoch) -> Order {
-        let (_root, plan) = crate::replay::tests::fixture();
-        assert_eq!(plan.epoch, e.epoch);
+        let root = tmp();
+        let plan = crate::replay::tests::single_epoch(root.path(), e.epoch)
+            .expand(e.epoch, e.epoch)
+            .unwrap()
+            .pop()
+            .unwrap();
         let id = Uuid::new_v4();
         Order {
             id,
@@ -2135,6 +2139,10 @@ mod tests {
     pub(super) fn published(db: &State) -> Result<Epoch> {
         let mut e = db.epoch(253)?;
         e.attempt = 3;
+        managed_replay_status(db, e)
+    }
+
+    pub(crate) fn managed_replay_status(db: &State, e: Epoch) -> Result<Epoch> {
         let (id, owner) = closed_effect(db, &e)?;
         published_for(db, e, id, owner)
     }

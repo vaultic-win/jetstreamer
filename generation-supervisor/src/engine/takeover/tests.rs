@@ -89,7 +89,7 @@ impl Fixture {
             pin: &self.pin,
             intake: &self.intake,
             at: self.at,
-            binding: &|| Ok(()),
+            binding: &|_| Ok(()),
         }
     }
     fn restart(self) -> Result<Self> {
@@ -648,5 +648,206 @@ fn staged_retirement_clears_both_flags_only_after_authenticated_absence() -> Res
         assert_eq!(f.count("orphan_status_absent")?, 1);
         assert_eq!(remote.borrow().pair, f.row.pair);
     }
+    Ok(())
+}
+
+fn regeneration() -> Result<(Fixture, Config)> {
+    let (root, db, release, row, cfg) = staged::tests::replay_fixture()?;
+    let at = now();
+    put(&db.conn, "pause", &false)?;
+    put(&db.conn, "mode", &"execute")?;
+    put(&db.conn, "inventory_at", &at)?;
+    put(&db.conn, "status_inventory_at", &at)?;
+    put(&db.conn, "inventory_dest", &row.destination.account)?;
+    put(&db.conn, "inventory", &[&row])?;
+    Ok((
+        Fixture {
+            intake: Intake::load(&db.conn, &db.config)?,
+            db,
+            release,
+            pin: cfg.ownership.clone(),
+            at,
+            row,
+            _root: root,
+        },
+        cfg,
+    ))
+}
+
+#[test]
+fn regeneration_rechecks_original_status_and_refuses_conflicts() -> Result<()> {
+    let (f, cfg) = regeneration()?;
+    let n = staged::N;
+    let e = f.db.epoch(n)?;
+    assert!(regenerate::selected(&f.release, n)?);
+    assert!(!regenerate::selected(&f.release, n + 1)?);
+    assert!(!staged::selected(&f.release, n)?);
+    // Synthetic metadata has no genuine terminal or physical owner proof.
+    assert!(regenerate::extension(&f.db, &cfg, &f.release).is_err());
+    assert!(regenerate::fence(&f.db, &e, &f.release).is_err());
+    assert!(!enroll(&f.db, &cfg, &f.release)?);
+    let mut active = e.clone();
+    active.owner.as_mut().unwrap().matched = true;
+    assert!(!f.scope().idle(&active)?);
+    let mut wrong = e.clone();
+    wrong.owner.as_mut().unwrap().iid = "a".repeat(32);
+    assert!(f.scope().idle(&wrong).is_err());
+    let mut old = e.clone();
+    old.attempt = 1;
+    assert!(f.scope().idle(&old).is_err());
+    for (path, value) in [
+        ("/pair/archive/length", json!(12)),
+        ("/pair/archive/etag", json!("changed")),
+        ("/status/etag", json!("new")),
+        ("/status/bytes", json!(b"changed")),
+        ("/pair/checksum", json!(f.row.status)),
+    ] {
+        let mut changed = json!(f.row);
+        *changed.pointer_mut(path).unwrap() = value;
+        let row = serde_json::from_value(changed)?;
+        assert!(
+            f.scope()
+                .reconcile(
+                    &e,
+                    &row,
+                    || panic!("unapproved inspection"),
+                    |_| panic!("removal")
+                )
+                .is_err(),
+            "{path}"
+        );
+        assert!(
+            f.scope()
+                .reconcile(&e, &f.row, || Ok(row.clone()), |_| panic!("removal"))
+                .is_err(),
+            "{path}"
+        );
+    }
+    let mut absent = f.row.clone();
+    absent.status = None;
+    assert!(
+        !f.scope()
+            .reconcile(&e, &absent, || panic!(), |_| panic!())?
+    );
+    assert!(
+        f.scope()
+            .reconcile(&e, &f.row, || Ok(absent.clone()), |_| panic!())
+            .is_err()
+    );
+    assert_eq!(f.count("orphan_status_request")?, 0);
+    assert_eq!(f.db.epoch(n)?, e);
+    Ok(())
+}
+
+#[test]
+fn regeneration_restarts_after_lost_status_readback_then_allocates_a_fresh_attempt() -> Result<()> {
+    let n = staged::N;
+    let (f, cfg) = regeneration()?;
+    let e = f.db.epoch(n)?;
+    let remote = RefCell::new(f.row.clone());
+    let result = f.scope().reconcile(
+        &e,
+        &f.row,
+        || {
+            ensure!(remote.borrow().status.is_some(), "readback interrupted");
+            Ok(remote.borrow().clone())
+        },
+        |original| {
+            assert_eq!(remote.borrow_mut().status.take().as_ref(), Some(original));
+            Ok(())
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(f.count("orphan_status_request")?, 1);
+    assert_eq!(f.db.epoch(n)?, e);
+    assert!(status_pending(&f.db.conn, n)?);
+    assert!(!enroll(&f.db, &cfg, &f.release)?);
+    let f = f.restart()?;
+    assert!(f.scope().reconcile(
+        &e,
+        &f.row,
+        || Ok(remote.borrow().clone()),
+        |_| panic!("duplicate CAS")
+    )?);
+    assert_eq!(f.count("orphan_status_request")?, 1);
+    assert_eq!(f.count("orphan_status_absent")?, 1);
+    assert_eq!(f.count("markerless_replay_handoff")?, 1);
+    let cleared = f.db.epoch(n)?;
+    assert_eq!(cleared.phase, Phase::Reconcile);
+    assert!(
+        !cleared.held && !cleared.imported && cleared.owner.is_none() && cleared.status.is_none()
+    );
+    assert!(cleared.artifacts.is_empty());
+    assert!(!status_pending(&f.db.conn, n)?);
+    assert!(regenerate::expected(&f.db.conn, &remote.borrow())?);
+    let mut changed = cfg.clone();
+    changed.replay.readers.get_mut(&n).unwrap().sha256 = sha("new");
+    assert!(!enroll(&f.db, &changed, &f.release)?);
+    assert_eq!(f.db.epoch(n)?.phase, Phase::Reconcile);
+    let mut withdrawn = f.release.clone();
+    withdrawn.transfers.clear();
+    assert!(regenerate::authorized(&f.db, &cleared, &cfg, &withdrawn, 1).is_err());
+    assert!(regenerate::authorized(&f.db, &cleared, &cfg, &f.release, u64::MAX).is_err());
+    let mut target = remote.borrow().clone();
+    target.pair.archive.as_mut().unwrap().etag = "other".into();
+    put(&f.db.conn, "inventory", &[&target])?;
+    assert!(!enroll(&f.db, &cfg, &f.release)?);
+    assert!(regenerate::authorized(&f.db, &cleared, &cfg, &f.release, 180).is_err());
+    put(&f.db.conn, "inventory", &[&*remote.borrow()])?;
+    assert!(enroll(&f.db, &cfg, &f.release)?);
+    let mut fresh = f.db.epoch(n)?;
+    assert_eq!(fresh.phase, Phase::Planned);
+    put(&f.db.conn, "gcloud", &crate::replay::tests::login())?;
+    assert_eq!(
+        storage::policy::intent(&f.db, &fresh, now())?,
+        storage::policy::Intent::Dispatch
+    );
+    allocate(&f.db, &mut fresh)?;
+    assert_eq!(fresh.attempt, 1);
+    assert_eq!(fresh.artifacts.iter().collect::<BTreeSet<_>>().len(), 3);
+    fresh.phase = Phase::LocalChecks;
+    let mut current = remote.into_inner();
+    assert!(regenerate::delivery(&f.db, &fresh, &current, false, false)?);
+    let mut managed = r2::managed_replay_status(&f.db, fresh)?;
+    let local = managed.status.as_ref().unwrap();
+    current.status = Some(serde_json::from_value(local["owned"]["object"].clone())?);
+    assert!(regenerate::delivery(
+        &f.db, &managed, &current, false, false
+    )?);
+    let mut forged = managed.clone();
+    forged.status.as_mut().unwrap()["origin_attempt"] = json!(2);
+    assert!(regenerate::delivery(&f.db, &forged, &current, false, false).is_err());
+    current.status.as_mut().unwrap().etag = "other".into();
+    assert!(regenerate::delivery(&f.db, &managed, &current, false, false).is_err());
+    current.status = Some(serde_json::from_value(local["owned"]["object"].clone())?);
+    let operation = local["operation_id"].as_str().unwrap();
+    fs::write(
+        f.db.dir.join("ops").join(operation).join("drain.json"),
+        b"{}",
+    )?;
+    assert!(regenerate::delivery(&f.db, &managed, &current, false, false).is_err());
+    let id = managed.artifacts[2];
+    managed.phase = Phase::Landed;
+    managed.landed = Some(now());
+    managed.inventory = "ready-pair".into();
+    f.db.save(&mut managed, "fixture_landing")?;
+    let proof = "verified fixture";
+    f.db.conn.execute(
+        "INSERT INTO landings VALUES(256,'receipt',?,?)",
+        params![managed.landed, proof],
+    )?;
+    put(&f.db.conn, "cleanup:256:1", &sha(proof))?;
+    let eligible = || landed::eligible(&f.db.conn, n, id, &sha(proof));
+    assert!(eligible().is_err());
+    managed.status = None;
+    f.db.save(&mut managed, "fixture_status_cleared")?;
+    put(
+        &f.db.conn,
+        "pending_status_256",
+        &json!({"intent":"outstanding"}),
+    )?;
+    assert!(eligible().is_err());
+    put(&f.db.conn, "pending_status_256", &Value::Null)?;
+    assert_eq!(eligible()?, managed);
     Ok(())
 }
