@@ -22,6 +22,70 @@ pub use journal::*;
 pub use promotion::*;
 pub use status::*;
 
+// The supervised uploader contract is compiled as an embedded test module in
+// this crate.  Keep the tiny remote identity mirror here so that the contract
+// regression exercises the same staged-object checks without importing the
+// uploader's private CLI types into production code.
+#[cfg(test)]
+#[derive(Debug)]
+struct RemoteArchive {
+    length: u64,
+    etag: String,
+    metadata_sha256: Option<String>,
+    composite_sha256: Option<String>,
+    // The embedded contract test never inspects the concrete SDK enum.
+    // Keeping this as a unit preserves the fixture shape without pulling the
+    // uploader's private AWS type into generation-supervisor.
+    checksum_type: Option<()>,
+    multipart_part_size: Option<u64>,
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+struct StagedArchivePin {
+    etag: String,
+    length: u64,
+}
+
+#[cfg(test)]
+impl StagedArchivePin {
+    fn new(etag: &str, length: u64) -> Result<Self> {
+        let etag = etag.trim_matches('"').to_owned();
+        let valid = match etag.split_once('-') {
+            Some((digest, parts)) => {
+                digest.len() == 32
+                    && digest
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    && parts
+                        .parse::<u64>()
+                        .is_ok_and(|n| n > 0 && n.to_string() == parts)
+            }
+            None => {
+                etag.len() == 32
+                    && etag
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            }
+        };
+        ensure!(
+            valid && length > 0,
+            "invalid staged archive ETag or byte length"
+        );
+        Ok(Self { etag, length })
+    }
+
+    fn authenticate(&self, archive: Option<&RemoteArchive>, sidecar_present: bool) -> Result<()> {
+        let archive = archive.context("staged archive is missing")?;
+        ensure!(
+            archive.etag == self.etag && archive.length == self.length,
+            "authenticated staged archive ETag or byte length changed"
+        );
+        ensure!(!sidecar_present, "staged sidecar already exists");
+        Ok(())
+    }
+}
+
 pub const BUCKET: &str = "solana-archive-with-accounts-data";
 pub const PUBLIC_ORIGIN: &str = "https://pub-e7795f13d2d04a5f829e49e8f3ef3011.r2.dev/";
 pub const FIRST: u64 = 201;
