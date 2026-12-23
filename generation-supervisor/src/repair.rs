@@ -579,6 +579,50 @@ fn escalation(t: &Ticket, reason: &str) -> Outcome {
     }
 }
 
+// This is an operator supersession, never a provider verdict, patch approval
+// or reusable lane_retry grant. Preserve the original request and its turns.
+pub(crate) fn supersede_diagnostic(
+    c: &Connection,
+    e: &Epoch,
+    ticket: &str,
+    approval: &str,
+) -> Result<()> {
+    let t = lookup(c, ticket)?;
+    let q = queue(c, ticket)?;
+    ensure!(
+        !c.is_autocommit()
+            && e.epoch == 1000
+            && t.epoch == e.epoch
+            && t.attempt == e.attempt
+            && t.failed_phase == Phase::Warmup
+            && pending(c, &t)?
+            && q.running.is_none()
+            && q.ready.is_none()
+            && q.handback.is_none()
+            && digest(approval, 64)
+            && c.query_row::<bool, _, _>(
+                "SELECT COUNT(*)=1 FROM tickets WHERE epoch=? AND result IS NULL",
+                [e.epoch],
+                |r| r.get(0)
+            )?,
+        "expected one idle open diagnostic ticket"
+    );
+    let mut out = escalation(
+        &t,
+        &format!("Fresh replay approved by diagnostic handoff {approval}"),
+    );
+    out.diagnosis = "diagnostic_superseded".into();
+    ensure!(
+        c.execute(
+            "UPDATE tickets SET result=? WHERE id=? AND epoch=? AND result IS NULL",
+            params![serde_json::to_string(&out)?, ticket, e.epoch],
+        )? == 1,
+        "diagnostic ticket changed"
+    );
+    journal(c, &t, "parent", &serde_json::to_value(&out)?)?;
+    state::event(c, Some(e.epoch), "repair_result", &out)
+}
+
 /// Consume exactly one staged completion inside the epoch transition. Reject a
 /// stale delivery, a substituted outcome or new evidence awaiting another turn.
 pub fn record(c: &Connection, out: &Outcome) -> Result<()> {

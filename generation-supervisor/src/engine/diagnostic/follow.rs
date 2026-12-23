@@ -1,10 +1,11 @@
-//! End an explicitly named diagnostic session without treating a failed
-//! observation as a successful restore, a repair, or permission to retry.
+//! An explicit fresh acquisition after a failed diagnostic. The observation
+//! remains a failure and cannot attest a successful restore.
 use super::*;
 
 const N: u64 = 1000;
-const KEY: &str = "diagnostic-follow:1000";
-const SCHEMA: &str = "generation-supervisor-diagnostic-follow-v1";
+pub(in crate::engine) const KEY: &str = "diagnostic-follow:1000";
+pub(in crate::engine) const REASON: &str = "explicit fresh replay after failed diagnostic";
+const SCHEMA: &str = "generation-supervisor-diagnostic-follow-v2";
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -14,7 +15,12 @@ struct Request {
     epoch: u64,
     controller: Controller,
     config: r2::Bound,
+    fresh_config: r2::Bound,
+    failed_attempt: u64,
+    fresh_attempt: u64,
+    artifacts: [Uuid; 3],
     ticket: String,
+    ticket_sha256: String,
     original: Uuid,
     original_drain: String,
     operation: Uuid,
@@ -22,12 +28,32 @@ struct Request {
     runtime_sha256: String,
     controller_sha256: String,
     result_sha256: String,
-    retry_authorized: bool,
+    fresh_replay: bool,
 }
 
 fn path(db: &State) -> PathBuf {
     db.dir
-        .join(format!("diagnostic-follow-{}.json", db.generation))
+        .join(format!("diagnostic-follow-v2-{}.json", db.generation))
+}
+
+// The installed file belongs to the old attempt. A fresh acquisition reads
+// the same versioned GCS object through the ordinary probe and download.
+fn fresh_config(
+    db: &State,
+    original: &r2::Bound,
+    cfg: &mut Config,
+    attempt: u64,
+) -> Result<r2::Bound> {
+    let Some(used) = cfg.replay.bootstrap_handoffs.remove(&N) else {
+        return Ok(original.clone());
+    };
+    used.check_attempt(attempt)?;
+    Ok(r2::Bound {
+        path: db
+            .dir
+            .join(format!("diagnostic-replay-{}.json", db.generation)),
+        sha256: sha(serde_json::to_vec(cfg)?),
+    })
 }
 
 fn quiet(db: &State) -> Result<()> {
@@ -82,7 +108,7 @@ fn quiet(db: &State) -> Result<()> {
 
 fn request(db: &State, id: Controller, pin: &r2::Bound, ticket: &str) -> Result<Request> {
     quiet(db)?;
-    let (cfg, release) = routes::ticket_config(db, pin)?;
+    let (mut cfg, release) = routes::ticket_config(db, pin)?;
     ensure!(
         id.generation == db.generation
             && id.boot == boot()?
@@ -103,6 +129,8 @@ fn request(db: &State, id: Controller, pin: &r2::Bound, ticket: &str) -> Result<
     validate(db, &e, &run, &order)?;
     ensure!(
         eligible(&e)
+            && e.attempt == 1
+            && old["attempt"] == e.attempt
             && run.ticket == ticket
             && json!(run.original) == old["operation"]
             && order.generation == id.generation
@@ -139,13 +167,20 @@ fn request(db: &State, id: Controller, pin: &r2::Bound, ticket: &str) -> Result<
                 .try_exists()?,
         "missing failed physical diagnostic drain"
     );
+    let fresh_attempt = e.attempt.checked_add(1).context("attempt overflow")?;
+    let fresh_config = fresh_config(db, pin, &mut cfg, e.attempt)?;
     Ok(Request {
         schema: SCHEMA.into(),
         campaign: db.config.id,
         epoch: N,
         controller: id,
         config: pin.clone(),
+        fresh_config,
+        failed_attempt: e.attempt,
+        fresh_attempt,
+        artifacts: e.artifacts.as_slice().try_into()?,
         ticket: ticket.into(),
+        ticket_sha256: super::request::ticket_digest(db, N, ticket)?,
         original: run.original,
         original_drain: serde_json::from_value(old["drain_sha256"].clone())?,
         operation: run.operation,
@@ -153,7 +188,7 @@ fn request(db: &State, id: Controller, pin: &r2::Bound, ticket: &str) -> Result<
         runtime_sha256: cfg.runtime_hash(&release)?,
         controller_sha256: order.image,
         result_sha256,
-        retry_authorized: false,
+        fresh_replay: true,
     })
 }
 
@@ -249,10 +284,20 @@ pub fn prepare_diagnostic_handoff(db: &State, pin: &r2::Bound, ticket: &str) -> 
     let output = path(db);
     quiet(db)?;
     incumbent(db, &doc)?;
+    if doc.fresh_config != doc.config {
+        let mut cfg: Config = serde_json::from_slice(&pin.read()?)?;
+        ensure!(
+            fresh_config(db, pin, &mut cfg, doc.failed_attempt)? == doc.fresh_config,
+            "changed replay source"
+        );
+        publish(&doc.fresh_config.path, &serde_json::to_vec(&cfg)?)?;
+        doc.fresh_config.verify()?;
+    }
     publish(&output, &bytes)?;
     Ok(
         json!({"path":output,"sha256":sha(bytes),"campaign":doc.campaign,
-        "generation":doc.controller.generation,"epoch":N,"retry_authorized":false}),
+        "generation":doc.controller.generation,"epoch":N,"fresh_attempt":doc.fresh_attempt,
+        "fresh_config":doc.fresh_config,"fresh_replay":true,"restore_verified":false}),
     )
 }
 
@@ -267,7 +312,7 @@ fn consume(db: &State, approved: &r2::Bound, doc: &Request) -> Result<()> {
                 && doc.epoch == N
                 && doc.campaign == db.config.id
                 && doc.schema == SCHEMA
-                && !doc.retry_authorized
+                && doc.fresh_replay
                 && !Path::new("/proc")
                     .join(doc.controller.pid.to_string())
                     .try_exists()?,
@@ -280,19 +325,25 @@ fn consume(db: &State, approved: &r2::Bound, doc: &Request) -> Result<()> {
             "handoff was not the approved request"
         );
         put(c, KEY, &hash)?;
-        // The usual reviewed restore route can later replace this pin only
-        // after it has independently established all of its own evidence.
+        put(c, "approved_config", &doc.fresh_config.sha256)?;
         put(c, "approved_runtime", &doc.runtime_sha256)?;
-        // Move the failed diagnostic to the ordinary fresh-replay queue. This
-        // does not approve the failed restore or create restore evidence. The
-        // original ticket and receipts remain immutable, while the failed
-        // attempt's scratch artifacts are retired before a new allocation.
         let mut epoch = db.epoch(N)?;
-        retain_failed(
-            c,
-            &mut epoch,
-            "explicit fresh replay after failed diagnostic",
-        )?;
+        ensure!(
+            eligible(&epoch)
+                && epoch.attempt == 1
+                && epoch.attempt == doc.failed_attempt
+                && epoch.artifacts == doc.artifacts
+                && super::request::ticket_digest(db, N, &doc.ticket)? == doc.ticket_sha256,
+            "changed failed attempt or ticket"
+        );
+        repair::supersede_diagnostic(c, &epoch, &doc.ticket, &hash)?;
+        retain_failed(c, &mut epoch, REASON)?;
+        // Allocation, not the handoff, advances the durable attempt counter.
+        ensure!(
+            planned_attempt(&epoch)? == doc.fresh_attempt,
+            "wrong fresh attempt"
+        );
+        epoch.restart_after = 0;
         epoch.transition(
             Phase::ValidateFix,
             "Explicit fresh replay after failed diagnostic handoff",
@@ -300,7 +351,7 @@ fn consume(db: &State, approved: &r2::Bound, doc: &Request) -> Result<()> {
         record(c, &mut epoch, "diagnostic_handoff_validate")?;
         epoch.transition(
             Phase::Reconcile,
-            "Fresh E1000 replay queued; failed diagnostic retained",
+            "Fresh E1000 replay queued with failed diagnostic retained",
         )?;
         record(c, &mut epoch, "diagnostic_handoff_reconcile")?;
         put(c, "drain", &false)?;
@@ -328,7 +379,7 @@ pub fn open_follow_state(
                         .to_str()
                         .and_then(|s| s.strip_prefix("diagnostic-follow-"))
                         .and_then(|s| s.strip_suffix(".json"))
-                        .is_some_and(|s| s.parse::<i64>().is_ok());
+                        .is_some_and(|s| s.strip_prefix("v2-").unwrap_or(s).parse::<i64>().is_ok());
                     ensure!(
                         !pending,
                         "prepared diagnostic handoff needs explicit digest approval"
@@ -352,9 +403,22 @@ pub fn open_follow_state(
             doc == request(db, doc.controller.clone(), &doc.config, &doc.ticket)?,
             "changed diagnostic handoff"
         );
-        let cfg: Config = serde_json::from_slice(&doc.config.read()?)?;
+        let cfg: Config = serde_json::from_slice(&doc.fresh_config.read()?)?;
+        let release = cfg.validate(db)?;
+        ensure!(
+            cfg.runtime_hash(&release)? == doc.runtime_sha256
+                && !cfg.replay.bootstrap_handoffs.contains_key(&N),
+            "stale bootstrap handoff"
+        );
+        cfg.verify_inputs(db)?;
         locks = leases(db, &cfg.destination)?;
-        consume(db, &pin, &doc)
+        consume(db, &pin, &doc)?;
+        if doc.fresh_config != doc.config {
+            // The old runtime is already fenced by the committed approval.
+            // If interrupted here, restart paused and bind the approved pin.
+            routes::finish_restore_binding(db, &directory, &doc.config, &doc.fresh_config)?;
+        }
+        Ok(())
     })
 }
 
@@ -362,10 +426,52 @@ pub(in crate::engine) fn restricted(db: &State) -> Result<bool> {
     Ok(get::<String>(&db.conn, KEY)?.is_some() && db.epoch(N)?.phase != Phase::Landed)
 }
 
+// Both cleanup passes must corroborate the exact original replay, ticket
+// and disposition. The reason string alone never releases any bytes.
+pub(in crate::engine) fn supersession(
+    c: &Connection,
+    archived: &Value,
+    n: u64,
+    attempt: u64,
+    operation: Uuid,
+    drain: &str,
+) -> Result<()> {
+    let hash = get::<String>(c, KEY)?.context("missing diagnostic approval")?;
+    let body = receipt(c, N, "diagnostic_follow", &hash)?;
+    let doc: Request = serde_json::from_value(body)?;
+    let (request, result): (String, String) = c.query_row(
+        "SELECT request,result FROM tickets WHERE epoch=? AND id=?",
+        params![N, doc.ticket],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let out: repair::Outcome = serde_json::from_str(&result)?;
+    ensure!(
+        n == N && doc.epoch == N && doc.schema == SCHEMA && doc.fresh_replay
+            && get::<Campaign>(c, "campaign")?.is_some_and(|cfg| cfg.id == doc.campaign)
+            && doc.failed_attempt == attempt && attempt == 1 && doc.fresh_attempt == 2
+            && doc.original == operation && doc.original_drain == drain
+            && archived["reason"] == REASON && archived["epoch"] == n
+            && archived["attempt"] == attempt && archived["artifacts"] == json!(doc.artifacts)
+            && archived["handoff"] == hash && archived["approval"] == doc.fresh_config.sha256
+            && sha(&request) == doc.ticket_sha256
+            && out.ticket == doc.ticket && out.epoch == n && out.attempt == attempt
+            && out.diagnosis == "diagnostic_superseded" && !out.retry
+            && out.reason == format!("Fresh replay approved by diagnostic handoff {hash}")
+            && out.proof.is_none() && out.patch.is_none()
+            && c.query_row::<bool,_,_>(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE epoch=? AND kind='diagnostic_follow_consumed' AND data=?)",
+                params![N, serde_json::to_string(&hash)?], |r| r.get(0))?,
+        "changed diagnostic supersession"
+    );
+    Ok(())
+}
+
 pub(in crate::engine) fn check_release(db: &State, cfg: &Config, r: &Release) -> Result<()> {
     if restricted(db)? {
         ensure!(
-            target::single_epoch(cfg, r)? == N && r.transfers.is_empty(),
+            target::single_epoch(cfg, r)? == N
+                && r.transfers.is_empty()
+                && !cfg.replay.bootstrap_handoffs.contains_key(&N),
             "follow restricted to E1000"
         );
     }
@@ -388,7 +494,14 @@ mod tests {
         let mut e = db.epoch(N)?;
         e.phase = Phase::Repair;
         e.attempt = 1;
+        e.inventory = "missing".into();
+        e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
         db.save(&mut e, "fixture")?;
+        let ticket = db.transaction(|c| repair::issue(c, &e, Phase::Warmup, "aborted"))?;
+        let config = r2::Bound {
+            path: t.path().join("config"),
+            sha256: sha("config"),
+        };
         let doc = Request {
             schema: SCHEMA.into(),
             campaign: db.config.id,
@@ -399,11 +512,13 @@ mod tests {
                 pid: u32::MAX,
                 start: 76,
             },
-            config: r2::Bound {
-                path: t.path().join("config"),
-                sha256: sha("config"),
-            },
-            ticket: "case".into(),
+            fresh_config: config.clone(),
+            config,
+            failed_attempt: e.attempt,
+            fresh_attempt: 2,
+            artifacts: e.artifacts.as_slice().try_into()?,
+            ticket_sha256: super::super::request::ticket_digest(&db, N, &ticket)?,
+            ticket,
             original: Uuid::new_v4(),
             original_drain: sha("first"),
             operation: Uuid::new_v4(),
@@ -411,7 +526,7 @@ mod tests {
             runtime_sha256: sha("runtime"),
             controller_sha256: sha("controller"),
             result_sha256: sha("result"),
-            retry_authorized: false,
+            fresh_replay: true,
         };
         let bytes = serde_json::to_vec(&doc)?;
         let pin = r2::Bound {
@@ -426,14 +541,15 @@ mod tests {
     fn exact_command_and_registered_identity_only() -> Result<()> {
         let (_t, db, mut doc, _) = fixture()?;
         let args = format!(
-            "gs\0run\0--campaign\0{}\0--execute\0{}\0--sha256\0{}\0--diagnose-ticket\0case\0--stop-after-restore\0",
+            "gs\0run\0--campaign\0{}\0--execute\0{}\0--sha256\0{}\0--diagnose-ticket\0{}\0--stop-after-restore\0",
             doc.campaign,
             doc.config.path.display(),
-            doc.config.sha256
+            doc.config.sha256,
+            doc.ticket
         );
         check_argv(args.as_bytes(), &doc)?;
         for bad in [
-            args.replace("case", "other"),
+            args.replace(&doc.ticket, "other"),
             args.replace("--stop-after-restore", "--follow"),
             args.replace(&doc.config.sha256, &sha("stale")),
             args.replace(&doc.campaign.to_string(), &Uuid::new_v4().to_string()),
@@ -522,6 +638,7 @@ mod tests {
         let after = db.epoch(N)?;
         assert_eq!(after.phase, Phase::Reconcile);
         assert_eq!(after.attempt, e.attempt);
+        assert_eq!(planned_attempt(&after)?, doc.fresh_attempt);
         assert!(after.artifacts.is_empty());
         assert_eq!(
             get::<Value>(&db.conn, &key(N, e.attempt))?.unwrap()["receipt"],
@@ -543,6 +660,90 @@ mod tests {
             )?,
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn superseded_ticket_allows_a_new_failure_and_retains_the_original() -> Result<()> {
+        let (_t, db, doc, pin) = fixture()?;
+        consume(&db, &pin, &doc)?;
+        let c = &db.conn;
+        let archived: Value = get(c, "superseded:1000:1")?.unwrap();
+        supersession(c, &archived, N, 1, doc.original, &doc.original_drain)?;
+        for key in ["handoff", "attempt", "artifacts", "approval", "reason"] {
+            let mut bad = archived.clone();
+            bad[key] = Value::Null;
+            assert!(supersession(c, &bad, N, 1, doc.original, &doc.original_drain).is_err());
+        }
+        assert!(supersession(c, &archived, N, 1, Uuid::new_v4(), &doc.original_drain).is_err());
+        assert!(supersession(c, &archived, N, 1, doc.original, "bad").is_err());
+        let mut next = db.epoch(N)?;
+        allocate(&db, &mut next)?;
+        assert_eq!(next.attempt, 2);
+        assert!(next.artifacts.iter().all(|x| !doc.artifacts.contains(x)));
+        next.phase = Phase::Repair;
+        let second = db.transaction(|c| {
+            record(c, &mut next, "fixture")?;
+            repair::issue(c, &next, Phase::Warmup, "second failure")
+        })?;
+        assert_ne!(second, doc.ticket);
+        assert_eq!(
+            c.query_row("SELECT id FROM tickets WHERE result IS NULL", [], |r| {
+                r.get::<_, String>(0)
+            })?,
+            second
+        );
+        supersession(c, &archived, N, 1, doc.original, &doc.original_drain)?;
+        c.execute("DELETE FROM evidence WHERE kind='diagnostic_follow'", [])?;
+        assert!(supersession(c, &archived, N, 1, doc.original, &doc.original_drain).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn stale_fresh_attempt_rolls_back_ticket_closure_and_approval() -> Result<()> {
+        let (_t, db, mut doc, _) = fixture()?;
+        doc.fresh_attempt = 1;
+        let bytes = serde_json::to_vec(&doc)?;
+        let pin = r2::Bound {
+            path: db.dir.join("stale"),
+            sha256: sha(&bytes),
+        };
+        publish(&pin.path, &bytes)?;
+        assert!(consume(&db, &pin, &doc).is_err());
+        assert_eq!(get::<String>(&db.conn, KEY)?, None);
+        assert_eq!(get::<Value>(&db.conn, "superseded:1000:1")?, None);
+        assert_eq!(
+            super::super::request::ticket_digest(&db, N, &doc.ticket)?,
+            doc.ticket_sha256
+        );
+        assert_eq!(db.epoch(N)?.artifacts, doc.artifacts);
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_gcs_config_drops_only_the_consumed_bootstrap() -> Result<()> {
+        let (_t, db, doc, _) = fixture()?;
+        let (_root, _, _, _, mut cfg) = staged::tests::replay_fixture()?;
+        let (_root2, _old_db, _, _, _, order, _) = super::super::tests::fixture()?;
+        let Action::DiagnosticReplay { snapshot, .. } = order.action else {
+            unreachable!()
+        };
+        let original = serde_json::to_vec(&cfg)?;
+        assert_eq!(fresh_config(&db, &doc.config, &mut cfg, 1)?, doc.config);
+        cfg.replay.bootstrap_handoffs.insert(
+            N,
+            replay::BootstrapHandoff {
+                attempt: 1,
+                versioned_uri: "version-pinned".into(),
+                file: *snapshot,
+            },
+        );
+        assert!(fresh_config(&db, &doc.config, &mut cfg.clone(), 2).is_err());
+        let fresh = fresh_config(&db, &doc.config, &mut cfg, 1)?;
+        assert_eq!(fresh.sha256, sha(&original));
+        assert_eq!(serde_json::to_vec(&cfg)?, original);
+        assert_ne!(doc.config, fresh);
+        cfg.check_fresh_staging(&db, N)?;
         Ok(())
     }
 

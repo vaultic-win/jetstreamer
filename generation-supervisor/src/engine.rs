@@ -2987,6 +2987,11 @@ fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
     if !e.artifacts.is_empty() {
         ensure!(e.artifacts.len() == 3, "partial failed assignment");
         let mut archived = json!({"approval":get::<String>(c,"approved_config")?,"attempt":e.attempt,"artifacts":e.artifacts,"epoch":e.epoch,"reason":reason,"sample":e.sample});
+        if reason == diagnostic::follow::REASON {
+            archived["handoff"] = json!(
+                get::<String>(c, diagnostic::follow::KEY)?.context("missing diagnostic handoff")?
+            );
+        }
         if reason == repair::RETRY {
             archived["retry"] = json!(
                 repair::pending_retry(c, e.epoch)?.context("missing verified replay restart")?
