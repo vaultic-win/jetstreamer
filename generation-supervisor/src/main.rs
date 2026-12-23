@@ -324,6 +324,9 @@ enum Cmd {
         /// Follow operator-approved releases supplied with bind, including after restart.
         #[arg(long, conflicts_with_all=["once","execute"])]
         follow: bool,
+        /// Accept exactly one prepared E1000 diagnostic handoff and stay paused.
+        #[arg(long, requires_all=["campaign","follow"], conflicts_with_all=["range","recover","offload","live_plan","diagnose_ticket","resume","probe_idle_restore","review_status_request"],value_parser=parse_review)]
+        accept_diagnostic_handoff: Option<String>,
         /// Review one unresolved replay status replacement by its exact request.json SHA-256.
         #[arg(long, requires = "follow", value_parser = parse_review)]
         review_status_request: Option<String>,
@@ -423,6 +426,15 @@ enum Cmd {
         config: PathBuf,
         #[arg(long)]
         sha256: String,
+    },
+    /// Bind the current paused E1000 diagnostic controller and failed drain for review.
+    PrepareDiagnosticHandoff {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        ticket: String,
     },
     /// Prepare or check a private restore observation request. No reservation or execution.
     PlanRestore {
@@ -915,6 +927,18 @@ fn main() -> Result<()> {
             println!("Reviewed replacement bound. Campaign paused. Verify before resuming.");
             Ok(())
         }
+        Cmd::PrepareDiagnosticHandoff {
+            config,
+            sha256,
+            ticket,
+        } => {
+            let db = State::open(&dir, None, false)?;
+            let pin = generation_supervisor::r2::Bound {
+                path: config,
+                sha256,
+            };
+            print(&engine::prepare_diagnostic_handoff(&db, &pin, &ticket)?)
+        }
         Cmd::PlanRestore {
             config,
             sha256,
@@ -1069,6 +1093,7 @@ fn main() -> Result<()> {
             execute,
             offload,
             follow,
+            accept_diagnostic_handoff,
             review_status_request,
             recover,
             investigate_replay,
@@ -1126,7 +1151,11 @@ fn main() -> Result<()> {
             } else {
                 None
             };
-            let db = if dir.join("state.db").is_file() {
+            let db = if follow
+                && (accept_diagnostic_handoff.is_some() || dir.join("state.db").is_file())
+            {
+                engine::open_follow_state(&dir, campaign, accept_diagnostic_handoff)?
+            } else if dir.join("state.db").is_file() {
                 State::open(&dir, None, true)?
             } else {
                 let (first, last, track_tip) =
@@ -1751,6 +1780,82 @@ mod commands {
             assert!(parse(&[&extra[..], &[flag]].concat()).is_err());
         }
     }
+    #[test]
+    fn diagnostic_handoff_is_an_explicit_paused_follow_only() {
+        let digest = "a".repeat(64);
+        let id = "9ea9d6a9-6ac6-4b65-8da4-a81579d8e627";
+        let args = [
+            "gs",
+            "run",
+            "--campaign",
+            id,
+            "--follow",
+            "--accept-diagnostic-handoff",
+            &digest,
+        ];
+        let parse = |extra: &[&str]| Cli::try_parse_from(args.iter().chain(extra));
+        assert!(parse(&[]).is_ok());
+        for bad in [
+            &["--once"][..],
+            &["--resume"],
+            &["--probe-idle-restore", "1000"],
+            &["--diagnose-ticket", "ticket"],
+            &["--review-status-request", &digest],
+            &["--range", "1000-tip"],
+            &["--live-plan", "/plan", "--live-sha256", &digest],
+            &[
+                "--repair-source",
+                "/repo",
+                "--revision",
+                "abc",
+                "--codex",
+                "/bin/codex",
+            ],
+        ] {
+            assert!(parse(bad).is_err());
+        }
+        for bad in [
+            vec![
+                "gs",
+                "run",
+                "--campaign",
+                id,
+                "--accept-diagnostic-handoff",
+                &digest,
+            ],
+            vec![
+                "gs",
+                "run",
+                "--follow",
+                "--accept-diagnostic-handoff",
+                &digest,
+            ],
+            vec![
+                "gs",
+                "run",
+                "--campaign",
+                id,
+                "--follow",
+                "--accept-diagnostic-handoff",
+                "short",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(bad).is_err());
+        }
+        let prepare = [
+            "gs",
+            "prepare-diagnostic-handoff",
+            "--config",
+            "/cfg",
+            "--sha256",
+            &digest,
+            "--ticket",
+            "case",
+        ];
+        assert!(Cli::try_parse_from(prepare).is_ok());
+        assert!(Cli::try_parse_from(&prepare[..6]).is_err());
+    }
+
     #[test]
     fn named_diagnostic_requires_a_single_pinned_controller_without_recovery() {
         let args = [

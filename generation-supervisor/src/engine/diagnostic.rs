@@ -8,6 +8,7 @@ mod approval;
 pub use approval::approve_restore;
 mod capture;
 pub(crate) mod cleanup;
+pub(super) mod follow;
 pub(super) mod idle;
 mod inputs;
 mod legacy;

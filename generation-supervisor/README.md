@@ -241,6 +241,49 @@ The controller respects pause and drain. Confirm sole ownership before any autho
 
 When both orders match the same repair ticket and attempt, the repair thread can compare the selected parent, worker and guardian digests and the memory limits in the orders. It compares snapshot SHA-256 and length from the drained acquisition receipt and the diagnostic order. Missing or invalid snapshot evidence leaves the comparison unknown. Matching inputs alone cannot establish the cause of a failure or authorize a retry.
 
+#### Return a paused E1000 diagnostic to the normal controller
+
+This two-step handoff is limited to the historical E1000 assignment of a
+1000-tip campaign. It leaves the failed attempt in Repair. The original ticket,
+artifacts, failed diagnostic, both physical drain receipts and the bound
+configuration remain intact. A missing applied slot or restore stop still
+blocks restore approval. This procedure grants no production retry.
+
+1. After the diagnostic has failed and drained, pause the existing
+   `--diagnose-ticket --stop-after-restore` controller. While it still owns
+   the writer lock, run the following command from the reviewed binary.
+
+```sh
+generation-supervisor --state "$STATE" prepare-diagnostic-handoff \
+  --config "$CONFIG" --sha256 "$SHA" --ticket "$TICKET"
+```
+
+2. Review the private `diagnostic-follow-<generation>.json` and its SHA-256.
+   The `generation-supervisor-diagnostic-follow-v1` request pins the campaign,
+   epoch, controller generation, boot, PID, start ticks, executable hash, bound
+   config, runtime hash, ticket, original operation and drain, diagnostic
+   operation, drain and result hash. It requires `retry_authorized=false`.
+   An active neighbor, pending status, changed release, live capture, missing
+   failure proof or mismatched controller blocks the handoff.
+3. After approval, drain that same controller with `control drain`. Confirm
+   a clean shutdown and prevent automatic restart of the diagnostic service.
+   A listener stays resident after drain and needs a graceful stop. Keep the
+   same boot and avoid any intervening writer generation.
+4. Start the replacement once with the approved request digest.
+
+```sh
+generation-supervisor --state "$STATE" run --headless --listen --campaign "$UUID" \
+  --follow --accept-diagnostic-handoff "$HANDOFF_SHA"
+```
+
+The new writer checks the stopped controller, leases, retained evidence and
+release before consuming the request in a single SQLite transaction. It
+clears the completed drain flag and stays paused. Inspect the resulting
+status before any separately authorized action. For later restarts use
+`--follow` without the one-time argument. Until E1000 lands, binding stays
+limited to that epoch. A different reviewed runtime still requires the
+ordinary repair approval.
+
 #### First restore observation after local repair expires
 
 A stopped singleton may have missed its initial three-hour window. The normal ticket stays expired. For an independently authorized private observation, first confirm the original attempt is untouched, the controller owns no active work, and the campaign has no pause or drain request. This path accepts only a first pre-slot Warm up SIGABRT with an unknown cause, a verified acquisition, the original local artifacts and no previous diagnostic, transfer or replacement. Keep the original controller running while reviewing the read-only proposal.

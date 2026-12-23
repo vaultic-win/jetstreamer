@@ -745,6 +745,7 @@ fn reviewed(db: &State, c: &Config) -> Result<Release> {
         "interrupted restore handback, finish the reviewed binding first"
     );
     let active = c.validate(db)?;
+    diagnostic::follow::check_release(db, c, &active)?;
     if let Some(reviewed) = get::<String>(&db.conn, "approved_runtime")? {
         ensure!(
             reviewed == c.runtime_hash(&active)?,

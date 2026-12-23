@@ -41,6 +41,7 @@ mod staged;
 use staged::regenerate;
 mod stream;
 mod takeover;
+pub use diagnostic::follow::{open_follow_state, prepare_diagnostic_handoff};
 pub use diagnostic::{
     approve_restore, check_diagnostic_ticket, check_restore_request, inspect_restore, plan_restore,
 };
@@ -3435,7 +3436,8 @@ fn process_requests(db: &State, live: bool, between_batches: bool) -> Result<boo
 
 // A writer can be importing, inspecting or running a one-shot check. Only a
 // running control loop should advertise that it will process commands.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct Controller {
     generation: i64,
     boot: String,
@@ -3700,6 +3702,16 @@ pub struct Options {
     pub resume: bool,
 }
 pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
+    if diagnostic::follow::restricted(db)? {
+        ensure!(
+            options.follow
+                && options.recovery.is_none()
+                && options.target.is_none()
+                && options.probe_idle_restore.is_none()
+                && options.live_plan.is_none(),
+            "diagnostic handoff requires a historical follow controller"
+        );
+    }
     ensure!(
         !options.diagnostic_replays
             || (options.recovery.as_ref().is_some_and(|r| r.repair_lanes)
