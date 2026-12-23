@@ -1116,6 +1116,33 @@ fn disk_floor_reached(order: &Order) -> Result<bool> {
     Ok(fs2::available_space(order.plan.output_dir())? <= order.disk_floor)
 }
 
+const RESTORE_STOP: &str = "Private restore probe stopped after post-snapshot applied entry";
+
+/// Recheck the guardian's final trace. The live stop reason alone is insufficient.
+pub(crate) fn observed_restore(order: &Order, r: &ResultFile) -> Result<(u64, u64)> {
+    let bootstrap = order.restore_boundary().context("not a restore probe")?;
+    let failure: Failure = serde_json::from_value(checked_failure(r, order)?)?;
+    let trace = failure.trace.context("missing applied trace")?;
+    ensure!(
+        r.error.as_deref() == Some(RESTORE_STOP)
+            && r.spec_sha256 == order.digest()?
+            && r.exit.is_none()
+            && failure.signal == Some(libc::SIGKILL)
+            && failure.execution_mismatch.is_none()
+            && failure.resources.memory_oom_events == Some(0)
+            && failure.resources.memory_oom_kill_events == Some(0)
+            && failure.resources.pids_max_events == Some(0)
+            && (order.issued..=r.observed).contains(&trace.received_at),
+        "missing or conflicting restore stop evidence"
+    );
+    Ok((
+        bootstrap,
+        trace
+            .applied_after(order, bootstrap)
+            .context("no post-snapshot applied entry")?,
+    ))
+}
+
 fn replay_failure(
     id: Uuid,
     spec_sha256: &str,
@@ -1614,8 +1641,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
                 stopped(rf, &p, Ok(status));
                 // Leave the ordinary non-success result and physical-drain
                 // requirements intact. This does not certify a slot or Bank.
-                rf.error =
-                    Some("Private restore probe stopped after post-snapshot applied entry".into());
+                rf.error = Some(RESTORE_STOP.into());
                 return Ok(());
             }
             break status;

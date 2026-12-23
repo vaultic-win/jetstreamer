@@ -82,6 +82,17 @@ impl Scope {
 }
 
 impl Trace {
+    pub(super) fn applied_after(&self, order: &Order, bootstrap: u64) -> Option<u64> {
+        let slot = self.last.applied?.slot;
+        (self.valid(order)
+            && !self.stderr_fallback
+            && self.last.stage != Stage::Failure
+            && self.last.epoch == order.plan.epoch
+            && slot > bootstrap
+            && slot < order.plan.epoch.checked_mul(crate::planner::SLOTS)?)
+        .then_some(slot)
+    }
+
     pub(super) fn valid(&self, order: &Order) -> bool {
         let scope = Scope::new(order);
         order.action.is_replay()
@@ -117,15 +128,9 @@ impl Receiver {
     }
 
     pub(super) fn restored(&self, order: &Order, bootstrap: u64) -> bool {
-        self.report(order).is_some_and(|t| {
-            t.valid(order)
-                && !t.stderr_fallback
-                && t.last.stage != Stage::Failure
-                && t.last.epoch == order.plan.epoch
-                && t.last.applied.is_some_and(|e| {
-                    e.slot > bootstrap && e.slot < order.plan.epoch * crate::planner::SLOTS
-                })
-        })
+        self.report(order)
+            .and_then(|t| t.applied_after(order, bootstrap))
+            .is_some()
     }
 
     pub(super) fn latest(&self) -> Option<Frame> {
@@ -440,6 +445,71 @@ mod tests {
         assert!(order.check_diagnostic_limits().is_err());
         order.action = Action::Replay;
         assert!(order.restore_boundary().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn restore_stop_needs_matching_final_trace_and_unambiguous_exit() -> Result<()> {
+        let (root, mut order) = diagnostic_order()?;
+        order.plan.epoch = 1000;
+        order.plan.snapshot.name = "snapshot-431981560-proof.tar.zst".into();
+        order.system_scope = Some(Default::default());
+        order.runtime = 604800;
+        if let Action::DiagnosticReplay {
+            stop_after_restore,
+            stall_timeout_secs,
+            ..
+        } = &mut order.action
+        {
+            *stop_after_restore = true;
+            *stall_timeout_secs = Some(stall::SECONDS);
+        }
+        let (mut r, p) = stopped_fixture(&order)?;
+        let mut f = frame(1, Stage::Execute);
+        f.epoch = 1000;
+        f.current.as_mut().unwrap().slot = 431981562;
+        f.applied.as_mut().unwrap().slot = 431981561;
+        f.counts.latest_slot = 431981562;
+        let counters = telemetry::Counters::new(&order.action);
+        counters
+            .lock()
+            .unwrap()
+            .trace
+            .observe(Scope::new(&order), &serde_json::to_vec(&f)?);
+        fs::write(root.path().join("memory.events"), "oom 0\noom_kill 0\n")?;
+        fs::write(root.path().join("pids.events"), "max 0\n")?;
+        remember_failure(
+            &order,
+            &mut r,
+            root.path(),
+            &p,
+            &counters,
+            Some(libc::SIGKILL),
+        );
+        r.observed = now();
+        r.error = Some(RESTORE_STOP.into());
+        assert_eq!(observed_restore(&order, &r)?, (431981560, 431981561));
+        let pristine = json!(r);
+        for (path, value) in [
+            ("/error", json!("different guard stop")),
+            ("/safe", json!(true)),
+            ("/observed", json!(0)),
+            ("/replay_failure/signal", json!(libc::SIGABRT)),
+            ("/replay_failure/trace/last/applied/slot", json!(431981560)),
+            ("/replay_failure/trace/last/applied", Value::Null),
+            ("/replay_failure/trace/stderr_fallback", json!(true)),
+            ("/replay_failure/resources/memory_oom_kill_events", json!(1)),
+            ("/replay_failure/resources/pids_max_events", Value::Null),
+        ] {
+            let mut changed = pristine.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(
+                observed_restore(&order, &serde_json::from_value(changed)?).is_err(),
+                "{path}"
+            );
+        }
+        order.memory += 1;
+        assert!(observed_restore(&order, &r).is_err());
         Ok(())
     }
 

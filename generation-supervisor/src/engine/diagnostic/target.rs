@@ -2,7 +2,7 @@
 //! production dispatch, or general storage authority comes with a ticket.
 use super::*;
 
-fn single_epoch(cfg: &Config, release: &Release) -> Result<u64> {
+pub(super) fn single_epoch(cfg: &Config, release: &Release) -> Result<u64> {
     let n = *cfg
         .assigned
         .first()

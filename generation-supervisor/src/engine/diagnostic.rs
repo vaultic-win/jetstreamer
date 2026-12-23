@@ -1,6 +1,6 @@
 //! A diagnostic is a child of the failed attempt, never a new production
-//! attempt. It uses the normal effect fence, scope and physical drain. Only
-//! the repair thread gets its evidence. Only its disposable workspace can be reaped.
+//! attempt. It uses the normal effect fence, scope and physical drain. The repair
+//! thread and the read-only restore check can inspect its evidence. Only its disposable workspace can be reaped.
 use super::*;
 use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
@@ -8,8 +8,11 @@ mod capture;
 pub(crate) mod cleanup;
 mod inputs;
 mod legacy;
+mod replacement;
+mod review;
 mod target;
 pub(crate) use inputs::comparison;
+pub use review::inspect_restore;
 pub(super) use target::admit_ticket;
 pub use target::check_diagnostic_ticket;
 

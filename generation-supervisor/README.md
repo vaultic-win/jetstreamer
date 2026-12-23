@@ -221,6 +221,14 @@ For a restore-only investigation, add `--stop-after-restore` to the run command.
 
 Expect the deliberate stop to produce a non-success diagnostic with SIGKILL. Review the stop reason, the applied trace and the physical drain together. This observation establishes neither a rooted slot nor a verified archive. It cannot authorize a production retry.
 
+Once the guardian and scope have drained, check the retained evidence from the same boot with the original binding. This command reads the current repair ticket, both orders and their drain receipts. It checks the recorded snapshot custody and the applied trace. It can run after the three-hour admission window closes.
+
+```sh
+generation-supervisor --state "$STATE" inspect-restore --config "$CONFIG" --sha256 "$SHA" --ticket "$TICKET"
+```
+
+To also check proposed inputs, add `--replacement "$NEXT_CONFIG" --replacement-sha256 "$NEXT_SHA"`. Use a new per-epoch Agave executable and source revision under the same release authority. Keep the same versioned snapshot. Acquire it normally from GCS or provide an independent staged copy pinned to the next attempt. The command checks the handoff metadata. Acquisition still has to verify the full file. Inspection leaves the binding, ticket and artifacts untouched and always reports `retry_authorized=false`.
+
 The controller respects pause and drain. Confirm sole ownership before any authorized resume. It checks live inventory, status, placement and release coverage again. It may reserve one private replay and reconcile ordinary status. It cannot dispatch production work, start repair agents, take over orphan statuses, publish an archive or run storage maintenance. It stays in this mode after the run. Check the diagnostic result and physical drain, then pause before switching controllers. An interrupted reservation must be reconciled by the controller with its existing operation ID. Reissuing the ticket cannot launch a second diagnostic. A passing private diagnostic confers no production retry authority.
 
 When both orders match the same repair ticket and attempt, the repair thread can compare the selected parent, worker and guardian digests and the memory limits in the orders. It compares snapshot SHA-256 and length from the drained acquisition receipt and the diagnostic order. Missing or invalid snapshot evidence leaves the comparison unknown. Matching inputs alone cannot establish the cause of a failure or authorize a retry.
