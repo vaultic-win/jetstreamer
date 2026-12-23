@@ -327,6 +327,9 @@ enum Cmd {
         /// Admit only the first private reproduction of this exact Agave repair ticket.
         #[arg(long, requires_all=["campaign","execute"], conflicts_with_all=["once","follow","range","recover","resume","offload","live_plan"])]
         diagnose_ticket: Option<String>,
+        /// Stop the private diagnostic after observing post-snapshot applied work.
+        #[arg(long, requires = "diagnose_ticket")]
+        stop_after_restore: bool,
         /// Exact source commit to analyze.
         #[arg(long, requires = "recover")]
         revision: Option<String>,
@@ -957,6 +960,7 @@ fn main() -> Result<()> {
             repair_lanes,
             diagnostic_replays,
             diagnose_ticket,
+            stop_after_restore,
             revision,
             codex,
             probe_gcs,
@@ -1045,6 +1049,7 @@ fn main() -> Result<()> {
                 }),
                 daemon: listen,
                 diagnostic_replays,
+                stop_after_restore,
                 target,
                 follow,
                 recovery,
@@ -1500,6 +1505,8 @@ mod commands {
             "--diagnose-ticket",
             "ticket",
         ];
+        assert!(Cli::try_parse_from(["gs", "run", "--follow", "--stop-after-restore"]).is_err());
+        assert!(Cli::try_parse_from(args.iter().chain(["--stop-after-restore"].iter())).is_ok());
         assert!(Cli::try_parse_from(args).is_ok());
         for start in [2, 4, 6] {
             let mut broken = args.to_vec();

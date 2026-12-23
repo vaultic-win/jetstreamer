@@ -724,6 +724,7 @@ mod tests {
             Action::DiagnosticReplay {
                 snapshot: Box::new(snapshot),
                 stall_timeout_secs: None,
+                stop_after_restore: false,
             }
         } else {
             plan.root = db.dir.join(format!("attempts/{N}-1"));

@@ -217,6 +217,10 @@ After stopping the former controller and confirming its service cannot restart, 
 generation-supervisor --state "$STATE" run --headless --listen --campaign "$UUID" --execute "$CONFIG" --sha256 "$SHA" --diagnose-ticket "$TICKET"
 ```
 
+For a restore-only investigation, add `--stop-after-restore` to the run command. The guardian checks the private replay’s identity and stops its process group when the node reports an applied entry between the snapshot and the target epoch. File growth, an input cursor and stderr alone cannot trigger this stop. The seven-day maximum and the 30-minute inactivity guard still apply on a standard Agave lane.
+
+Expect the deliberate stop to produce a non-success diagnostic with SIGKILL. Review the stop reason, the applied trace and the physical drain together. This observation establishes neither a rooted slot nor a verified archive. It cannot authorize a production retry.
+
 The controller respects pause and drain. Confirm sole ownership before any authorized resume. It checks live inventory, status, placement and release coverage again. It may reserve one private replay and reconcile ordinary status. It cannot dispatch production work, start repair agents, take over orphan statuses, publish an archive or run storage maintenance. It stays in this mode after the run. Check the diagnostic result and physical drain, then pause before switching controllers. An interrupted reservation must be reconciled by the controller with its existing operation ID. Reissuing the ticket cannot launch a second diagnostic. A passing private diagnostic confers no production retry authority.
 
 When both orders match the same repair ticket and attempt, the repair thread can compare the selected parent, worker and guardian digests and the memory limits in the orders. It compares snapshot SHA-256 and length from the drained acquisition receipt and the diagnostic order. Missing or invalid snapshot evidence leaves the comparison unknown. Matching inputs alone cannot establish the cause of a failure or authorize a retry.

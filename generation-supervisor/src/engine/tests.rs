@@ -1630,6 +1630,7 @@ fn replay_inputs_compare_checked_acquisition_and_isolated_order() -> Result<()> 
     order.action = Action::DiagnosticReplay {
         snapshot: Box::new(file.clone()),
         stall_timeout_secs: None,
+        stop_after_restore: false,
     };
     order.memory += 1;
     put(&db.conn, "pause", &false)?;

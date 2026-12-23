@@ -58,6 +58,10 @@ pub enum Action {
         /// Omitted on historical orders, whose runtime is a fixed limit.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stall_timeout_secs: Option<u64>,
+        /// Private, non-promotable observation only. Bind it to the order
+        /// digest and omit it on all existing and ordinary diagnostics.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stop_after_restore: bool,
     },
 }
 impl Action {
@@ -475,7 +479,46 @@ impl Order {
         }
     }
 
+    fn restore_boundary(&self) -> Option<u64> {
+        if !matches!(
+            self.action,
+            Action::DiagnosticReplay {
+                stop_after_restore: true,
+                ..
+            }
+        ) || !self.scoped_agave()
+            || self.trace_sender.is_some()
+            || self.plan.storage.is_some()
+            || self.stall_timeout() != Some(stall::SECONDS)
+            || self.runtime == 0
+        {
+            return None;
+        }
+        let path = self.plan.snapshot_path();
+        let slot = path
+            .file_name()?
+            .to_str()?
+            .strip_prefix("snapshot-")?
+            .split_once('-')?
+            .0
+            .parse()
+            .ok()?;
+        (slot < self.plan.epoch.checked_mul(crate::planner::SLOTS)?).then_some(slot)
+    }
+
     pub(crate) fn check_diagnostic_limits(&self) -> Result<()> {
+        if matches!(
+            self.action,
+            Action::DiagnosticReplay {
+                stop_after_restore: true,
+                ..
+            }
+        ) {
+            ensure!(
+                self.restore_boundary().is_some(),
+                "invalid private restore probe"
+            );
+        }
         if let Action::DiagnosticReplay { snapshot, .. } = &self.action {
             let source = snapshot.path.parent().context("missing snapshot parent")?;
             let valid = match self.stall_timeout() {
@@ -1454,6 +1497,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             }
         };
     let diagnostic = matches!(order.action, Action::DiagnosticReplay { .. });
+    let restore_boundary = order.restore_boundary();
     let begin = if diagnostic || order.system_scope.is_some() {
         started
     } else {
@@ -1548,6 +1592,33 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         }
         if let Some(s) = child.try_wait()? {
             break s;
+        }
+        // A restore probe can stop only an unreaped, identified private
+        // replay. The input cursor and cache growth do not prove execution.
+        if let Some(bootstrap) = restore_boundary
+            && counters
+                .lock()
+                .is_ok_and(|c| c.trace.restored(order, bootstrap))
+            && is_live(owner)
+            && p.live_child(owner).unwrap_or(false)
+        {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            kill(pid);
+            let status = child.wait()?;
+            if let Some(h) = sampler.take() {
+                let _ = h.join();
+            }
+            if std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGKILL) {
+                stopped(rf, &p, Ok(status));
+                // Leave the ordinary non-success result and physical-drain
+                // requirements intact. This does not certify a slot or Bank.
+                rf.error =
+                    Some("Private restore probe stopped after post-snapshot applied entry".into());
+                return Ok(());
+            }
+            break status;
         }
         if let Some(group) = &group {
             // Don't block the socket or stderr readers on filesystem I/O.
@@ -1845,6 +1916,7 @@ mod tests {
                 action: Action::DiagnosticReplay {
                     snapshot: Box::new(proof),
                     stall_timeout_secs: None,
+                    stop_after_restore: false,
                 },
                 node: "fixture".into(),
                 boot: "boot".into(),
