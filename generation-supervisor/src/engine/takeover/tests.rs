@@ -740,6 +740,83 @@ fn regeneration_rechecks_original_status_and_refuses_conflicts() -> Result<()> {
 }
 
 #[test]
+fn markerless_delivery_requires_an_explicit_handoff_even_without_status() -> Result<()> {
+    let (f, _) = regeneration()?;
+    let mut row = f.row.clone();
+    row.status = None;
+    let hash = row.pair.archive.as_ref().unwrap().metadata["sha256"].clone();
+    for n in [staged::N, staged::N + 1] {
+        row.pair.epoch = n;
+        let mut e = Epoch::new(n, now());
+        e.attempt = 1;
+        e.phase = Phase::LocalChecks;
+        e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
+        for digest in [&hash, &sha("other")] {
+            assert_eq!(
+                regenerate::delivery(&f.db, &e, &row, false, false, digest)?,
+                None
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn regeneration_waits_for_capacity_only_while_the_exact_target_is_unchanged() -> Result<()> {
+    let n = staged::N;
+    let (f, cfg) = regeneration()?;
+    let remote = RefCell::new(f.row.clone());
+    assert!(f.scope().reconcile(
+        &f.db.epoch(n)?,
+        &f.row,
+        || Ok(remote.borrow().clone()),
+        |_| {
+            remote.borrow_mut().status = None;
+            Ok(())
+        },
+    )?);
+    assert!(enroll(&f.db, &cfg, &f.release)?);
+    let f = f.restart()?;
+    let planned = f.db.epoch(n)?;
+    assert_eq!(planned.phase, Phase::Planned);
+    assert_eq!(planned.archive_bytes, 0);
+    assert!(regenerate::authorized(
+        &f.db, &planned, &cfg, &f.release, 180
+    )?);
+    let row = remote.into_inner();
+    let mut waiting = planned.clone();
+    regenerate::check_waiting(&f.db.conn, &mut waiting, &row)?;
+    assert_eq!(waiting, planned);
+    let mut missing = row.clone();
+    missing.pair.archive = None;
+    let mut changed = row.clone();
+    changed.pair.archive.as_mut().unwrap().etag = "changed".into();
+    let mut ready = row.clone();
+    ready.pair.checksum = Some(r2::Object {
+        etag: "marker".into(),
+        version: None,
+        bytes: r2::checksum_bytes(n, &row.pair.archive.as_ref().unwrap().metadata["sha256"])?,
+    });
+    assert_eq!(ready.pair.classify()?.state, r2::InventoryState::ReadyPair);
+    for drift in [missing, changed, ready, f.row.clone()] {
+        put(&f.db.conn, "inventory", &[&drift])?;
+        assert!(regenerate::authorized(&f.db, &planned, &cfg, &f.release, 180).is_err());
+        for phase in [Phase::Reconcile, Phase::Planned] {
+            let mut e = planned.clone();
+            e.phase = phase;
+            e.inventory = serde_json::to_value(drift.pair.classify()?.state)?
+                .as_str()
+                .unwrap()
+                .into();
+            regenerate::check_waiting(&f.db.conn, &mut e, &drift)?;
+            assert!(e.held && !e.delivery_complete());
+            assert_eq!(e.phase, Phase::Attention);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn regeneration_restarts_after_lost_status_readback_then_allocates_a_fresh_attempt() -> Result<()> {
     let n = staged::N;
     let (f, cfg) = regeneration()?;
@@ -807,25 +884,50 @@ fn regeneration_restarts_after_lost_status_readback_then_allocates_a_fresh_attem
     assert_eq!(fresh.artifacts.iter().collect::<BTreeSet<_>>().len(), 3);
     fresh.phase = Phase::LocalChecks;
     let mut current = remote.into_inner();
-    assert!(regenerate::delivery(&f.db, &fresh, &current, false, false)?);
+    let head = current.pair.archive.as_ref().unwrap();
+    let digest = head.metadata["sha256"].clone();
+    let reuse = r2::ArchiveOnlyRecovery::ReuseRemote {
+        etag: head.etag.clone(),
+    };
+    let recover = |e: &Epoch, row: &r2::Observation, hash: &str| {
+        regenerate::delivery(&f.db, e, row, false, false, hash)
+    };
+    assert_eq!(recover(&fresh, &current, &digest)?, Some(reuse.clone()));
+    assert_eq!(
+        recover(&fresh, &current, &sha("new output"))?,
+        Some(r2::ArchiveOnlyRecovery::OverwriteRemote {
+            pin: r2::ArchiveReplacement {
+                etag: head.etag.clone(),
+                length: head.length,
+                sha256: digest.clone()
+            }
+        })
+    );
+    let mut active = fresh.clone();
+    active.operation = Some(Uuid::new_v4());
+    assert!(recover(&active, &current, &digest).is_err());
+    active.operation = None;
+    active.owner = e.owner.clone();
+    assert!(recover(&active, &current, &digest).is_err());
+    let mut changed = current.clone();
+    changed.pair.archive.as_mut().unwrap().etag = "other".into();
+    assert!(recover(&fresh, &changed, &digest).is_err());
     let mut managed = r2::managed_replay_status(&f.db, fresh)?;
     let local = managed.status.as_ref().unwrap();
     current.status = Some(serde_json::from_value(local["owned"]["object"].clone())?);
-    assert!(regenerate::delivery(
-        &f.db, &managed, &current, false, false
-    )?);
+    assert_eq!(recover(&managed, &current, &digest)?, Some(reuse));
     let mut forged = managed.clone();
     forged.status.as_mut().unwrap()["origin_attempt"] = json!(2);
-    assert!(regenerate::delivery(&f.db, &forged, &current, false, false).is_err());
+    assert!(recover(&forged, &current, &digest).is_err());
     current.status.as_mut().unwrap().etag = "other".into();
-    assert!(regenerate::delivery(&f.db, &managed, &current, false, false).is_err());
+    assert!(recover(&managed, &current, &digest).is_err());
     current.status = Some(serde_json::from_value(local["owned"]["object"].clone())?);
     let operation = local["operation_id"].as_str().unwrap();
     fs::write(
         f.db.dir.join("ops").join(operation).join("drain.json"),
         b"{}",
     )?;
-    assert!(regenerate::delivery(&f.db, &managed, &current, false, false).is_err());
+    assert!(recover(&managed, &current, &digest).is_err());
     let id = managed.artifacts[2];
     managed.phase = Phase::Landed;
     managed.landed = Some(now());

@@ -661,6 +661,7 @@ fn refresh(db: &State, cfg: &Config, live: &r2::LiveR2, sudo: bool) -> Result<i6
             .to_owned();
         let prior = e.clone();
         e.inventory = s;
+        regenerate::check_waiting(&db.conn, &mut e, o)?;
         if prior.delivery_complete()
             && prior.phase != Phase::Landed
             && let Some(old) = last_pairs.iter().find(|x| x.pair.epoch == e.epoch)
@@ -1207,22 +1208,13 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
                 owned |= created;
                 committed |= marker;
             }
-            let regenerated = regenerate::delivery(db, e, &status, owned, committed)?;
+            let recovery = regenerate::delivery(db, e, &status, owned, committed, &a.sha256)?;
             let mut replace_archive = None;
             let mut staged_etag = None;
             let verify = match row.state {
                 Missing if !owned && !committed => false,
                 ArchiveOnly if !owned && !committed => {
-                    let eligible = e.owner.is_none()
-                        && e.operation.is_none()
-                        && (regenerated || (e.status.is_none() && status.status.is_none()))
-                        && !e.imported
-                        && !e.held
-                        && !handoff::reserved(db, n)?
-                        && !status_pending(&db.conn, n)?
-                        && repair::pending_retry(&db.conn, n)?.is_none()
-                        && !stream::claimed(db, e)?;
-                    match r2::archive_only_recovery(&row, &a.sha256, eligible)? {
+                    match recovery.context("no handoff for existing markerless archive")? {
                         r2::ArchiveOnlyRecovery::ReuseRemote { etag } => {
                             staged_etag = Some(etag);
                         }

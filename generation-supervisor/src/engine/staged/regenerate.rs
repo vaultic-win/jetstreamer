@@ -209,6 +209,9 @@ pub(in crate::engine) fn consume(
     next.status = None;
     next.imported = false;
     next.held = false;
+    // The planner treats a nonzero length as an already produced archive.
+    // Reserve for a new output independently of the retained legacy copy.
+    next.archive_bytes = 0;
     next.sample = Sample::default();
     next.transition(
         Phase::Reconcile,
@@ -254,6 +257,33 @@ pub(in crate::engine) fn expected(c: &Connection, row: &r2::Observation) -> Resu
     }))
 }
 
+// A grant can wait across inventory cuts. An unexpected marker must not
+// promote that row to ReadyPair or silently cancel the required fresh replay.
+pub(in crate::engine) fn check_waiting(
+    c: &Connection,
+    e: &mut Epoch,
+    row: &r2::Observation,
+) -> Result<()> {
+    if e.epoch == N
+        && !e.held
+        && !e.imported
+        && e.operation.is_none()
+        && e.owner.is_none()
+        && e.attempt == 0
+        && e.artifacts.is_empty()
+        && matches!(e.phase, Phase::Reconcile | Phase::Planned)
+        && issued(c, N)?
+        && (e.status.is_some() || row.status.is_some() || !expected(c, row)?)
+    {
+        e.held = true;
+        e.transition(
+            Phase::Attention,
+            "E256 archive or status changed while awaiting fresh replay",
+        )?;
+    }
+    Ok(())
+}
+
 // Check the durable handoff again on re-enrollment and for each new order.
 // A replacement binding cannot silently inherit the old permission.
 pub(in crate::engine) fn authorized(
@@ -294,6 +324,7 @@ pub(in crate::engine) fn authorized(
             .context("missing E256 observation")?;
         ensure!(
             e.inventory == "archive-only"
+                && (e.attempt != 0 || (row.status.is_none() && e.status.is_none()))
                 && row.pair == grant.before.pair
                 && row.destination == grant.before.destination,
             "regeneration target changed before E256 replay"
@@ -312,9 +343,12 @@ pub(in crate::engine) fn delivery(
     row: &r2::Observation,
     owned: bool,
     committed: bool,
-) -> Result<bool> {
+    sha256: &str,
+) -> Result<Option<r2::ArchiveOnlyRecovery>> {
     let Some(claim) = claim(&db.conn, e.epoch)? else {
-        return Ok(false);
+        // No status is not evidence of ownership. Only a recorded handoff
+        // can supply a recovery plan for an otherwise unowned archive.
+        return Ok(None);
     };
     ensure!(
         e.attempt > 0
@@ -342,5 +376,16 @@ pub(in crate::engine) fn delivery(
         }
         _ => bail!("unexpected E256 replay status presence"),
     }
-    Ok(true)
+    if owned || committed {
+        return Ok(None);
+    }
+    let eligible = e.owner.is_none()
+        && e.operation.is_none()
+        && !e.imported
+        && !e.held
+        && !handoff::reserved(db, e.epoch)?
+        && !status_pending(&db.conn, e.epoch)?
+        && repair::pending_retry(&db.conn, e.epoch)?.is_none()
+        && !stream::claimed(db, e)?;
+    r2::archive_only_recovery(&row.pair.classify()?, sha256, eligible).map(Some)
 }
