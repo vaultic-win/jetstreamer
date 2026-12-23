@@ -385,6 +385,8 @@ mod historical_replay;
 mod horizon;
 mod live_rooted;
 mod plugin;
+#[cfg(target_os = "linux")]
+mod snapshot_fds;
 
 const RIPGET_LOG_INTERVAL_SECS: u64 = 5;
 const SNAPSHOT_UNPACK_LOG_INTERVAL_SECS: u64 = 5;
@@ -8602,6 +8604,8 @@ fn account_run_paths_from_snapshot(bank_snapshot_dir: &Path) -> Result<Vec<PathB
             hardlinks_dir.display()
         ));
     }
+    #[cfg(target_os = "linux")]
+    snapshot_fds::check_farm(&hardlinks_dir)?;
     Ok(run_paths)
 }
 
@@ -9068,6 +9072,8 @@ fn load_bank_from_snapshot(
     ledger_dir: &Path,
     accounts_update_notifier: Option<AccountsUpdateNotifier>,
 ) -> Result<Bank, String> {
+    #[cfg(target_os = "linux")]
+    snapshot_fds::prepare(0)?;
     let bank_snapshots_dir = ledger_dir.join(BANK_SNAPSHOTS_DIR);
     let mut bank_snapshot = snapshot_utils::get_highest_bank_snapshot(&bank_snapshots_dir);
     if bank_snapshot.is_none() {
@@ -9131,6 +9137,8 @@ fn load_bank_from_snapshot_archive(
     snapshot_archive: &Path,
     accounts_update_notifier: Option<AccountsUpdateNotifier>,
 ) -> Result<Bank, String> {
+    #[cfg(target_os = "linux")]
+    snapshot_fds::prepare(0)?;
     let full_snapshot = FullSnapshotArchiveInfo::new_from_path(snapshot_archive.to_path_buf())
         .map_err(|err| format!("failed to parse snapshot archive: {err}"))?;
     let genesis_config = open_genesis_config(ledger_dir, MAX_GENESIS_ARCHIVE_UNPACKED_SIZE)
