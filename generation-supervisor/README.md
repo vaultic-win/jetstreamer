@@ -278,8 +278,11 @@ generation-supervisor --state "$STATE" run --headless --listen --campaign "$UUID
 
 The new writer checks the stopped controller, leases, retained evidence and
 release before consuming the request in a single SQLite transaction. It
-clears the completed drain flag and stays paused. Inspect the resulting
-status before any separately authorized action. For later restarts use
+preserves the failed diagnostic and its receipts, retires the failed attempt's
+scratch artifacts, and moves E1000 from `Repair` to `Reconcile` for a fresh
+attempt. It does not create restore evidence or mark the failed restore
+successful. The campaign stays paused, so inspect the resulting status and
+resume only after the replacement release is present. For later restarts use
 `--follow` without the one-time argument. Until E1000 lands, binding stays
 limited to that epoch. A different reviewed runtime still requires the
 ordinary repair approval.

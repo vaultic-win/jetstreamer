@@ -283,8 +283,26 @@ fn consume(db: &State, approved: &r2::Bound, doc: &Request) -> Result<()> {
         // The usual reviewed restore route can later replace this pin only
         // after it has independently established all of its own evidence.
         put(c, "approved_runtime", &doc.runtime_sha256)?;
-        // A non-daemon follow would otherwise immediately exit. Pause remains
-        // set and the Repair ticket and every original receipt remain intact.
+        // Move the failed diagnostic to the ordinary fresh-replay queue. This
+        // does not approve the failed restore or create restore evidence. The
+        // original ticket and receipts remain immutable, while the failed
+        // attempt's scratch artifacts are retired before a new allocation.
+        let mut epoch = db.epoch(N)?;
+        retain_failed(
+            c,
+            &mut epoch,
+            "explicit fresh replay after failed diagnostic",
+        )?;
+        epoch.transition(
+            Phase::ValidateFix,
+            "Explicit fresh replay after failed diagnostic handoff",
+        )?;
+        record(c, &mut epoch, "diagnostic_handoff_validate")?;
+        epoch.transition(
+            Phase::Reconcile,
+            "Fresh E1000 replay queued; failed diagnostic retained",
+        )?;
+        record(c, &mut epoch, "diagnostic_handoff_reconcile")?;
         put(c, "drain", &false)?;
         event(c, Some(N), "diagnostic_follow_consumed", &hash)
     })
@@ -486,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn accepted_follow_request_is_once_only_and_preserves_repair() -> Result<()> {
+    fn accepted_follow_request_is_once_only_and_queues_fresh_replay() -> Result<()> {
         let (_t, db, mut doc, pin) = fixture()?;
         let e = db.epoch(N)?;
         put(
@@ -501,7 +519,10 @@ mod tests {
         assert_eq!(get::<String>(&db.conn, KEY)?, None);
         consume(&db, &pin, &doc)?;
         assert!(db.paused()? && restricted(&db)?);
-        assert_eq!(db.epoch(N)?, e);
+        let after = db.epoch(N)?;
+        assert_eq!(after.phase, Phase::Reconcile);
+        assert_eq!(after.attempt, e.attempt);
+        assert!(after.artifacts.is_empty());
         assert_eq!(
             get::<Value>(&db.conn, &key(N, e.attempt))?.unwrap()["receipt"],
             doc.diagnostic_drain
