@@ -328,6 +328,20 @@ mod tests {
 
     const SLOT: u64 = 483_198_270;
 
+    #[test]
+    fn other_epoch_boundaries_skip_historical_compatibility() -> Result<()> {
+        // These paths deliberately do not exist. An unrelated bootstrap must
+        // reach its ordinary loader without a new manifest or format check.
+        for epoch in 0..=1100 {
+            for slot in [epoch * SLOTS, (epoch + 1) * SLOTS - 1] {
+                let name = format!("snapshot-{slot}-{ACCOUNTS_HASH}.tar.zst");
+                let archive = FullSnapshotArchiveInfo::new_from_path(name.into())?;
+                assert!(!historical_restore(&archive, false, true)?);
+            }
+        }
+        Ok(())
+    }
+
     fn manifest(epoch: u64, storage: bool) -> Vec<u8> {
         manifest_at(SLOT, epoch, storage, |_| {})
     }

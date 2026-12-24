@@ -13,6 +13,8 @@ use solana_runtime::{
 };
 use std::{fs::File, io::Cursor, sync::Arc};
 
+const LAST_SLOT: u64 = 2 * SLOTS - 1;
+
 fn rewrite_bank(
     info: &FullSnapshotArchiveInfo,
     dir: &Path,
@@ -78,7 +80,7 @@ fn full_archive_restores_rooted_bank_and_rejects_inconsistent_fields() -> Result
     config.epoch_schedule.leader_schedule_slot_offset = SLOTS;
     let genesis = Bank::new_for_tests(&config);
     genesis.fill_bank_with_ticks_for_tests();
-    let bank = Bank::warp_from_parent(Arc::new(genesis), &leader, SLOTS + 1);
+    let bank = Bank::warp_from_parent(Arc::new(genesis), &leader, LAST_SLOT);
     assert_eq!(bank.epoch(), 1);
     let archive = bank_to_full_snapshot_archive(
         dir.path(),
@@ -121,7 +123,39 @@ fn full_archive_restores_rooted_bank_and_rejects_inconsistent_fields() -> Result
     assert_eq!(restored.get_snapshot_hash(), bank.get_snapshot_hash());
     assert_eq!(restored.hash(), bank.hash());
     assert_eq!(restored.ancestors.keys(), vec![new.slot()]);
-    drop(restored);
+    // The serialized stakes epoch is distinct from the retired Bank epoch.
+    // Exercise stake history and rewards on the first slot after a restore.
+    // fill_bank_with_ticks_for_tests generates different hashes on each call.
+    let next = solana_hash::Hash::new_unique();
+    let cross = |parent: Bank| {
+        let child = Bank::new_from_parent(Arc::new(parent), &leader, LAST_SLOT + 1);
+        for _ in 0..config.ticks_per_slot {
+            child.register_tick_for_test(&next);
+        }
+        assert!(child.is_complete());
+        assert_eq!(child.last_blockhash(), next);
+        child.freeze();
+        child
+    };
+    let legacy_child = cross(load(&archive, None)?);
+    let restored_child = cross(restored);
+    assert_eq!(restored_child.epoch(), 2);
+    assert_eq!(restored_child.hash(), legacy_child.hash());
+    assert_eq!(restored_child.clock(), legacy_child.clock());
+    assert_eq!(
+        restored_child.rent_collector(),
+        legacy_child.rent_collector()
+    );
+    assert_eq!(
+        restored_child.capitalization(),
+        legacy_child.capitalization()
+    );
+    for epoch in [2, 3] {
+        assert_eq!(
+            restored_child.epoch_stakes(epoch).unwrap().total_stake(),
+            legacy_child.epoch_stakes(epoch).unwrap().total_stake()
+        );
+    }
 
     // Run the actual hardlink farm and directory loader in its own process.
     // The loader may raise the soft descriptor limit. The fixture is a
@@ -258,7 +292,7 @@ fn directory_loader_child() -> Result<()> {
     let path = std::env::var("SYNTHETIC_FULL_ARCHIVE")?;
     let expected = std::env::var("SYNTHETIC_EXPECTED_BANK")?;
     let scratch = tempfile::tempdir_in(&dir)?;
-    let bank = with_full_archive(SLOTS + 1, || {
+    let bank = with_full_archive(LAST_SLOT, || {
         crate::load_bank_from_snapshot_archive(&dir, scratch.path(), Path::new(&path), None)
     })
     .map_err(anyhow::Error::msg)?;

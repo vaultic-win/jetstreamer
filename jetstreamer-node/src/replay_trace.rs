@@ -606,6 +606,20 @@ mod tests {
     #[test]
     fn backpressure_drops_datagrams_and_preserves_sequence_gaps() {
         let (trace, rx) = pair();
+        // A validator host can queue far more than 4096 datagrams by default.
+        // Bound only this test's sender. Still require a real WouldBlock below.
+        let capacity: libc::c_int = 8192;
+        // SAFETY: the socket and the integer buffer stay live for this call.
+        let rc = unsafe {
+            libc::setsockopt(
+                trace.socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&raw const capacity).cast(),
+                std::mem::size_of_val(&capacity) as libc::socklen_t,
+            )
+        };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
         let run = trace.bind(1, Arc::new(ReplayProgress::new(42))).unwrap();
         read(&rx, 1, Stage::Sample);
         let mut full = false;
