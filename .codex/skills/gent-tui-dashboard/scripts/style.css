@@ -133,3 +133,15 @@ article input:checked~table .past{display:none}
  .strip{padding:5px 12px}.grid{padding-block:6px}
 }
 .issue{color:var(--r);background:color-mix(in srgb,var(--r) 7%,var(--paper))}div.issue{margin:7px 0;padding:6px 10px;border-left:3px solid;border-radius:3px;font-size:13px}
+.repairs{display:flex;flex-wrap:wrap;align-items:center;gap:5px 9px;font-size:12px}
+.tools:has(.repairs){flex-wrap:wrap;gap:6px}
+.tools details[open]{flex-basis:100%}
+@media(max-width:800px){.repairs{order:-1;flex-basis:100%;margin:6px 0}}
+@media(min-width:741px){#p4 :is(th,td):nth-child(-n+2){white-space:nowrap}}
+.tag{display:inline-block;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:650;color:var(--ink);background:var(--line)}
+.diag{color:#554000;background:#ffed90}.blocked{color:#792400;background:#ffc29a}
+.thinking{color:#173d87;background:#dceaff}
+@media(prefers-color-scheme:dark){
+ .diag{color:#ffe574;background:#50451c}.blocked{color:#ffac72;background:#592e1b}
+ .thinking{color:#aaccff;background:#1b3b68}
+}

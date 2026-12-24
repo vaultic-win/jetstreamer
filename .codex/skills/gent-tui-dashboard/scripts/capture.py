@@ -41,6 +41,44 @@ def unresolved(db, intake):
     return cases
 
 
+def repairs(db, generation):
+    """Export only public epoch numbers and fixed states, never conversation text."""
+    result = []
+    rows = db.execute("""
+        SELECT t.epoch, json_extract(s.v,'$.generation'), json_extract(s.v,'$.status'),
+               json_extract(s.v,'$.turns'), json_extract(s.v,'$.context'),
+               json_extract(e.data,'$.operation') IS NULL AND json_extract(e.data,'$.owner') IS NULL,
+               x.kind='diagnostic' AND x.result IS NULL AND json_extract(e.data,'$.owner.matched')=1
+        FROM tickets t JOIN epochs e ON e.epoch=t.epoch
+        LEFT JOIN settings s ON s.k='lane-agent:' || t.id
+        LEFT JOIN effects x ON x.id=json_extract(e.data,'$.operation') AND x.epoch=t.epoch
+        WHERE t.result IS NULL ORDER BY t.epoch
+    """)
+    for n, owner, status, turn, context, idle, replay in rows:
+        active = owner == generation and status in ('working', 'checking merge')
+        state = 'open'
+        if replay:
+            state = 'diag'
+        elif active:
+            state = 'thinking'
+        elif idle and owner is None and status == 'continuing' and context and turn:
+            # Match the current turn, not an earlier blocked reply on the same epoch.
+            last = db.execute("""
+                SELECT json_extract(data,'$.body.message.role'),
+                       json_extract(data,'$.body.message.epoch'),
+                       json_extract(data,'$.body.message.turn'),
+                       json_extract(data,'$.body.message.context'),
+                       json_extract(data,'$.body.message.coordinator'),
+                       json_extract(data,'$.body.message.reply.goal_status')
+                FROM evidence WHERE epoch=? AND kind='lane_conversation_v1'
+                ORDER BY rowid DESC LIMIT 1
+            """, (n,)).fetchone()
+            if last == ('agent', n, turn, context, status, 'blocked'):
+                state = 'blocked'
+        result.append([n, state, active])
+    return result
+
+
 def snapshot(state):
     # One short snapshot including the WAL. Never hold a reader across tmux waits.
     uri = (state / "state.db").as_uri() + "?mode=ro"
@@ -51,6 +89,7 @@ def snapshot(state):
             "('generation','controller','owners_checked','disk_inventory_v1','intake_v1')"
         ))
         cases = unresolved(db, json.loads(rows.get('intake_v1', 'null')))
+        tickets = repairs(db, json.loads(rows['generation']))
     gen = json.loads(rows["generation"])
     ctl = json.loads(rows["controller"])
     owners = json.loads(rows["owners_checked"])
@@ -78,7 +117,9 @@ def snapshot(state):
         finished = disk.get("finished")
         if type(finished) is int and 0 <= now - finished <= 900:
             disk_age = now - finished
-    return ctl, dict(generation=gen, captured=now, owners_age=now - owners[1], disk_age=disk_age, unresolved=cases)
+    return ctl, dict(generation=gen, captured=now, owners_age=now - owners[1],
+                     disk_age=disk_age, unresolved=cases, repairs=tickets,
+                     disk_partial=isinstance(disk, dict) and disk.get('complete') is False)
 
 
 def views(binary, state):
@@ -124,7 +165,7 @@ def main():
     args.out.mkdir(mode=0o700)
     frames = views(args.binary, args.state)
     after, facts = snapshot(args.state)
-    if before != after or initial['unresolved'] != facts['unresolved']:
+    if before != after or any(initial[k] != facts[k] for k in ('unresolved', 'repairs')):
         raise ValueError
     files = {f"view-{key}.txt": frame for key, frame in frames.items()}
     files["facts.json"] = json.dumps(facts) + "\n"

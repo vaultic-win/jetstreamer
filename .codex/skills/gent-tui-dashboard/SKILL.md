@@ -29,6 +29,12 @@ The helper opens SQLite read-only with the WAL visible. It checks generation, bo
 
 For each unresolved epoch, show the inventory reason beside the count and highlight its Entire plan row when visible. Use only the read-only public epoch and fixed reason from the same campaign. The capture checks this set before and after all five frames. Recapture if it changed or its size differs from the TUI. An archive without a valid matching checksum marker earns no verified credit.
 
+### Read the repair summary
+
+Count each open ticket once. Yellow **Replaying** requires a matched diagnostic owner and an unfinished diagnostic effect. Orange **Blocked** means the idle ticket's latest matching agent turn reported a blocked goal. Blue **Analyzing** means the current controller generation has an active agent turn. A replay can have a concurrent analysis turn. Count its ticket under replaying and show both badges on its repair row. The active agent count measures turns at capture. A note or scheduled recheck alone cannot establish progress. Keep other open tickets neutral. Exclude history, proposals and rechecks from the open count. Never disclose conversation text or ticket identifiers. Recapture all five tabs if the repair observations disagree.
+
+If the disk scan is partial, withhold its breakdown. Where time permits, check again after the next five-minute inventory cycle and capture all five views afresh. Keep the unavailable state if it persists.
+
 ## Preserve the terminal layout
 
 - Start with the route and coverage lines. Keep campaign progress above projected finish on the left, disk usage and reserve composition on the right, then host, forecast capacity and work counts.

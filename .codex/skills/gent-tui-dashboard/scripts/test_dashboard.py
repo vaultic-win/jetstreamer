@@ -99,6 +99,89 @@ class Tests(unittest.TestCase):
             self.assertEqual(r.safe(secret), '—')
         self.assertEqual(r.safe('dev-temp06 PID 123'), 'dev-temp06 PID 123')
         self.assertEqual(r.safe('a'*64), 'a'*64)
+        self.assertEqual(r.safe('Passed ~127,008,028 PID 22'), 'Passed ~127,008,028 PID 22')
+        for text in ('~123/file', '~1234abc', '~1.3% /home/demo', '~2% token=abc'):
+            self.assertEqual(r.safe(text), '—')
+
+    def test_repairs_require_matching_current_evidence(self):
+        import sqlite3
+        import json
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE tickets (id, epoch, result);
+            CREATE TABLE settings (k, v);
+            CREATE TABLE epochs (epoch, data);
+            CREATE TABLE effects (id, epoch, kind, result);
+            CREATE TABLE evidence (epoch, kind, data);
+            INSERT INTO tickets VALUES ('t', 290, NULL), ('old', 290, 'closed');
+            INSERT INTO epochs VALUES (290, '{}');
+            INSERT INTO settings VALUES ('lane-agent:t', '{}');
+        """)
+        agent = dict(turns=5, status='continuing', generation=None, context='match')
+        db.execute("UPDATE settings SET v=?", (json.dumps(agent),))
+        reply = dict(role='agent', epoch=290, coordinator='continuing', turn=5,
+                     context='match', reply=dict(goal_status='blocked', comments='private'))
+        def record(**changes):
+            raw = json.dumps(dict(body=dict(message=dict(reply, **changes))))
+            db.execute("INSERT INTO evidence VALUES(290,'lane_conversation_v1',?)", (raw,))
+
+        for edit in (dict(turn=4), dict(context='old'), dict(epoch=291), dict(role='controller'),
+                     dict(coordinator='rejected'), dict(reply=dict(goal_status='in_progress'))):
+            record(**edit)
+            self.assertEqual(capture.repairs(db, 17), [[290, 'open', False]])
+        record()
+        self.assertEqual(capture.repairs(db, 17), [[290, 'blocked', False]])
+        agent.update(status='working', generation=17)
+        db.execute("UPDATE settings SET v=?", (json.dumps(agent),))
+        self.assertEqual(capture.repairs(db, 17), [[290, 'thinking', True]])
+        self.assertEqual(capture.repairs(db, 18), [[290, 'open', False]])
+        row = json.dumps(dict(operation='op', owner=dict(matched=True)))
+        db.execute("UPDATE epochs SET data=?", (row,))
+        db.execute("INSERT INTO effects VALUES('op',290,'diagnostic',NULL)")
+        self.assertEqual(capture.repairs(db, 17), [[290, 'diag', True]])
+        db.execute("UPDATE effects SET result='drained'")
+        self.assertEqual(capture.repairs(db, 18), [[290, 'open', False]])
+
+    def test_ticket_labels_and_turn_overlap(self):
+        frames = example()
+        def row(*cells):
+            return table_row(*(s.ljust(20) for s in cells))
+        frames[3][-5:] = [
+            header('Repairs · 5 · 3 open tickets'),
+            row('Epoch', 'State', 'Repair', 'Timing', 'Agent activity'),
+            row('290', 'Diag', 'Diagnostic replay', 'Agent working', 'Review'),
+            row('298', 'Fix', 'Repair', 'Agent continuing', 'Awaiting evidence'),
+            row('300', 'Fix', 'Repair', 'Agent working', 'Analysis'),
+            row('228', 'Past', 'Reviewed', 'Analysis only', ''),
+            row('231', 'Check', 'Retry', 'Retry pending', ''), '╰──╯', ' 1/5']
+        facts = dict(generation=17, captured=10, disk_age=None, disk_partial=True,
+                     repairs=[[290,'diag',True],[298,'blocked',False],[300,'thinking',True]])
+        page = r.render(frames, facts)
+        self.assertIn('Partial disk scan', page)
+        self.assertIn('Current disk inventory unavailable', page)
+        self.assertEqual(page.count('3 open repair tickets'), 1)
+        self.assertIn('2 agents active', page)
+        self.assertIn('1 analyzing', page)
+        self.assertIn('1 replaying', page)
+        self.assertIn('1 blocked', page)
+        self.assertIn('>Replaying</span> <span class="tag thinking">Analyzing', page)
+        self.assertIn('Last turn blocked', page)
+        self.assertNotIn('Agent continuing', page)
+        self.assertIn('Hide reviewed', page)
+        self.assertIn('Retry pending', page)
+        for edit in ([290, 'blocked', False], [290, 'diag', 1], [290, '<img>', False],
+                     [298, 'blocked', False], [277, 'thinking', True]):
+            with self.assertRaises(ValueError):
+                r.render(frames, dict(facts, repairs=[edit] + facts['repairs'][1:]))
+
+    def test_waiting_and_plan_badges(self):
+        labels = {'290': ('blocked', False)}
+        line = table_row('290', 'Fix', 'Repair', 'Recheck in 5m')
+        for body in (r.lanes(table_row('Epoch', 'State'), [line], states=labels),
+                     r.table(['Ln', 'Epoch', 'State'], [['01', '290', 'Repair']], states=labels)):
+            self.assertIn('class="tag blocked">Blocked', body)
+        self.assertEqual(r.repair_summary({}), '')
 
     def test_progress(self):
         label = '15.7GB / 108.3GB read  dev-temp06  PID 123'

@@ -23,6 +23,10 @@ def norm(s):
 
 
 def safe(s):
+    # A tilde is also the TUI's approximation sign. Exempt numbers only,
+    # never a path, a control character or any surrounding free text.
+    if '~' in s and not PRIVATE.search(re.sub(r'(?<!\S)~(?=\d[\d,.]*%?(?:\s|$))', '', s)):
+        return escape(' '.join(s.split()))
     return '—' if PRIVATE.search(s) else escape(' '.join(s.split()))
 
 
@@ -155,7 +159,7 @@ def disk(block):
     return html + '</div>'
 
 
-def resources(lines):
+def resources(lines, legend=''):
     lines = [norm(s) for s in lines]
     full = ' '.join(lines)
     host = next((s for s in lines if s.startswith('Host ')), '')
@@ -185,7 +189,7 @@ def resources(lines):
             html += bar([(color, float(value[:-1]))])
         html += '</div>'
     return (html + '</div><div class="tools">' + more('Host, queue and route', full)
-            + '<label for="compact"></label></div>')
+            + legend + '<label for="compact"></label></div>')
 
 
 def issues(cases, count):
@@ -210,7 +214,7 @@ def issues(cases, count):
             + ''.join(lines[1:]) + '</details>')
 
 
-def overview(lines, disk_current, cases=()):
+def overview(lines, disk_current, cases=(), disk_partial=False, legend=''):
     start = next(i for i, s in enumerate(lines) if s.startswith('╭') and s.count('╭') == 2)
     x = lines[start].index('╭', 1)
     end = next(i for i, s in enumerate(lines) if s.startswith('╰') and s.count('╰') == 2)
@@ -244,8 +248,10 @@ def overview(lines, disk_current, cases=()):
     page.append(issues(cases, int(match(r'(\d+) unresolved', top, '0'))))
     extra = ' · '.join(norm(s).replace(' R2 ', ' · R2 ') for s in left[1:split] if 'Owners' in s or 'R2' in s or 'stale' in s)
     page.append(f'<small>{safe(extra)}</small>')
+    unavailable = ('Partial disk scan · breakdown withheld' if disk_partial
+                   else 'Disk · current scan unavailable')
     page += [forecast(left[split:-1]), '</div>', disk(right) if disk_current else
-             '<div class="card">Disk · current scan unavailable</div>', '</div>', resources(lines[end+1:] + [route])]
+             f'<div class="card">{unavailable}</div>', '</div>', resources(lines[end+1:] + [route], legend)]
     return ''.join(page)
 
 
@@ -274,7 +280,54 @@ def lane_list(entries, label='lane'):
             '</summary>' + ''.join(entries[LANE_PREVIEW:]) + '</details>')
 
 
-def lane_table(cols, rows):
+LABELS = {'diag': 'Replaying', 'blocked': 'Blocked', 'thinking': 'Analyzing', 'open': 'Open'}
+
+
+def ticket_labels(tickets, frame):
+    states = {}
+    for n, label, active in tickets:
+        if (type(n) is not int or n <= 0 or str(n) in states or label not in LABELS
+                or type(active) is not bool or (label != 'diag' and active != (label == 'thinking'))):
+            raise ValueError('invalid repair state')
+        states[str(n)] = (label, active)
+    if states:
+        title, body, _ = view(frame, 4)
+        if not isinstance(body, tuple):
+            raise ValueError('missing repairs')
+        shown = match(r'(\d+) open tickets?\b', title, None)
+        if shown is not None and int(shown) != len(states):
+            raise ValueError('open ticket count changed')
+        for epoch, (label, _) in states.items():
+            rows = [row for row in body[1] if row[0] == epoch and row[1] not in ('Past', 'Check')]
+            if len(rows) != 1 or (rows[0][1] == 'Diag') != (label == 'diag'):
+                raise ValueError('repair transition during capture')
+    return states
+
+
+def tag(label, text=None):
+    return f'<span class="tag {label}">{text or LABELS[label]}</span>'
+
+
+def badges(state):
+    label, active = state
+    return tag(label) + (' ' + tag('thinking') if label == 'diag' and active else '')
+
+
+def repair_summary(states):
+    if not states:
+        return ''
+    parts = [f'<b>{len(states)} open repair ticket{"s" if len(states) != 1 else ""}</b>']
+    for label, caption in LABELS.items():
+        count = sum(category == label for category, _ in states.values())
+        if count:
+            parts.append(tag(label, f'{count} {caption.lower() if label != "open" else "other"}'))
+    # A diagnostic can have an analysis turn at the same time. Don't count it twice.
+    active = sum(active for _, active in states.values())
+    parts.append(f'<small>{active} agent{"s" if active != 1 else ""} active</small>')
+    return '<div class="repairs">' + ''.join(parts) + '</div>'
+
+
+def lane_table(cols, rows, states=None):
     result = ['<div class="grid head"><b>Epoch</b><b>Stage</b><b>Progress</b><b>ETA</b>'
               '<b>Disk</b><b>RAM</b><b>TPS</b><b>Slots/s</b></div>']
     entries = []
@@ -292,8 +345,10 @@ def lane_table(cols, rows):
             meter = lane_progress(row[2], row[-1])
             state = values[1]
             color = 'a' if state == 'Run' else 'y'
+            stage = (tag('diag', 'Diagnostic replay') if state == 'Diag' and
+                     (states or {}).get(row[0], (None,))[0] == 'diag' else values[2])
             summary = ('<details class="lane"><summary class="grid">'
-                       f'<b>{dot(color)}{values[0]}</b><span class="b">{values[2]}</span>'
+                       f'<b>{dot(color)}{values[0]}</b><span class="b">{stage}</span>'
                        f'<span>{meter}</span>' + ''.join(f'<span>{values[i]}</span>'
                        for i in (4,5,6,13,14)) + '</summary>')
         details = ''.join(f'<div><small>{safe(cols[i])}</small>{values[i]}</div>'
@@ -309,22 +364,43 @@ def filtered(cols, row):
     return row[2] in allowed.get(key, set())
 
 
-def table(cols, rows, flagged=()):
+def table(cols, rows, flagged=(), states=None):
     out = ['<table><thead><tr>', *('<th>' + safe(c) for c in cols), '</thead><tbody>']
     for row in rows:
         past = filtered(cols, row)
         marked = cols[0] == 'Ln' and row[1] in flagged
         out.append('<tr class="issue">' if marked else '<tr class="past">' if past else '<tr>')
-        out.extend('<td>' + safe(v) for v in row)
+        state = None
+        if cols[:3] == ['Ln', 'Epoch', 'State']:
+            state = (states or {}).get(row[1])
+        elif cols[:3] == ['Epoch', 'State', 'Repair'] and row[1] not in ('Past', 'Check'):
+            state = (states or {}).get(row[0])
+        for i, value in enumerate(row):
+            cell = safe(value)
+            if state and i == 2 and (value == 'Repair' or value.startswith('Diagnostic repl')):
+                cell = badges(state)
+            if state and state[0] == 'blocked' and i == 3:
+                cell = cell.replace('Agent continuing', 'Last turn blocked')
+            out.append('<td>' + cell)
     return ''.join(out) + '</tbody></table>'
 
 
-def lanes(header, lines, title=''):
+def lanes(header, lines, title='', states=None):
+    def waiting(line):
+        key, _, detail = line.partition(' ')
+        state = (states or {}).get(key)
+        if not state:
+            return f'<div class="line">{safe(line)}</div>'
+        body = safe(detail)
+        if state[0] == 'blocked':
+            body = body.replace('Agent continuing', 'Last turn blocked')
+        return f'<div class="line"><b>{safe(key)}</b> {badges(state)} {body}</div>'
+
     cols = header[1:-1].split()
     if 'Progress' not in cols and len(cols) > 1:
         heading = f'<h2>{safe(title)}</h2>' if title else ''
         fields = f'<div class="line">{safe(norm(header))}</div>'
-        return heading + fields + lane_list([f'<div class="line">{safe(norm(s))}</div>' for s in lines])
+        return heading + fields + lane_list([waiting(norm(s)) for s in lines])
     if len(cols) != 16 or cols[-1] != 'Progress':
         raise ValueError('unexpected lane fields')
     offsets = [header.index(c) for c in cols] + [len(header)-1]
@@ -342,8 +418,7 @@ def lanes(header, lines, title=''):
             rest.append(f'<details class="group"><summary>{safe(name)}</summary>')
         elif group:
             s = re.sub(r'[─━|]{4,}', ' ', s)
-            key, _, detail = s.partition(' ')
-            rest.append(f'<div class="line"><b class="a">{safe(key)}</b>　{safe(detail)}</div>')
+            rest.append(waiting(norm(s)))
         elif s.startswith('Total') or re.match(r'^\d+ ', s):
             cells = [line[a:b].strip() for a, b in zip(offsets, offsets[1:])]
             if s.startswith('Total'):
@@ -353,7 +428,7 @@ def lanes(header, lines, title=''):
             plain.append(f'<div class="line">{safe(s)}</div>')
     if group:
         rest.append('</details>')
-    return (lane_table(cols, active) if active else '') + lane_list(plain) + ''.join(rest)
+    return (lane_table(cols, active, states) if active else '') + lane_list(plain) + ''.join(rest)
 
 
 def compact_history(cols, rows):
@@ -385,7 +460,7 @@ def compact_history(cols, rows):
     return cols, rows, note
 
 
-def view(lines, number):
+def view(lines, number, states=None):
     name = VIEWS[number-1]
     top = next(i for i, s in enumerate(lines) if s.startswith('╭─ ' + name + ' ·'))
     bottom = next(i for i in range(top+1, len(lines)) if lines[i].startswith('╰'))
@@ -396,7 +471,7 @@ def view(lines, number):
     if lines[-1].strip().startswith('0/0'):
         return title, f'<div class="line">{safe(norm((rows or [header])[-1]))}</div>', 0
     if number == 1:
-        return title, lanes(header, rows, title), count
+        return title, lanes(header, rows, title, states), count
     cols = re.split(r'  +', header[1:-1].strip().replace('  /  ', ' / '))
     if cols[0] not in ('Ln', 'Epoch', 'Rev'):
         if count:
@@ -439,14 +514,27 @@ def render(frames, facts):
     inputs, tabs, panels = [], [], []
     split = next(i for i, row in enumerate(frames[0]) if '5 Forecast history' in row)
     cases = facts.get('unresolved', [])
-    summary = overview(frames[0][:split], disk_current, cases)
+    tickets = facts.get('repairs', [])
+    states = ticket_labels(tickets, frames[3])
+    legend = repair_summary(states)
+    summary = overview(frames[0][:split], disk_current, cases, facts.get('disk_partial'), legend)
     titles = [norm(next(l.split('╮')[0] for l in f if l.startswith('╭'))) for f in frames]
     if len(set(titles)) != 1:
         raise ValueError('campaign changed during capture')
     for n, name in enumerate(VIEWS, 1):
-        title, body, count = view(frames[n-1], n)
+        title, body, count = view(frames[n-1], n, states)
         inputs.append(f'<input name="view" id="t{n}" type="radio"{" checked" if n==1 else ""}>')
         size = match(r'(\d+) active', title, str(count)) if n == 1 else count
+        if n == 4 and states:
+            size = f'{len(states)} open'
+            counts = re.fullmatch(r'Repairs · (\d+) · Repairs \d+ open tickets?\b(.*)', title)
+            if counts:
+                rest = counts[2].strip()
+                parts = re.findall(r'\d+ (?:proposals?|analysis only|retr(?:y|ies)|rechecks?)\b', rest)
+                if ' '.join(parts) == rest:
+                    title = ' · '.join([f'Repairs · {counts[1]} rows', *parts])
+            if isinstance(body, tuple) and body[0][-1] == 'Agent activity':
+                body[0][-1] = 'Latest agent note'
         tabs.append(f'<label for="t{n}">{name}<span class="count">{size}</span></label>')
         style += (f'#t{n}:checked~nav [for=t{n}]{{color:var(--a);background:var(--paper);box-shadow:0 1px 3px #0001}}'
                   f'#t{n}:focus-visible~nav [for=t{n}]{{outline:2px solid var(--b)}}'
@@ -484,7 +572,7 @@ def render(frames, facts):
                 shown = limits[n]
                 if shown < len(data) or (n != 2 and shown < count):
                     note += f'<div class="line y">Showing {shown} of {max(count, len(data))} rows · full list in TUI</div>'
-                out = note + table(cols, data[:shown], {str(n) for n, _ in cases})
+                out = note + table(cols, data[:shown], {str(n) for n, _ in cases}, states)
             sections.append(heading + out + '</article></main>')
         html = start + ''.join(sections) + report + '</body></html>'
         if len(html.encode()) <= LIMIT:
