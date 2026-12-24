@@ -1,7 +1,10 @@
 //! Agave's archive loader builds a temporary hardlink farm. After a successful,
 //! drained singleton, reduce only the redundant names so normal cache closure
-//! can still require a link-free tree. Never use this inventory for disposal.
+//! can still require a link-free tree. Inventory alone never authorizes
+//! disposal. A separate diagnostic protocol governs pre-landing scratch.
+mod diagnostic;
 use super::*;
+pub(crate) use diagnostic::{AccountSweep, DiagnosticCache};
 
 const ACCOUNTS: &str = "scratch/accounts-run";
 
@@ -372,10 +375,21 @@ pub(crate) fn normalize(
     name: &str,
     archive_name: &str,
     slot: u64,
-    mut check_unused: impl FnMut(&Manifest) -> Result<()>,
+    check_unused: impl FnMut(&Manifest) -> Result<()>,
     before_unlink: impl Fn() -> Result<()>,
 ) -> Result<u64> {
     component(name)?;
+    normalize_at(root, name, archive_name, slot, check_unused, before_unlink)
+}
+
+fn normalize_at(
+    root: &File,
+    name: &str,
+    archive_name: &str,
+    slot: u64,
+    mut check_unused: impl FnMut(&Manifest) -> Result<()>,
+    before_unlink: impl Fn() -> Result<()>,
+) -> Result<u64> {
     let layout = Layout::new(archive_name, slot)?;
     let mut tree = Inventory::inspect(&open_dir(root, name)?, unsafe { libc::geteuid() }, &layout)?;
     if tree.pointer.is_none() && tree.redundant.is_empty() {

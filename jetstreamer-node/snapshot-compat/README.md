@@ -46,6 +46,23 @@ archive on one thread. Its temporary state is cleared even on errors.
 
 ## Review before use
 
+Run the separately built historical image against the canonical absolute path
+of the second attempt's retained full archive. Write the result to a fresh
+private file outside the campaign.
+
+```sh
+(umask 077 && set -C && "$ROOTED_NODE" --probe-rooted-snapshot "$A2_SNAPSHOT" > "$HEADER")
+```
+
+This bounded header read checks the archive name, length, retired layout and
+file identity before and after the read. Keep the exact JSON bytes. Expect
+`jetstreamer-rooted-snapshot-header-v1`, 421344 storage slots, stored epoch
+0, scheduled epoch 999, zero legacy rent and `bank_verified` false.
+The [supervisor review](../../generation-supervisor/E1000-restore.md) compares
+the observation with the earlier acquisition record. The probe does not
+recompute the archive digest, extract accounts or certify the Bank. The stock
+loader and live snapshot probe continue to reject this retired layout.
+
 Bind the exact GCS generation 1783867713260395, 108260267354 bytes,
 SHA-256 `23be3d211dfda484fd8b0649f589516edcefb010bdfc881e1de28b0a2b8c64fc`
 in the usual acquisition and custody checks. The node also requires mainnet

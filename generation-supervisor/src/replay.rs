@@ -295,6 +295,20 @@ impl ReplayPlan {
         self.cache_path().join("epoch-hashes.txt")
     }
 
+    /// Reconstruct the cache inputs from the failed order's own pinned manifest.
+    /// A later attempt may have selected a different bootstrap.
+    pub(crate) fn agave_cache_inputs(&self) -> Result<(u64, String)> {
+        let cohort = self.cohort()?;
+        ensure!(
+            modern_epoch(self.epoch)
+                && self.private_tail.is_none()
+                && self.node == self.worker
+                && self.snapshot == cohort.bootstrap,
+            "wrong Agave cache plan"
+        );
+        Ok((cohort.slot, cohort.agave_hashes()?))
+    }
+
     fn agave_plan_digest(&self) -> Result<String> {
         Ok(files::digest(&serde_json::to_vec(self)?))
     }

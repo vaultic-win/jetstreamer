@@ -33,6 +33,76 @@ fn compute(a: &Value) -> recipe::Result<String> {
     recipe::digest(bytes.as_slice(), &sha(&bytes))
 }
 
+const ROOTED_HASH: &str = "CBAyMJyZkq1uSJhJSbUSiJZdjTeykA6nyuChXaH2PDwY";
+
+fn rooted_approval() -> Value {
+    let mut a = approval();
+    a["origin"] = json!({"kind":"car-rooted","slot":431_981_560,"snapshot_hash":ROOTED_HASH});
+    a
+}
+
+#[test]
+fn rooted_car_uses_the_historical_e1000_profile_only_when_requested() {
+    let mut a = rooted_approval();
+    let expected = ArchiveProvenance::V1(ArchiveProvenanceV1 {
+        generation_profile: format!(
+            "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2-rooted-snapshot-v1@{REVISION}"
+        ),
+        runtime_profile: "agave-v3".into(),
+        runtime_admission: RuntimeAdmission::Verified,
+        runtime_revision: REVISION.into(),
+        runtime_toolchain: format!("{RUSTC}; target=x86_64-unknown-linux-gnu"),
+        genesis_hash: GENESIS.parse().unwrap(),
+        bootstrap_state_kind: BootstrapStateKind::SnapshotArchive,
+        bootstrap_slot: 431_981_560,
+        bootstrap_state_hash: ROOTED_HASH.parse().unwrap(),
+        requested_slot_start: 432_000_000,
+        requested_slot_count: 432_000,
+        transaction_metadata: TransactionMetadataPolicy::observed(),
+    });
+    let rooted = compute(&a).unwrap();
+    assert_eq!(rooted, sha(&encode_archive_provenance(&expected).unwrap()));
+    a["origin"]["kind"] = json!("car");
+    assert_ne!(compute(&a).unwrap(), rooted);
+    a["origin"]["kind"] = json!("live-snapshot");
+    a["origin"]["first_epoch"] = json!(1000);
+    assert_ne!(compute(&a).unwrap(), rooted);
+}
+
+#[test]
+fn rooted_car_requires_the_pinned_bank_and_clean_release_revision() {
+    for (key, replacement) in [
+        ("/epoch", json!(1001)),
+        ("/origin/slot", json!(431_981_559)),
+        (
+            "/origin/snapshot_hash",
+            json!(Hash::new_from_array([7; 32]).to_string()),
+        ),
+        (
+            "/build_revision",
+            json!(format!("{REVISION}-dirty-{}", "a".repeat(24))),
+        ),
+        ("/build_revision", json!("package-0.9.0")),
+        ("/build_revision", json!("1".repeat(64))),
+        ("/build_revision", json!("0".repeat(40))),
+        ("/build_revision", json!("A".repeat(40))),
+    ] {
+        let mut a = rooted_approval();
+        *a.pointer_mut(key).unwrap() = replacement;
+        assert!(compute(&a).is_err(), "{key}");
+    }
+    let mut a = rooted_approval();
+    a["origin"]["first_epoch"] = json!(1000);
+    assert!(compute(&a).is_err());
+    let mut a = rooted_approval();
+    let digest = compute(&a).unwrap();
+    a["build_revision"] = json!("a".repeat(40));
+    assert_ne!(compute(&a).unwrap(), digest);
+    let changed = serde_json::to_vec(&a).unwrap();
+    let original = serde_json::to_vec(&rooted_approval()).unwrap();
+    assert!(recipe::digest(changed.as_slice(), &sha(&original)).is_err());
+}
+
 #[test]
 fn full_v1_header_matches_car_then_live_snapshot_then_carried() {
     let mut a = approval();

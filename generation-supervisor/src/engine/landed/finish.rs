@@ -27,7 +27,7 @@ pub(super) fn pending(db: &State, assigned: &BTreeSet<u64>) -> Result<Option<u64
         if assigned.contains(&n)
             && get::<i64>(&db.conn, &format!("retire_after:{n}"))?.unwrap_or_default() <= now()
             && status_clear(&db.conn, n)?
-            && ready(db, n)?
+            && (ready(db, n)? || diagnostic::cleanup::accounts::pending(db, n)?)
         {
             return Ok(Some(n));
         }

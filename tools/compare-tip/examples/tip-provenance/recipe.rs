@@ -15,6 +15,8 @@ const MAINNET: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const SLOTS: u64 = 432_000;
 const AGAVE_START: u64 = 406_080_000;
 const MAX_INPUT: u64 = 8192;
+const ROOTED_SLOT: u64 = 431_981_560;
+const ROOTED_ACCOUNTS_HASH: &str = "CBAyMJyZkq1uSJhJSbUSiJZdjTeykA6nyuChXaH2PDwY";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +35,10 @@ struct Approval {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum Origin {
     Car {
+        slot: u64,
+        snapshot_hash: String,
+    },
+    CarRooted {
         slot: u64,
         snapshot_hash: String,
     },
@@ -125,6 +131,22 @@ impl Approval {
                 slot,
                 snapshot_hash,
             ),
+            // Only the separately reviewed historical E1000 build uses this
+            // profile. The restore handback binds an exact clean Git revision.
+            Origin::CarRooted {
+                slot: ROOTED_SLOT,
+                snapshot_hash,
+            } if self.epoch == 1000
+                && snapshot_hash == ROOTED_ACCOUNTS_HASH
+                && hex(&self.build_revision, 40) =>
+            {
+                (
+                    "old-faithful-to-horizon-v2-rooted-snapshot-v1",
+                    BootstrapStateKind::SnapshotArchive,
+                    ROOTED_SLOT,
+                    snapshot_hash,
+                )
+            }
             Origin::LiveSnapshot {
                 first_epoch,
                 slot,

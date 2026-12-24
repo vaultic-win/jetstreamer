@@ -20221,6 +20221,13 @@ async fn main() {
         }
         return;
     }
+    if probe_args.first().is_some_and(|arg| arg == "--probe-rooted-snapshot") {
+        if let Err(error) = live_rooted::manifest::probe_rooted(&probe_args[1..]) {
+            eprintln!("historical snapshot probe: {error:#}");
+            exit(2);
+        }
+        return;
+    }
     if probe_args.first().is_some_and(|arg| arg == "--live-rooted") {
         if let Err(error) = live_rooted::run(&probe_args[1..]) {
             eprintln!("live rooted replay: {error:#}");

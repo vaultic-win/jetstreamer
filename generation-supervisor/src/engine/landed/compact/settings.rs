@@ -67,6 +67,7 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
             format!("operation_retired:{id}"),
             format!("yield:{id}"),
             format!("diagnostic_retired:{id}"),
+            format!("diagnostic_accounts:{id}"),
             format!("diagnostic_finalized_position:{id}"),
             format!("diagnostic_finalized_loader:{id}"),
             format!("diagnostic_opening_rewards:{id}"),

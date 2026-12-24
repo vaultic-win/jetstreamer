@@ -1205,6 +1205,20 @@ enum CensusRequest {
     Held(HeldRequest),
     Closed(ClosedRequest),
     Agave(AgaveRequest),
+    Diagnostic(DiagnosticRequest),
+}
+
+// The diagnostic workspace UUID and its nested state are both pinned.
+// Never accept a user-selected relative path or a caller-supplied inode list.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiagnosticRequest {
+    canonical_root: PathBuf,
+    diagnostic_agave_v1: Uuid,
+    directory: Identity,
+    state: Identity,
+    archive_name: String,
+    bootstrap_slot: u64,
 }
 
 // A separate wire shape keeps ordinary artifact scans link-free. The
@@ -1259,6 +1273,23 @@ fn parse_request(bytes: &[u8]) -> Result<CensusRequest> {
     let root = match &request {
         CensusRequest::Artifact(r) => {
             ensure!(!r.artifact.is_nil(), "invalid artifact ID");
+            &r.canonical_root
+        }
+        CensusRequest::Diagnostic(r) => {
+            let fields: serde_json::Value = serde_json::from_slice(bytes)?;
+            ensure!(
+                fields["directory"].is_object()
+                    && fields["state"].is_object()
+                    && !r.diagnostic_agave_v1.is_nil()
+                    && r.canonical_root.ends_with("diagnostics/epoch-1000")
+                    && r.directory.inode != 0
+                    && r.directory.mount != 0
+                    && r.state.inode != 0
+                    && r.directory.same_mount(&r.state)
+                    && r.bootstrap_slot > 0,
+                "invalid diagnostic census"
+            );
+            agave::validate_archive(&r.archive_name, r.bootstrap_slot)?;
             &r.canonical_root
         }
         CensusRequest::Agave(r) => {
@@ -1365,11 +1396,23 @@ fn parse_request(bytes: &[u8]) -> Result<CensusRequest> {
 // Derive all inode identities from the invoking user's own managed tree. The
 // caller cannot query arbitrary inode numbers or send any program arguments.
 fn owned_ids(dir: &File, uid: u32, depth: usize, ids: &mut BTreeSet<(u64, u64)>) -> Result<()> {
+    owned_children(dir, uid, depth, ids, None)
+}
+fn owned_children(
+    dir: &File,
+    uid: u32,
+    depth: usize,
+    ids: &mut CensusIds,
+    already_scanned: Option<&str>,
+) -> Result<()> {
     ensure!(depth <= 128, "tree too deep");
     for entry in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_str().context("invalid child")?;
+        if already_scanned == Some(name) {
+            continue;
+        }
         component(name)?;
         let child = open(dir, name, libc::O_PATH, 0)?;
         let meta = child.metadata()?;
@@ -1395,6 +1438,12 @@ type CensusIds = BTreeSet<(u64, u64)>;
 fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)> {
     let (root, name, expected, missing_ok) = match request {
         CensusRequest::Artifact(r) => (&r.canonical_root, r.artifact.to_string(), None, true),
+        CensusRequest::Diagnostic(r) => (
+            &r.canonical_root,
+            r.diagnostic_agave_v1.to_string(),
+            Some(&r.directory),
+            false,
+        ),
         CensusRequest::Agave(r) => (
             &r.canonical_root,
             r.agave_v1.to_string(),
@@ -1467,6 +1516,17 @@ fn census_tree(request: &CensusRequest, uid: u32) -> Result<(PathBuf, CensusIds)
         ids.insert((m.dev(), m.ino()));
         if let CensusRequest::Agave(r) = request {
             ids = agave::census(&dir, &r.archive_name, r.bootstrap_slot, uid)?;
+        } else if let CensusRequest::Diagnostic(r) = request {
+            let state = open_dir(&dir, "state")?;
+            ensure!(identity(&state)? == r.state, "diagnostic state replaced");
+            ids.extend(agave::census(
+                &state,
+                &r.archive_name,
+                r.bootstrap_slot,
+                uid,
+            )?);
+            // Include ordinary input/output members without allowing links there.
+            owned_children(&dir, uid, 0, &mut ids, Some("state"))?;
         } else if matches!(request, CensusRequest::Held(_)) {
             // Derive inodes inside the caller's private UUID directory. Never
             // accept inode lists, follow links, open data, or descend a tree.

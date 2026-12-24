@@ -5,6 +5,8 @@ use crate::{engine::landed::Permit, executor::Order, state};
 use serde_json::json;
 use std::os::unix::ffi::OsStrExt;
 
+mod agave;
+
 const INTENT: &str = "landed superseded attempt removal intent";
 // In particular the ordinary cache/snapshot sweeper must never finish our
 // interrupted intent using a stale R2 check. Keep this pin through fsync.
@@ -59,6 +61,9 @@ fn check_output(m: &Manifest, epoch: u64) -> Result<()> {
 fn check_cache(m: &Manifest, order: &Order, out: &Identity, end: i64) -> Result<()> {
     let plan = &order.plan;
     let n = plan.epoch;
+    if crate::replay::modern_epoch(n) {
+        return agave::Cache::from_order(order, end)?.check(m, None);
+    }
     let scope = format!(
         "destination-{}",
         sha(plan.output_dir().as_os_str().as_bytes())
@@ -231,7 +236,11 @@ impl Store<'_> {
             .context("missing output directory identity")?;
         let mut work = Vec::new();
         // Validate the whole attempt before releasing even one old consumer.
-        for (index, id) in ids.into_iter().enumerate().rev() {
+        // A failed Agave cache may need redundant aliases removed before a
+        // manifest can be frozen. Validate both siblings before touching it.
+        let modern = crate::replay::modern_epoch(n);
+        for index in if modern { [2, 0, 1] } else { [2, 1, 0] } {
+            let id = ids[index];
             let mut a = self.load(id)?;
             ensure!(
                 a.epoch == n
@@ -265,9 +274,22 @@ impl Store<'_> {
                 );
                 self.verify_dir(&a)?;
                 if a.phase == Writing {
-                    a.manifest = self.snapshot_tree(&a)?;
+                    a.manifest = if modern && a.kind == Kind::Cache {
+                        let cache = agave::Cache::from_order(order, end)?;
+                        cache.normalize(self, &mut a, permit, supersession, drain)?;
+                        cache.freeze(self, &a)?
+                    } else {
+                        self.snapshot_tree(&a)?
+                    };
                 }
                 self.check_tree(&a)?;
+                // A prior, link-free failure may have been closed by the
+                // ordinary sweeper. Recheck the controls against the actual
+                // order lifetime before creating a retirement intent.
+                if modern && a.kind == Kind::Cache && a.phase == Retained {
+                    agave::Cache::from_order(order, end)?
+                        .check(&a.manifest, Some(&local::open_dir(&parent, &name)?))?;
+                }
             }
             check_members(&a, order, &output, end)?;
             let detail = json!({"epoch":n,"attempt":order.attempt,"operation":order.id,
@@ -282,7 +304,7 @@ impl Store<'_> {
                     "unbound superseded removal intent");
             }
             self.check_unused(&a)?;
-            work.push((a, detail));
+            work.push((index, a, detail));
         }
         if work.is_empty() {
             return Ok(());
@@ -290,7 +312,9 @@ impl Store<'_> {
         // The successful output is already absent, including on the first
         // attempt to reclaim these old trees.
         permit.confirm(true)?;
-        for (mut a, detail) in work {
+        // Keep the original output, cache, input removal order on recovery too.
+        work.sort_by_key(|(index, _, _)| std::cmp::Reverse(*index));
+        for (_, mut a, detail) in work {
             let partial = a.phase == Removing;
             let (parent, name) = self.location(&a)?;
             if !partial {

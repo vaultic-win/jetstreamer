@@ -3,9 +3,11 @@
 //! decision, after restart and inspection of the paused, rebound campaign.
 use super::*;
 mod document;
+mod rooted;
 use document::Document;
+pub use rooted::{approve_rooted_restore, inspect_rooted_restore};
 
-fn quiet(db: &State) -> Result<()> {
+pub(super) fn quiet(db: &State) -> Result<()> {
     let c = &db.conn;
     ensure!(
         db.paused()?
@@ -79,7 +81,7 @@ fn locked_attempt(
 
 fn commit(db: &State, pin: &r2::Bound, doc: &Document, cfg: &Config) -> Result<()> {
     let n = doc.epoch;
-    locked_attempt(db, n, |c, ids| {
+    locked_attempt(db, n, |_, ids| {
         quiet(db)?;
         let mut e = check(db, doc)?;
         ensure!(e.artifacts == ids, "different retained artifacts");
@@ -91,35 +93,14 @@ fn commit(db: &State, pin: &r2::Bound, doc: &Document, cfg: &Config) -> Result<(
                     >= i64::try_from(cfg.limits.runtime(Phase::Warmup))?.saturating_add(125),
             "stale generation or insufficient ownership window"
         );
-        pin.verify()?;
-        let review = crate::state::evidence(c, n, "restore_review", doc)?;
-        let out = repair::operator_restart(db, cfg, n, &doc.ticket, &review)?;
-        repair::record(c, &out)?;
-        e.transition(Phase::ValidateFix, &out.reason)?;
-        record(c, &mut e, "validated_diagnosis")?;
-        e.transition(
-            Phase::Reconcile,
-            "Recheck reviewed restore replacement before dispatch",
-        )?;
-        record(c, &mut e, "repair_complete")?;
-        let retry = repair::pending_retry(c, n)?.context("missing retry receipt")?;
-        repair::replay_restart(db, &e, &retry)?;
-        retain_failed(c, &mut e, repair::RETRY)?;
-        // An operator's approval of a new attempt does not release any
-        // failed-attempt bytes. Retire these only on verified landing.
-        put(c, &format!("preserve-retry:{retry}"), &true)?;
-        e.restart_after = 0;
-        record(c, &mut e, "repair_disposition")?;
-        repair::check_retry_dispatch(c, &e, cfg, &release.source_revision, None)?;
-        put(c, "approved_config", &doc.replacement.sha256)?;
-        put(c, "approved_runtime", &cfg.runtime_hash(&release)?)?;
-        put(c, "drain", &false)?;
-        put(c, routes::RESTORE_PENDING, pin)?;
-        event(
-            c,
-            Some(n),
-            "restore_reviewed",
-            &json!({"review":review,"pin":pin,"retry":retry}),
+        disposition(
+            db,
+            pin,
+            (cfg, &release),
+            &mut e,
+            &doc.ticket,
+            &doc.replacement,
+            doc,
         )?;
         ensure!(
             now() < doc.valid_until,
@@ -127,6 +108,52 @@ fn commit(db: &State, pin: &r2::Bound, doc: &Document, cfg: &Config) -> Result<(
         );
         Ok(())
     })
+}
+
+// Both reviews consume the exact original ticket through the same atomic
+// disposition. Neither may allocate, release artifacts or resume execution.
+fn disposition(
+    db: &State,
+    pin: &r2::Bound,
+    (cfg, release): (&Config, &Release),
+    e: &mut Epoch,
+    ticket: &str,
+    replacement: &r2::Bound,
+    review: &impl Serialize,
+) -> Result<()> {
+    let c = &db.conn;
+    let n = e.epoch;
+    pin.verify()?;
+    let review = crate::state::evidence(c, n, "restore_review", review)?;
+    let out = repair::operator_restart(db, cfg, n, ticket, &review)?;
+    repair::record(c, &out)?;
+    e.transition(Phase::ValidateFix, &out.reason)?;
+    record(c, e, "validated_diagnosis")?;
+    e.transition(
+        Phase::Reconcile,
+        "Recheck reviewed restore replacement before dispatch",
+    )?;
+    record(c, e, "repair_complete")?;
+    let retry = repair::pending_retry(c, n)?.context("missing retry receipt")?;
+    repair::replay_restart(db, e, &retry)?;
+    retain_failed(c, e, repair::RETRY)?;
+    // An operator's approval of a new attempt does not release any
+    // failed-attempt bytes. Retire these only on verified landing.
+    put(c, &format!("preserve-retry:{retry}"), &true)?;
+    e.restart_after = 0;
+    record(c, e, "repair_disposition")?;
+    repair::check_retry_dispatch(c, e, cfg, &release.source_revision, None)?;
+    put(c, "approved_config", &replacement.sha256)?;
+    put(c, "approved_runtime", &cfg.runtime_hash(release)?)?;
+    put(c, "drain", &false)?;
+    put(c, routes::RESTORE_PENDING, pin)?;
+    event(
+        c,
+        Some(n),
+        "restore_reviewed",
+        &json!({"review":review,"pin":pin,"retry":retry}),
+    )?;
+    Ok(())
 }
 
 pub fn approve_restore(path: &Path, pin: &r2::Bound, finish_only: bool) -> Result<()> {

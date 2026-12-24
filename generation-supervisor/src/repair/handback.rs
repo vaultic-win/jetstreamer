@@ -712,6 +712,23 @@ pub(crate) fn operator_restart(
     commit_review(db, cfg, epoch, ticket, review, g)
 }
 
+fn operator_subject(t: &Ticket, doc: &Value) -> bool {
+    if doc["schema"] != "generation-supervisor-rooted-restore-approval-v1" {
+        return t.attempt == 1 && t.class == "unknown";
+    }
+    let observation = &doc["observation"];
+    t.epoch == 1000
+        && t.attempt == 2
+        && t.class == "unknown"
+        && doc["epoch"] == t.epoch
+        && doc["one_time_handback"] == true
+        && observation["attempt"] == t.attempt
+        && observation["failure"] == t.evidence
+        && observation["ticket"] == t.id
+        && observation["replacement"]["attempt"] == 3
+        && observation["replacement"]["handoff"] == "gcs"
+}
+
 fn commit_review(
     db: &State,
     cfg: &engine::Config,
@@ -733,16 +750,16 @@ fn commit_review(
     );
     let mut q = queue(c, ticket)?;
     let t = lookup(c, ticket)?;
+    let doc = evidence(c, epoch, "restore_review", review)?;
     ensure!(
         t.epoch == epoch
-            && t.attempt == 1
             && t.failed_phase == Phase::Warmup
-            && t.class == "unknown"
             && q.running.is_none()
             && q.ready.is_none()
             && q.handback.is_none()
-            && evidence(c, epoch, "restore_review", review)?["ticket"] == ticket,
-        "not an unclaimed first restore failure"
+            && doc["ticket"] == ticket
+            && operator_subject(&t, &doc),
+        "not an unclaimed reviewed restore failure"
     );
     ensure!(
         g.generation == db.generation
@@ -882,6 +899,120 @@ pub(super) mod tests {
         assert!(consume(db, &out, Some(&g))?);
         record(c, &out)?;
         Ok(cfg)
+    }
+
+    #[test]
+    fn first_restore_and_rooted_retry_review_scopes_do_not_overlap() -> Result<()> {
+        let (_root, db, _, id) = engine::abort_fixture()?;
+        let mut ticket = lookup(&db.conn, &id)?;
+        let old = json!({"ticket":id});
+        let reviewed = json!({"schema":"generation-supervisor-rooted-restore-approval-v1",
+            "epoch":1000,"ticket":id,"one_time_handback":true,
+            "observation":{"attempt":2,"failure":ticket.evidence,"ticket":id,
+                "replacement":{"attempt":3,"handoff":"gcs"}}});
+        assert!(operator_subject(&ticket, &old));
+        assert!(!operator_subject(&ticket, &reviewed));
+        ticket.epoch = 1000;
+        ticket.attempt = 2;
+        assert!(!operator_subject(&ticket, &old));
+        assert!(operator_subject(&ticket, &reviewed));
+        for (path, wrong) in [
+            ("/epoch", json!(999)),
+            ("/one_time_handback", json!(false)),
+            ("/observation/failure", json!(sha("different"))),
+            ("/observation/ticket", json!("another")),
+            ("/observation/attempt", json!(1)),
+            ("/observation/replacement/attempt", json!(4)),
+            ("/observation/replacement/handoff", json!("staged")),
+        ] {
+            let mut changed = reviewed.clone();
+            *changed.pointer_mut(path).unwrap() = wrong;
+            assert!(!operator_subject(&ticket, &changed), "{path}");
+        }
+        for class in ["capacity", "code", "replay"] {
+            ticket.class = class.into();
+            assert!(!operator_subject(&ticket, &reviewed));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rooted_operator_disposition_requires_the_next_disjoint_attempt() -> Result<()> {
+        // Test the transaction after qualification with an inert synthetic
+        // grant, independently of launch, storage and provider availability.
+        let tmp = tempfile::tempdir()?;
+        let campaign = Campaign::new("offline".into(), 1000, 1000, tmp.path().join("artifacts"))?;
+        let db = State::open(&tmp.path().join("state"), Some(campaign), true)?;
+        let mut e = db.epoch(1000)?;
+        e.transition(Phase::Repair, "stopped warmup")?;
+        e.attempt = 2;
+        e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
+        let id = db.transaction(|c| {
+            put(c, "pause", &true)?;
+            let id = issue(
+                c,
+                &e,
+                Phase::Warmup,
+                "Warm up failed: Warm up engine returned Some(1), outputs retained",
+            )?;
+            state::record(c, &mut e, "failed")?;
+            Ok(id)
+        })?;
+        let c = &db.conn;
+        let t = lookup(c, &id)?;
+        let pin = json!({"path":"/test/bound","sha256":sha("bound")});
+        let cfg: engine::Config = serde_json::from_value(json!({
+            "destination":{"account":"a".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
+            "rules":pin,"uploader":pin,"ownership":pin,"assigned":[1000],
+            "replay":replay::example_template()
+        }))?;
+        let scope = sha("qualified dispatch scope");
+        let g = Grant::new(
+            db.generation,
+            &t,
+            "release",
+            scope.clone(),
+            &json!(["replay", "release", sha("different")]),
+            "qualified",
+        )?;
+        let review = state::evidence(
+            c,
+            1000,
+            "restore_review",
+            &json!({
+                "schema":"generation-supervisor-rooted-restore-approval-v1",
+                "epoch":1000,"ticket":id,"one_time_handback":true,
+                "observation":{"attempt":2,"ticket":id,"failure":t.evidence,
+                    "replacement":{"attempt":3,"handoff":"gcs"}}
+            }),
+        )?;
+        let accept = || commit_review(&db, &cfg, 1000, &id, &review, g.clone());
+        assert!(!cfg.repairs.enabled);
+        let receipt = db.transaction(|c| {
+            let out = accept()?;
+            record(c, &out)?;
+            let receipt = pending_retry(c, 1000)?.unwrap();
+            replay_restart(&db, &e, &receipt)?;
+            Ok(receipt)
+        })?;
+        assert!(db.paused()? && !claimed(&db, &id)? && !pending(c, &t)?);
+        assert!(db.transaction(|_| accept()).is_err());
+        let prior = e.artifacts.clone();
+        e.artifacts.clear();
+        e.phase = Phase::Reconcile;
+        check_pending(c, &e, &receipt, &scope)?;
+        e.phase = Phase::Warmup;
+        e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
+        assert!(check_pending(c, &e, &receipt, &scope).is_err());
+        e.attempt = 3;
+        check_pending(c, &e, &receipt, &scope)?;
+        assert!(check_pending(c, &e, &receipt, &sha("changed")).is_err());
+        e.attempt = 4;
+        assert!(check_pending(c, &e, &receipt, &scope).is_err());
+        e.attempt = 3;
+        e.artifacts[0] = prior[0];
+        assert!(check_pending(c, &e, &receipt, &scope).is_err());
+        Ok(())
     }
 
     #[test]

@@ -472,6 +472,40 @@ enum Cmd {
         #[arg(long, requires = "replacement")]
         replacement_sha256: Option<String>,
     },
+    /// Offline, paused E1000. Release only a superseded private restore's accounts and indexes.
+    RetireDiagnosticAccounts {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        operation: uuid::Uuid,
+        #[arg(long, value_parser=parse_review)]
+        drain_sha256: String,
+    },
+    /// Check a proposed rooted E1000 loader against the drained second attempt. Read-only.
+    InspectRootedRestore {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long)]
+        replacement: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        replacement_sha256: String,
+    },
+    /// Apply a reviewed E1000 second-attempt handback offline. Remain paused.
+    ApproveRootedRestore {
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        /// Finish only the matching interrupted binding.
+        #[arg(long)]
+        finish_binding: bool,
+    },
     /// Apply one independently reviewed restore handback offline. Leaves the campaign paused.
     ApproveRestore {
         #[arg(long)]
@@ -920,6 +954,59 @@ fn main() -> Result<()> {
                 sender = sender.with_opening_273(&cfg.replay)?;
             }
             print(&sender)
+        }
+        Cmd::RetireDiagnosticAccounts {
+            config,
+            sha256,
+            operation,
+            drain_sha256,
+        } => print(&engine::retire_diagnostic_accounts(
+            &dir,
+            &generation_supervisor::r2::Bound {
+                path: config,
+                sha256,
+            },
+            operation,
+            &drain_sha256,
+        )?),
+        Cmd::InspectRootedRestore {
+            config,
+            sha256,
+            ticket,
+            replacement,
+            replacement_sha256,
+        } => {
+            use generation_supervisor::r2::Bound;
+            let db = State::open(&dir, None, false)?;
+            let observation = engine::inspect_rooted_restore(
+                &db,
+                &Bound {
+                    path: config,
+                    sha256,
+                },
+                &ticket,
+                &Bound {
+                    path: replacement,
+                    sha256: replacement_sha256,
+                },
+            )?;
+            print(&observation)
+        }
+        Cmd::ApproveRootedRestore {
+            review,
+            sha256,
+            finish_binding,
+        } => {
+            engine::approve_rooted_restore(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: review,
+                    sha256,
+                },
+                finish_binding,
+            )?;
+            println!("Reviewed E1000 replacement bound. Campaign paused. Verify before resuming.");
+            Ok(())
         }
         Cmd::ApproveRestore {
             review,

@@ -104,6 +104,15 @@ pub(crate) fn historical_restore(
         return Ok(false);
     }
     let header = inspect(info.path())?;
+    historical_header(info, &header, skip, enforce_hash)
+}
+
+fn historical_header(
+    info: &FullSnapshotArchiveInfo,
+    header: &Header,
+    skip: bool,
+    enforce_hash: bool,
+) -> Result<bool> {
     if !header.retired {
         header.require_v3()?;
         return Ok(false);
@@ -189,7 +198,11 @@ fn bank(mut input: impl Read, expected: u64) -> Result<Header> {
 
 pub(super) fn inspect(path: &Path) -> Result<Header> {
     let info = FullSnapshotArchiveInfo::new_from_path(path.to_owned())?;
-    let input = BufReader::new(open_regular_nofollow(path)?.take(LIMIT));
+    inspect_open(&info, open_regular_nofollow(path)?)
+}
+
+fn inspect_open(info: &FullSnapshotArchiveInfo, file: std::fs::File) -> Result<Header> {
+    let input = BufReader::new(file.take(LIMIT));
     let stream = ArchiveFormatDecompressor::new(info.archive_format(), input)?;
     let mut archive = tar::Archive::new(stream.take(LIMIT));
     let target = format!("snapshots/{0}/{0}", info.slot());
@@ -219,6 +232,55 @@ pub(super) fn inspect(path: &Path) -> Result<Header> {
         }
     }
     bail!("missing {target} in snapshot metadata prefix")
+}
+
+// A bounded compatibility observation of the acquired file. Do not unpack,
+// write scratch, read credentials, start a replay or claim the Bank is valid.
+pub(crate) fn probe_rooted(args: &[String]) -> Result<()> {
+    let [file] = args else {
+        bail!("expected --probe-rooted-snapshot FULL_ARCHIVE");
+    };
+    let result = probe_file(Path::new(file))?;
+    println!("{}", serde_json::to_string(&result)?);
+    Ok(())
+}
+
+fn probe_file(path: &Path) -> Result<serde_json::Value> {
+    use crate::agave_receipt::identity;
+    ensure!(
+        path.is_absolute() && path.canonicalize()? == path,
+        "expected a canonical snapshot"
+    );
+    let info = FullSnapshotArchiveInfo::new_from_path(path.to_owned())?;
+    ensure!(
+        info.slot() == BOOTSTRAP && info.hash().0.to_string() == ACCOUNTS_HASH,
+        "not the E1000 full archive"
+    );
+    let fd = open_regular_nofollow(path)?;
+    let before = identity(&fd.metadata()?)?;
+    ensure!(
+        before["length"] == 108_260_267_354u64,
+        "unexpected full archive length"
+    );
+    let header = inspect_open(&info, fd.try_clone()?)?;
+    ensure!(
+        historical_header(&info, &header, false, true)?,
+        "not a retired historical Bank"
+    );
+    ensure!(
+        before == identity(&fd.metadata()?)?
+            && before == identity(&std::fs::symlink_metadata(path)?)?,
+        "changed archive during historical probe"
+    );
+    Ok(serde_json::json!({
+        "schema":"jetstreamer-rooted-snapshot-header-v1",
+        "source_revision":env!("JETSTREAMER_BUILD_REVISION"),
+        "generation_profile":crate::archive_generation_profile(),
+        "slot":header.slot, "accounts_hash":ACCOUNTS_HASH, "storage_slots":header.storage_slots,
+        "stored_epoch":header.bank_epoch, "scheduled_epoch":header.slot/SLOTS,
+        "retired":header.retired, "zero_rent":header.empty_rent, "snapshot":before,
+        "bank_verified":false
+    }))
 }
 
 pub(crate) fn probe(args: &[String]) -> Result<()> {
@@ -334,6 +396,34 @@ mod tests {
         assert!(inspect(file.path())?.require_v3().is_err());
         assert!(historical_restore(&file, true, true).is_err());
         assert!(historical_restore(&file, false, false).is_err());
+        assert!(probe_file(file.path()).is_err(), "small archive");
+        // A sparse test file only checks the prefix and exact custody fields.
+        // A probe is never an assertion about all bytes or the AccountsLtHash.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o600))?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(file.path())?
+            .set_len(108_260_267_354)?;
+        if cfg!(rooted_snapshot) {
+            let observed = probe_file(file.path())?;
+            assert_eq!(observed["stored_epoch"], 0);
+            assert_eq!(observed["scheduled_epoch"], 999);
+            assert_eq!(observed["bank_verified"], false);
+            assert_eq!(observed["storage_slots"], 1);
+            assert!(
+                observed["generation_profile"]
+                    .as_str()
+                    .unwrap()
+                    .contains("-rooted-snapshot-v1@")
+            );
+        } else {
+            assert!(probe_file(file.path()).is_err());
+        }
+        let other = tmp.path().join("other");
+        std::fs::hard_link(file.path(), &other)?;
+        assert!(probe_file(file.path()).is_err());
+        std::fs::remove_file(other)?;
         let wrong = archive(&solana_hash::Hash::new_unique().to_string(), good)?;
         assert!(historical_restore(&wrong, false, true).is_err());
         for invalid in [

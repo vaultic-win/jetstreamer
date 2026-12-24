@@ -46,6 +46,11 @@ the current compiler or an executable to infer any of these fields.
 * **CAR** uses the reviewed manifest's exact bootstrap record. For E1000 its
   slot is in `[431568000, 432000000)` and at or before the first block's parent.
   The first block's parent must be checked independently.
+* **Rooted CAR** requires the [separately built historical node](../../jetstreamer-node/snapshot-compat/README.md)
+  for E1000. Use the exact origin below and a clean, nonzero, 40-character
+  lowercase Git revision. Confirm the producer was built with
+  `JETSTREAMER_ROOTED_SNAPSHOT=1` and the reviewed runtime patch. Retain the
+  binary digest, compiler inputs and test transcript with the approval.
 * **First live epoch** uses the capture plan's independently verified original
   full snapshot. For capture starting at E1000, replace only `origin` with
   `{"kind":"live-snapshot","first_epoch":1000,"slot":SLOT,"snapshot_hash":"HASH"}`.
@@ -58,6 +63,24 @@ the current compiler or an executable to infer any of these fields.
   Skipped tail slots can move the parent earlier. The frozen Bank hash and
   finalized RPC blockhash cannot substitute for this snapshot hash. If it is
   unavailable, leave the expectation unapproved.
+
+### Rooted CAR origin for E1000
+
+Replace the template's `origin` with this object.
+
+```json
+{
+  "kind": "car-rooted",
+  "slot": 431981560,
+  "snapshot_hash": "CBAyMJyZkq1uSJhJSbUSiJZdjTeykA6nyuChXaH2PDwY"
+}
+```
+
+The tool checks the slot and base58 accounts hash. Independently verify the
+archive's GCS generation `1783867713260395`, length 108260267354 bytes and
+SHA-256 `23be3d211dfda484fd8b0649f589516edcefb010bdfc881e1de28b0a2b8c64fc`.
+These three custody checks are outside the V1 envelope. The selected origin
+determines the profile even if another producer uses the same snapshot.
 
 ## Compute each E1000 digest
 
@@ -77,6 +100,14 @@ nonzero without a digest. The result covers the full
 including its magic and version. It binds the verified `agave-v3` descriptor,
 observed transaction metadata, bootstrap, all 432000 slots starting at
 `epoch * 432000`, and the producer's generation profile. Ordinary CAR uses
-`old-faithful-to-horizon-v2` and live uses `rooted-blockstore-v1`. Use each
-result only for that producer's reader. The approval digest pins the JSON
-and serves a separate purpose.
+`old-faithful-to-horizon-v2`, rooted CAR uses
+`old-faithful-to-horizon-v2-rooted-snapshot-v1` and live uses
+`rooted-blockstore-v1`. Use each result only for that producer's reader.
+The approval digest pins the JSON and serves a separate purpose.
+
+For a rooted restore handback, copy the existing E1000 expectation to a fresh
+path and change only `provenance_sha256` to the result. Preserve every boundary,
+evidence pin and any successor. Copy the reader plan to a fresh path and update
+only `epoch_expectations["1000"]` with the new path and file SHA-256. Bind that
+plan's own file SHA-256 and the computed provenance digest separately in the
+operator qualification. The calculation grants no authority to retry.

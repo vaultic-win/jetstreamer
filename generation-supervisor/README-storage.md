@@ -83,6 +83,14 @@ Agave restores a snapshot using hardlinks between the unpacked account files, th
 
 The controller keeps one regular file per inode and leaves independent copies alone. A foreign link, changed member, extra consumer or failed census blocks the reduction. The ordinary storage checks still apply to the resulting tree. A crash during reduction leaves the survivor in place and requires a fresh review of the remaining names. This path never operates on live capture, failed attempts, input snapshots or output archives.
 
+Two recovery paths use separate evidence. The [E1000 restore procedure](E1000-restore.md)
+allows an operator to retire the account files and indexes from a spent private
+diagnostic while the campaign is paused and stopped. This requires the matching
+`diagnostic_agave_v1` census helper. Both failed production attempts keep their
+original storage claims. After a verified landing the controller checks each
+superseded Agave order, its own drain and cache layout before retiring its files.
+The same landing check protects the remaining private workspace.
+
 ## R2 scratch in the production bucket
 
 The execution template selects `"scratch": "production"`. The supervisor uses the existing authenticated R2 destination and login. New sets use one shared epoch namespace. For example, a parked snapshot for epoch 259 uses

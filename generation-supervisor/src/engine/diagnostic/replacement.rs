@@ -1,5 +1,7 @@
 //! Compare a prospective replacement without binding it or reserving an attempt.
 use super::*;
+mod rooted;
+pub(super) use rooted::check_rooted;
 
 fn renewal(mut old: Release, next: &Release) -> Result<()> {
     ensure!(

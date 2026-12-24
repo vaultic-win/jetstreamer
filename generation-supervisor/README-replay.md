@@ -355,6 +355,11 @@ The executor rechecks the pinned generation. It verifies size, CRC32C and availa
 
 ## Investigate a stopped replay
 
+For the specific E1000 second failure after migrating the first diagnostic,
+follow [E1000 snapshot recovery](E1000-restore.md). It covers the spent diagnostic,
+the scoped historical loader, independent reader expectations and approval for
+one fresh GCS attempt.
+
 Inspect saved evidence and any advisory finding in a private terminal with `generation-supervisor --state /srv/campaign/state diagnose --epoch 253`. Reading the diagnosis does not start an investigation.
 
 The guardian keeps four recent pre-exit samples in memory, including the latest parent cursor, memory and process counts, CPU throttling, pressure totals and free space. A failed run retains the available samples in `recent`. Compare cumulative counters with elapsed time. A missing sample is unknown. A hard kill of both the guardian and the node can lose this window.

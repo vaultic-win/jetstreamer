@@ -44,7 +44,7 @@ fn private(path: &Path) -> Result<Metadata> {
     Ok(meta)
 }
 
-fn identity(meta: &Metadata) -> Result<Value> {
+pub(super) fn identity(meta: &Metadata) -> Result<Value> {
     ensure!(
         meta.is_file()
             && meta.nlink() == 1

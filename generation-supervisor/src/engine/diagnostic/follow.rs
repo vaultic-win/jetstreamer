@@ -68,7 +68,7 @@ fn quiet(db: &State) -> Result<()> {
     settled(db)
 }
 
-fn settled(db: &State) -> Result<()> {
+pub(super) fn settled(db: &State) -> Result<()> {
     let c = &db.conn;
     ensure!(
         db.config.first == N

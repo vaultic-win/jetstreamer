@@ -1,6 +1,7 @@
 //! The scratch copy has no route into production. Keep all operation files,
 //! chat, source inputs and original failure. Old flat copies need a separate
 //! supersession record and identity checks before joining normal retirement.
+pub(crate) mod accounts;
 mod flat;
 #[cfg(test)]
 mod flat_tests;
@@ -236,12 +237,23 @@ fn retire(
     expires: i64,
     check: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+    retire_checked(db, order, expires, check, || Ok(()))
+}
+
+fn retire_checked(
+    db: &State,
+    order: &Order,
+    expires: i64,
+    check: impl FnOnce() -> Result<()>,
+    extra: impl Fn() -> Result<()>,
+) -> Result<()> {
     let id = order.id;
     let n = order.plan.epoch;
     if get::<Value>(&db.conn, &marker(id))?.is_some() {
         return Ok(());
     }
     let fence = || -> Result<()> {
+        extra()?;
         ensure!(
             now() < expires
                 && !db.paused()?

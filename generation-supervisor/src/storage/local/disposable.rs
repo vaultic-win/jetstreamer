@@ -1,12 +1,13 @@
 //! Scratch has no downstream consumers and is never a production artifact.
 //! Authority comes from the checked effect and the created directory, never
 //! from a name in an inventory, an agent response, or a free-space estimate.
+pub(crate) use super::agave::{AccountSweep, DiagnosticCache};
 use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct Scratch {
     parent: Identity,
-    directory: Identity,
+    pub(super) directory: Identity,
 }
 impl Scratch {
     pub(crate) fn capture(path: &Path) -> Result<Self> {
