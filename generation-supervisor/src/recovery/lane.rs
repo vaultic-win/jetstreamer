@@ -1,6 +1,7 @@
 //! The controller owns the ticket. One isolated Codex thread per epoch
 //! continues across attempts. It can request a handback, never run it.
 mod comparison;
+mod pace;
 use super::*;
 use crate::{engine, repair, storage};
 use agent::goal::{self, Failure, Focus, Outcome, Reply};
@@ -13,6 +14,7 @@ const GENERATION: &str = "lane-agent-generation";
 const INTERVENTION: &str = "operator intervention";
 const RESETTING: &str = "resetting goal";
 const WAITING_ON_DIAGNOSTIC: &str = "waiting on diagnostic";
+const WAITING_FOR_EVIDENCE: &str = "waiting for new evidence";
 pub(crate) const ACTIVITY_WIDTH: usize = 64;
 fn key(id: &str) -> String {
     format!("lane-agent:{id}")
@@ -23,6 +25,8 @@ struct Session {
     // Advance only after the coordinator has durably handled a decision.
     #[serde(default)]
     decisions: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pace: Option<pace::Pace>,
     #[serde(default)]
     review: Option<Review>,
     // A persisted write permit is local to this ticket and its incident.
@@ -176,13 +180,14 @@ impl Session {
         } else {
             self.unavailable(failure);
             // A successful decision clears the failure counter. Alternating
-            // decisions and messaging loops could then poll the same completed
-            // diagnostic every minute. Keep the normal review interval once
-            // we've had an answer on this evidence. A transition clears it.
+            // decisions and messaging loops could then poll a completed replay
+            // or repeat a blocked investigation every minute. A new scope
+            // or diagnostic transition clears the blocked review history.
             if messaging_loop
                 && !self.last_answer.is_empty()
                 && self.diagnostic == diagnostic
-                && diagnostic.as_ref().is_some_and(|m| m.1 == "completed")
+                && (diagnostic.as_ref().is_some_and(|m| m.1 == "completed")
+                    || self.prior_blocked_review())
                 && current_request.and_then(|r| r.get("retry_basis")) == Some(&V::Null)
             {
                 self.due = self.due.max(now() + self.review_interval());
@@ -207,6 +212,7 @@ impl Session {
         };
         if self.diagnostic.as_ref() != Some(&marker) {
             self.diagnostic = Some(marker);
+            self.pace = None;
             self.due = self.provider_resume;
             self.offload_until = 0;
             self.offload_generation = None;
@@ -277,11 +283,15 @@ pub(crate) struct DisplayStatus {
 }
 pub(crate) fn label(c: &Connection, id: &str) -> Result<Option<DisplayStatus>> {
     Ok(get::<Session>(c, &key(id))?.map(|r| DisplayStatus {
+        activity: if r.status == WAITING_FOR_EVIDENCE {
+            Some("Waiting for new evidence".into())
+        } else {
+            r.activity.as_deref().and_then(goal::activity_text)
+        },
         status: r.status,
         turns: r.turns as usize,
         generation: r.generation,
         due: r.due,
-        activity: r.activity.as_deref().and_then(goal::activity_text),
     }))
 }
 
@@ -683,6 +693,7 @@ impl Queue {
             };
             self.probes.collect(db, current.as_ref())?;
         }
+        let rechecked = recheck(&db.conn)?;
         let mut sessions = BTreeMap::new();
         for (n, id) in &open {
             let mut s = get::<Session>(&db.conn, &key(id))?.unwrap_or_default();
@@ -711,8 +722,11 @@ impl Queue {
             }
             let waiting = s.waiting_on(replay.as_ref());
             s.wake(replay.as_ref());
+            s.recheck_paced(rechecked);
             sessions.insert(id.clone(), (s, replay, waiting));
         }
+        // Keep nearby evidence in ticket order, independent of dispatch priority.
+        let peers = open.clone();
         open.sort_by_key(|(_, id)| sessions[id].0.due);
         let mut busy: BTreeSet<_> = self.jobs.values().map(|j| j.epoch).collect();
         for (n, id) in &open {
@@ -787,7 +801,7 @@ impl Queue {
             }
             let at = incident["exited_at"].as_i64().context("missing exit")?;
             let mut nearby = vec![];
-            for (other, k) in &open {
+            for (other, k) in &peers {
                 if *other != n
                     && let Ok(Some(peer)) = repair::lane_incident(db, *other, k)
                     && peer["exited_at"]
@@ -883,6 +897,13 @@ impl Queue {
                     request["replay_inputs"] = inputs;
                 }
                 request["diagnostic_replay"] = view;
+            }
+            let revision = runtime.map(|(runtime, agent)| {
+                (agent.revision.as_str(), runtime.ownership.sha256.as_str())
+            });
+            if s.defer_review(&request, revision, rechecked, now())? {
+                db.transaction(|c| put(c, &key(id), &s))?;
+                continue;
             }
             let prompt = db.transaction(|c| {
                 chat::seed(c, n)?;
@@ -1022,6 +1043,7 @@ fn finish(
             message["pull_request"] = status;
         } else if let Ok(Response::Chat(answer)) = &reply {
             message["reply"] = json!(answer);
+            s.record_review(current, answer, now());
             let source = s.focus;
             s.decisions += 1;
             s.provider_delay = 0;
@@ -1222,6 +1244,15 @@ mod tests {
     }
 
     fn enqueue(db: &State, queue: &mut Queue, outcome: Outcome) -> Result<()> {
+        enqueue_with_status(db, queue, outcome, "complete")
+    }
+
+    fn enqueue_with_status(
+        db: &State,
+        queue: &mut Queue,
+        outcome: Outcome,
+        status: &str,
+    ) -> Result<()> {
         put(&db.conn, GENERATION, &db.generation)?;
         put(&db.conn, "pause", &false)?;
         queue.poll = 0;
@@ -1254,7 +1285,7 @@ mod tests {
                 candidate_sha256: None,
                 check: "analysis".into(),
                 comments: vec![],
-                goal_status: "complete".into(),
+                goal_status: status.into(),
             };
             Ok(thread::spawn(move || Ok(Response::Chat(Box::new(reply)))))
         })?;
@@ -1852,6 +1883,38 @@ mod tests {
             assert_eq!(s.status, "continuing");
             assert_eq!(db.epoch(n)?.phase, Phase::Repair);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn unchanged_blocked_reviews_recheck_without_new_turns() -> Result<()> {
+        let (_root, db, n, id) = review_fixture(None)?;
+        let mut queue = Queue::default();
+        for _ in 0..12 {
+            enqueue_with_status(&db, &mut queue, Outcome::RequestMoreTime, "blocked")?;
+            collect(&db, &mut queue)?;
+            let mut s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+            s.due = 0;
+            put(&db.conn, &key(&id), &s)?;
+        }
+        let before = chat::export(&db.conn, n)?;
+        let mut restarted = Queue::default();
+        collect(&db, &mut restarted)?;
+        let s = get::<Session>(&db.conn, &key(&id))?.unwrap();
+        assert_eq!(s.status, WAITING_FOR_EVIDENCE);
+        assert_eq!(s.activity.as_deref(), Some("Checking frame order"));
+        assert_eq!(
+            label(&db.conn, &id)?.unwrap().activity.as_deref(),
+            Some("Waiting for new evidence")
+        );
+        assert_eq!(s.turns, 12);
+        assert!(s.due > now() && s.due <= now() + 1800);
+        assert_eq!(before, chat::export(&db.conn, n)?);
+        assert_eq!(db.epoch(n)?.phase, Phase::Repair);
+        put(&db.conn, "lane-agent-recheck", &1)?;
+        enqueue(&db, &mut restarted, Outcome::RequestMoreTime)?;
+        collect(&db, &mut restarted)?;
+        assert_eq!(get::<Session>(&db.conn, &key(&id))?.unwrap().turns, 13);
         Ok(())
     }
 

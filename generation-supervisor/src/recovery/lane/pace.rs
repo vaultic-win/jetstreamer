@@ -1,0 +1,281 @@
+//! The controller can recheck the ticket without launching a model turn.
+//! This state is local scheduling data, never a retry or merge permit.
+use super::*;
+
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Pace {
+    inputs: String,
+    recheck: i64,
+    blocked: u32,
+    visited: Vec<Focus>,
+    until: i64,
+}
+
+impl Session {
+    // Use the ordinary review interval to sample the full checked request.
+    // Leave its context hash, transcript and authorization inputs untouched.
+    pub(super) fn defer_review(
+        &mut self,
+        request: &V,
+        revision: Option<(&str, &str)>,
+        recheck: i64,
+        at: i64,
+    ) -> Result<bool> {
+        if self.review.is_some()
+            || request.get("retry_basis") != Some(&V::Null)
+            || request["capacity_pressure"] != false
+            || request["diagnostic_replay"]["state"] == "running"
+        {
+            self.pace = None;
+            return Ok(false);
+        }
+        let mut facts = request.clone();
+        let fields = facts.as_object_mut().context("invalid repair request")?;
+        for key in ["turn", "cycle", "previous_status", "source_focus"] {
+            fields.remove(key);
+        }
+        let inputs = sha(serde_json::to_vec(&(revision, facts))?);
+        if self
+            .pace
+            .as_ref()
+            .is_none_or(|p| p.inputs != inputs || p.recheck != recheck)
+        {
+            self.pace = Some(Pace {
+                inputs,
+                recheck,
+                ..Default::default()
+            });
+            return Ok(false);
+        }
+        let pace = self.pace.as_ref().unwrap();
+        if self.generation.is_some() || at >= pace.until || !pace.visited.contains(&self.focus) {
+            return Ok(false);
+        }
+        self.status = WAITING_FOR_EVIDENCE.into();
+        self.due = (at + self.review_interval()).min(pace.until);
+        Ok(true)
+    }
+
+    // A new operator recheck can arrive while an answer is in flight.
+    pub(super) fn recheck_paced(&mut self, recheck: i64) {
+        if self
+            .pace
+            .as_ref()
+            .is_some_and(|p| p.blocked > 0 && p.recheck < recheck)
+            && matches!(
+                self.status.as_str(),
+                "continuing" | WAITING_FOR_EVIDENCE | "retrying (MessagingLoop)"
+            )
+        {
+            self.due = self.provider_resume;
+            self.pace = None;
+        }
+    }
+
+    pub(super) fn record_review(&mut self, current: bool, reply: &Reply, at: i64) {
+        let Some(pace) = &mut self.pace else { return };
+        if !current
+            || reply.goal_status != "blocked"
+            || reply.decision.outcome != Outcome::RequestMoreTime
+            || reply.check != "analysis"
+            || reply.candidate_sha256.is_some()
+            || !reply.decision.advice.original.is_empty()
+            || !reply.decision.advice.replacement.is_empty()
+        {
+            self.pace = None;
+            return;
+        }
+        if !pace.visited.contains(&self.focus) {
+            pace.visited.push(self.focus);
+        }
+        pace.blocked = pace.blocked.saturating_add(1);
+        // Allow the initial investigation and every new source focus. Bound
+        // repeat calls even when the agent rephrases the same missing fact.
+        pace.until = match pace.blocked {
+            0..=11 => 0,
+            12 => at + 3600,
+            13 => at + 7200,
+            _ => at + 14400,
+        };
+    }
+
+    pub(super) fn prior_blocked_review(&self) -> bool {
+        self.pace
+            .as_ref()
+            .is_some_and(|p| p.blocked > 0 && p.visited.contains(&self.focus))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packet() -> V {
+        json!({"incident":{"operation":"a"},"nearby":[],"runtime_selection":"a",
+            "diagnostic_replay":{"operation":"b","state":"failed"},
+            "replay_inputs":{"same_snapshot":true},"capacity_pressure":false,
+            "retry_basis":null,"pull_request":null,"turn":1,"cycle":1,
+            "previous_status":"assigned","source_focus":"replay"})
+    }
+
+    fn blocked() -> Reply {
+        Reply {
+            decision: goal::Decision {
+                outcome: Outcome::RequestMoreTime,
+                handover: None,
+                activity: None,
+                restart_stage: false,
+                basis: String::new(),
+                focus: Focus::Replay,
+                advice: agent::Advice {
+                    summary: "Missing observation".into(),
+                    next: "Review replay".into(),
+                    original: String::new(),
+                    replacement: String::new(),
+                },
+            },
+            thread: uuid::Uuid::new_v4(),
+            revision: "1".repeat(40),
+            file: "test".into(),
+            source_sha256: "2".repeat(64),
+            candidate_sha256: None,
+            check: "analysis".into(),
+            comments: vec![],
+            goal_status: "blocked".into(),
+        }
+    }
+
+    const REV: Option<(&str, &str)> = Some(("agent", "release"));
+
+    #[test]
+    fn changing_words_and_counters_cannot_extend_or_escape_the_deadline() -> Result<()> {
+        let mut s = Session::default();
+        let mut request = packet();
+        let mut reply = blocked();
+        let mut at = 1000;
+        for turn in 1..=16 {
+            assert!(!s.defer_review(&request, REV, 0, at)?);
+            reply.decision.advice.summary = format!("Missing fact round {turn}");
+            s.record_review(true, &reply, at);
+            request["turn"] = json!(turn + 1);
+            request["cycle"] = json!(turn + 1);
+            request["previous_status"] = json!("continuing");
+            let delay = match turn {
+                1..=11 => 0,
+                12 => 3600,
+                13 => 7200,
+                _ => 14400,
+            };
+            if delay > 0 {
+                assert!(s.defer_review(&request, REV, 0, at + 1800)?);
+                s = serde_json::from_value(serde_json::to_value(&s)?)?;
+                assert!(s.defer_review(&request, REV, 0, at + delay - 1)?);
+                assert_eq!(s.due, at + delay);
+            }
+            at += delay;
+        }
+        assert!(!s.defer_review(&request, REV, 0, at)?);
+        Ok(())
+    }
+
+    #[test]
+    fn material_change_or_unseen_source_keeps_an_ordinary_review() -> Result<()> {
+        let mut s = Session::default();
+        let request = packet();
+        let answer = blocked();
+        assert!(!s.defer_review(&request, REV, 0, 1)?);
+        for _ in 0..12 {
+            s.record_review(true, &answer, 1);
+        }
+        assert!(s.defer_review(&request, REV, 0, 1801)?);
+        let restored =
+            || -> Result<Session> { Ok(serde_json::from_value(serde_json::to_value(&s)?)?) };
+        for (field, value) in [
+            ("incident", json!({"operation":"changed"})),
+            ("nearby", json!([{"epoch":17}])),
+            (
+                "diagnostic_replay",
+                json!({"operation":"b","state":"running"}),
+            ),
+            (
+                "diagnostic_replay",
+                json!({"operation":"b","state":"failed","finalized_position":{"slot":1}}),
+            ),
+            ("replay_inputs", json!({"same_snapshot":false})),
+            ("runtime_selection", json!("b")),
+            ("retry_basis", json!({"id":"grant"})),
+            ("capacity_pressure", json!(true)),
+        ] {
+            let mut changed = request.clone();
+            changed[field] = value;
+            assert!(
+                !restored()?.defer_review(&changed, REV, 0, 1801)?,
+                "{field}"
+            );
+        }
+        for rev in [Some(("new", "release")), Some(("agent", "new")), None] {
+            assert!(!restored()?.defer_review(&request, rev, 0, 1801)?);
+        }
+        let mut fresh = restored()?;
+        fresh.focus = Focus::Reader;
+        assert!(!fresh.defer_review(&request, REV, 0, 1801)?);
+        fresh.record_review(true, &answer, 1801);
+        fresh.focus = Focus::Replay;
+        assert!(fresh.defer_review(&request, REV, 0, 1802)?);
+        fresh.provider_resume = 2000;
+        fresh.wake(Some(&json!({"operation":"new","state":"running"})));
+        assert_eq!(fresh.due, 2000);
+        assert!(fresh.pace.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn stale_answers_edits_and_reset_never_accumulate_waits() -> Result<()> {
+        for case in 0..6 {
+            let mut s = Session::default();
+            let mut answer = blocked();
+            s.defer_review(&packet(), REV, 0, 1)?;
+            match case {
+                0 => answer.goal_status = "complete".into(),
+                1 => answer.check = "syntax_error".into(),
+                2 => answer.decision.advice.original = "original".into(),
+                3 => answer.candidate_sha256 = Some(sha("candidate")),
+                4 => answer.decision.outcome = Outcome::ResetGoal,
+                _ => {}
+            }
+            s.record_review(case != 5, &answer, 1);
+            assert!(s.pace.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn messaging_failure_after_blocked_analysis_respects_normal_review_floor() -> Result<()> {
+        for replay in [None, Some(json!({"state":"failed","operation":"b"}))] {
+            let mut s = Session {
+                decisions: 14,
+                last_answer: sha("decision"),
+                diagnostic: replay.as_ref().and_then(marker),
+                ..Default::default()
+            };
+            let mut request = packet();
+            if replay.is_none() {
+                request.as_object_mut().unwrap().remove("diagnostic_replay");
+            }
+            s.defer_review(&request, REV, 0, 1)?;
+            s.record_review(true, &blocked(), 1);
+            let before = now();
+            s.failed(Failure::MessagingLoop, Some(&request));
+            assert!(s.due >= before + 1800);
+            assert_eq!(s.failures, 1);
+            assert_eq!(s.pace.as_ref().unwrap().blocked, 1);
+            s.recheck_paced(1);
+            assert_eq!(s.due, 0);
+            assert_eq!(s.failures, 1);
+            assert!(s.pace.is_none());
+            s.failed(Failure::Transient, Some(&request));
+            assert_eq!(s.due, s.provider_resume);
+        }
+        Ok(())
+    }
+}

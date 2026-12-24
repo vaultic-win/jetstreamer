@@ -433,6 +433,8 @@ On resume, the coordinator sends the current request and conversation records si
 
 The coordinator waits for the matching terminal goal and completed turn before asking for a JSON disposition. An advancing goal has no elapsed-time cutoff. Invalid output receives a specific correction in the same thread. A failed provider call for overload, high demand, rate limiting or disconnection resumes that thread with backoff, up to one hour between attempts. Provider retries consume no replay attempts. Only completed decisions increase the delay before the next investigation. The controller rechecks ownership, failure and drain receipts before acting.
 
+When a repair repeatedly asks for more time with a blocked goal and no edit, the controller compares the incident, nearby failures, runtime selection, diagnostic, replay inputs and pinned revisions. After twelve such answers on the same evidence, revisiting a source focus waits one hour, then two, then at most four. The controller still checks the evidence at the ordinary review interval (at most 30 minutes). These checks take no agent turn. New evidence, a new source focus, a retry basis or measured capacity pressure bypasses the extra wait. Diagnostic transitions and operator rechecks can wake the thread sooner. Provider cooldowns, active diagnostics, merge checks and retry requirements still apply.
+
 | Outcome | Controller action |
 |---|---|
 | `request_more_time` | Continue with the next source focus or submit an exact edit for review. |
