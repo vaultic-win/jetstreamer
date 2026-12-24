@@ -619,6 +619,12 @@ pub(super) fn verify_restore_binding(db: &State, hash: &str) -> Result<()> {
     binding.config.verify()
 }
 
+pub(super) fn check_bound_config(db: &State, expected: &r2::Bound) -> Result<()> {
+    let current = Binding::read(db)?.context("missing execution binding")?;
+    ensure!(current.config == *expected, "different execution binding");
+    current.config.verify()
+}
+
 pub(super) fn ticket_config(db: &State, pin: &r2::Bound) -> Result<(Config, Release)> {
     let current = Binding::read(db)?.context("missing execution binding")?;
     ensure!(

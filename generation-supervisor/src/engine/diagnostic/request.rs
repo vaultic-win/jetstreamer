@@ -32,7 +32,7 @@ pub struct Request {
 
 // A restored controller must see the same ticket that the original
 // writer entered in the failure journal, including its original age.
-fn ticket_digest(db: &State, n: u64, ticket: &str) -> Result<String> {
+pub(super) fn ticket_digest(db: &State, n: u64, ticket: &str) -> Result<String> {
     let (raw, entry, incident): (String, String, String) = db.conn.query_row(
         "SELECT t.request,j.message,t.incident FROM tickets t JOIN turns j ON j.epoch=t.epoch
            AND j.ticket=t.id AND j.role='failure'

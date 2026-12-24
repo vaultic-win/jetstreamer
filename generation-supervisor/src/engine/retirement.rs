@@ -112,6 +112,12 @@ fn failed(
         "changed supersession evidence"
     );
     let (order, receipt, digest) = terminal(db, n, attempt, &ids)?;
+    if v["reason"] == diagnostic::follow::REASON {
+        // This handoff grants a fresh replay, not pre-landing deletion.
+        // Leave the old inputs and output pinned until landed::superseded
+        // authenticates the replacement and retires its exact predecessor.
+        return diagnostic::follow::supersession(c, &v, n, attempt, order.id, &digest);
+    }
     if v["reason"] == repair::RETRY {
         let (cfg, revision, sender) = release.context("missing retry release")?;
         ensure!(

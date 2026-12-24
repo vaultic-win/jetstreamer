@@ -5,7 +5,7 @@ use reqwest::{StatusCode, blocking::Client, redirect::Policy};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, io::Read, thread, time::Duration};
+use std::{collections::BTreeMap, error::Error, fmt, io::Read, thread, time::Duration};
 
 const MAINNET: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const RPC: &str = "https://api.mainnet-beta.solana.com";
@@ -29,6 +29,66 @@ pub enum Availability {
     Unknown,
 }
 
+/// A redacted, durable classification for a failed Old Faithful probe.
+///
+/// The previous implementation reduced every transport, status, and header
+/// failure to `Unknown`, leaving the coordinator unable to tell which object
+/// needed attention.  These values intentionally contain no URL, body, or
+/// provider error text.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureStage {
+    Car,
+    Index,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    Timeout,
+    Transport,
+    Status,
+    Redirect,
+    Range,
+    Header,
+    Empty,
+    Parse,
+    Join,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProbeFailure {
+    pub stage: FailureStage,
+    pub kind: FailureKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProbeError(ProbeFailure);
+
+impl ProbeError {
+    fn new(stage: FailureStage, kind: FailureKind) -> Self {
+        Self(ProbeFailure { stage, kind })
+    }
+    fn request(stage: FailureStage, error: &reqwest::Error) -> Self {
+        Self::new(
+            stage,
+            if error.is_timeout() {
+                FailureKind::Timeout
+            } else {
+                FailureKind::Transport
+            },
+        )
+    }
+}
+
+impl fmt::Display for ProbeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "redacted Old Faithful probe failure")
+    }
+}
+
+impl Error for ProbeError {}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Source {
     pub availability: Availability,
@@ -38,6 +98,8 @@ pub struct Source {
     pub failures: u32,
     #[serde(default)]
     pub last_ready: Option<i64>,
+    #[serde(default)]
+    pub last_failure: Option<ProbeFailure>,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -72,16 +134,25 @@ impl Snapshot {
         work.sort_unstable();
         work.into_iter().take(8).map(|(_, n)| n.0).collect()
     }
-    fn observe(&mut self, n: u64, time: i64, probe: Result<(Availability, Option<u64>)>) {
-        let (availability, bytes, failures) = match probe {
-            Ok((kind, len)) => (kind, len, 0),
-            Err(_) => (
-                Availability::Unknown,
-                None,
-                self.sources
-                    .get(&n)
-                    .map_or(1, |s| s.failures.saturating_add(1)),
-            ),
+    fn observe(
+        &mut self,
+        n: u64,
+        time: i64,
+        probe: Result<(Availability, Option<u64>), ProbeError>,
+    ) {
+        let (availability, bytes, failures, last_failure) = match probe {
+            Ok((kind, len)) => (kind, len, 0, None),
+            Err(error) => {
+                let failure = error.0;
+                (
+                    Availability::Unknown,
+                    None,
+                    self.sources
+                        .get(&n)
+                        .map_or(1, |s| s.failures.saturating_add(1)),
+                    Some(failure),
+                )
+            }
         };
         let delta = self.chain.map_or(0, |c| c.epoch.saturating_sub(n));
         let interval = match availability {
@@ -106,6 +177,7 @@ impl Snapshot {
                 retry_at: time + interval,
                 failures,
                 last_ready,
+                last_failure,
             },
         );
     }
@@ -216,26 +288,47 @@ fn head(c: &Client) -> Result<Chain> {
     )
 }
 
-fn len(c: &Client, url: String) -> Result<Option<u64>> {
-    let r = c.head(url).header("Accept-Encoding", "identity").send()?;
+fn len(c: &Client, url: String, stage: FailureStage) -> Result<Option<u64>, ProbeError> {
+    let r = c
+        .head(url)
+        .header("Accept-Encoding", "identity")
+        .send()
+        .map_err(|error| ProbeError::request(stage, &error))?;
     if r.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    ensure!(
-        r.status() == StatusCode::OK
-            && r.headers().get("content-range").is_none()
-            && r.headers().get_all("content-length").iter().count() == 1,
-        "invalid archive HEAD"
-    );
-    let length: u64 = r.headers()["content-length"].to_str()?.parse()?;
-    ensure!(length > 0, "empty archive response");
+    if r.status().is_redirection() {
+        return Err(ProbeError::new(stage, FailureKind::Redirect));
+    }
+    if r.status() != StatusCode::OK {
+        return Err(ProbeError::new(stage, FailureKind::Status));
+    }
+    if r.headers().get("content-range").is_some() {
+        return Err(ProbeError::new(stage, FailureKind::Range));
+    }
+    if r.headers().get_all("content-length").iter().count() != 1 {
+        return Err(ProbeError::new(stage, FailureKind::Header));
+    }
+    let length = r
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .ok_or_else(|| ProbeError::new(stage, FailureKind::Parse))?;
+    if length == 0 {
+        return Err(ProbeError::new(stage, FailureKind::Empty));
+    }
     Ok(Some(length))
 }
-fn car(c: &Client, n: u64) -> Result<(Availability, Option<u64>)> {
-    let Some(bytes) = len(c, format!("{OF}/{n}/epoch-{n}.car"))? else {
+fn car(c: &Client, n: u64) -> Result<(Availability, Option<u64>), ProbeError> {
+    let Some(bytes) = len(c, format!("{OF}/{n}/epoch-{n}.car"), FailureStage::Car)? else {
         return Ok((Availability::Missing, None));
     };
-    let index = len(c, format!("{OF}/{n}/epoch-{n}-slot-ranges.raw"))?;
+    let index = len(
+        c,
+        format!("{OF}/{n}/epoch-{n}-slot-ranges.raw"),
+        FailureStage::Index,
+    )?;
     // Discovery is an advisory input. The replay engine still checks the
     // actual index contents, CAR coverage and state commitments.
     Ok((
@@ -283,8 +376,9 @@ fn probe(first: u64, mut state: Snapshot) -> Result<Observation> {
                     state.observe(
                         n,
                         now(),
-                        res.join()
-                            .unwrap_or_else(|_| Err(anyhow::anyhow!("archive probe failed"))),
+                        res.join().unwrap_or_else(|_| {
+                            Err(ProbeError::new(FailureStage::Car, FailureKind::Join))
+                        }),
                     );
                     sources.insert(n, state.sources[&n]);
                 }
@@ -470,6 +564,7 @@ mod tests {
                 retry_at: at + POLL,
                 failures: 0,
                 last_ready: Some(at),
+                last_failure: None,
             },
         );
         commit(&mut db, next, at)?;
@@ -510,6 +605,7 @@ mod tests {
                 retry_at: at + 1,
                 failures: 0,
                 last_ready: Some(at),
+                last_failure: None,
             },
         );
         assert!(commit(&mut db, bad, at).is_err());
@@ -578,7 +674,11 @@ mod tests {
         s.observe(1011, 620, Ok((Availability::Ready, Some(500))));
         assert_eq!(s.newest_car(), Some(1011));
         for time in 700..710 {
-            s.observe(1011, time, Err(anyhow::anyhow!("timeout")));
+            s.observe(
+                1011,
+                time,
+                Err(ProbeError::new(FailureStage::Car, FailureKind::Timeout)),
+            );
         }
         assert!(s.newest_car().is_none());
         assert_eq!(s.sources[&1011].last_ready, Some(620));

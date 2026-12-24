@@ -63,6 +63,9 @@ fn validate_reason(
     let n = order.plan.epoch;
     let attempt = order.attempt;
     match v["reason"].as_str() {
+        Some(diagnostic::follow::REASON) => {
+            diagnostic::follow::supersession(c, v, n, attempt, order.id, drain)?;
+        }
         Some(relief::REASON) => {
             ensure!(relief::confirmed(c, order, r)?, "unverified pressure yield")
         }

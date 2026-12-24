@@ -244,10 +244,9 @@ When both orders match the same repair ticket and attempt, the repair thread can
 #### Return a paused E1000 diagnostic to the normal controller
 
 This two-step handoff is limited to the historical E1000 assignment of a
-1000-tip campaign. It leaves the failed attempt in Repair. The original ticket,
-artifacts, failed diagnostic, both physical drain receipts and the bound
-configuration remain intact. A missing applied slot or restore stop still
-blocks restore approval. This procedure grants no production retry.
+1000-tip campaign. It queues a fresh attempt after a failed private
+diagnostic. A missing applied slot or restore stop still blocks restore
+approval. The new attempt must acquire and verify its own inputs.
 
 1. After the diagnostic has failed and drained, pause the existing
    `--diagnose-ticket --stop-after-restore` controller. While it still owns
@@ -258,11 +257,15 @@ generation-supervisor --state "$STATE" prepare-diagnostic-handoff \
   --config "$CONFIG" --sha256 "$SHA" --ticket "$TICKET"
 ```
 
-2. Review the private `diagnostic-follow-<generation>.json` and its SHA-256.
-   The `generation-supervisor-diagnostic-follow-v1` request pins the campaign,
+2. Review the private `diagnostic-follow-v2-<generation>.json` and its SHA-256.
+   The `generation-supervisor-diagnostic-follow-v2` request pins the campaign,
    epoch, controller generation, boot, PID, start ticks, executable hash, bound
    config, runtime hash, ticket, original operation and drain, diagnostic
-   operation, drain and result hash. It requires `retry_authorized=false`.
+   operation, drain and result hash. Check `fresh_replay=true`, failed attempt
+   1, fresh attempt 2, all three old artifact IDs and the fresh config digest.
+   If the old config used a staged snapshot, the generated
+   `diagnostic-replay-<generation>.json` removes only that spent E1000 handoff.
+   The fresh attempt will acquire the same versioned snapshot through GCS.
    An active neighbor, pending status, changed release, live capture, missing
    failure proof or mismatched controller blocks the handoff.
 3. After approval, drain that same controller with `control drain`. Confirm
@@ -278,14 +281,44 @@ generation-supervisor --state "$STATE" run --headless --listen --campaign "$UUID
 
 The new writer checks the stopped controller, leases, retained evidence and
 release before consuming the request in a single SQLite transaction. It
-preserves the failed diagnostic and its receipts, retires the failed attempt's
-scratch artifacts, and moves E1000 from `Repair` to `Reconcile` for a fresh
-attempt. It does not create restore evidence or mark the failed restore
-successful. The campaign stays paused, so inspect the resulting status and
-resume only after the replacement release is present. For later restarts use
+records the old ticket's supersession, preserves the failure and diagnostic
+receipts, and moves E1000 from `Repair` to `Reconcile`. The durable attempt
+counter advances when the coordinator assigns fresh artifact IDs. Keep
+the old files until verified landing and normal retirement. The campaign
+stays paused. Check the fresh binding and available capacity before resuming.
+If interrupted after consumption and before the config switch, restart with
+`--follow` and bind the request's exact `fresh_config` pin. For later restarts use
 `--follow` without the one-time argument. Until E1000 lands, binding stays
 limited to that epoch. A different reviewed runtime still requires the
 ordinary repair approval.
+
+#### Repair a consumed v1 handoff
+
+If an older v1 handoff was already consumed before it wrote the fresh ordinary
+GCS binding, do not repeat the handoff. First run the read-only migration check
+against the original v1 handoff digest while the current controller is still
+running:
+
+```sh
+generation-supervisor --state "$STATE" check-diagnostic-migration \
+  --campaign "$UUID" --sha256 "$V1_HANDOFF_SHA"
+```
+
+After the existing controller is paused, drained, and stopped, run exactly one
+replacement with the same source revision:
+
+```sh
+generation-supervisor --state "$STATE" run --headless --listen \
+  --campaign "$UUID" --follow \
+  --migrate-diagnostic-follow "$V1_HANDOFF_SHA"
+```
+
+This migration requires the original failed receipt, physical drain, immutable
+supersession evidence, an empty E1000 owner/effect state, and the exact current
+binding. It writes a new config with only the spent E1000 bootstrap handoff
+removed, records a separate migration receipt, and rebinds ordinary GCS for
+attempt 2. It never retries the diagnostic, fabricates restore evidence, or
+allocates the new attempt by itself.
 
 #### First restore observation after local repair expires
 
