@@ -11,6 +11,21 @@ writes zeroes into the retired fields. The [Agave 4.1 Bank loader](https://githu
 reconstructs them from the schedule and the rooted Rent sysvar. The version
 marker 1.2.0 alone cannot identify the writer.
 
+## What reaches a .jet archive
+
+The Bank's cached epoch and RentCollector belong to the input snapshot. Older
+snapshots supply their original values. Only the pinned retired layout takes
+the reconstruction path. Neither cache occupies any bytes in V1 or V2 archives.
+
+The archive header and first block identify the **output** epoch. For example,
+a snapshot from epoch 999 can seed an archive for epoch 1000. Account writes
+also carry their own `rent_epoch`. Preserve that value exactly, including zero,
+ordinary epoch numbers and `u64::MAX`. The snapshot layout cannot predict it.
+
+The [archive regression](../tests/snapshot_archive_fields.rs) checks the size
+of the epoch notification before compression and reads back account metadata
+for both wire versions at epochs 229 and 1000.
+
 ## Separate historical node build
 
 Use a clean checkout of the approved revision. Keep the runtime copy outside
