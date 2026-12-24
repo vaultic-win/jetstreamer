@@ -1,0 +1,28 @@
+--- a/src/serde_snapshot.rs
++++ b/src/serde_snapshot.rs
+@@ -58,3 +58,4 @@
+ mod obsolete_accounts;
++pub mod rooted;
+ mod status_cache;
+ mod storage;
+@@ -830,4 +831,7 @@
+     E: SerializableStorage + std::marker::Sync,
+ {
++    let full = bank_fields.incremental.is_none()
++        && snapshot_accounts_db_fields.incremental_snapshot_accounts_db_fields.is_none()
++        && snapshot_accounts_db_fields.full_snapshot_accounts_db_fields.2 == bank_fields.full.slot;
+     let mut bank_fields = bank_fields.collapse_into();
+     let (accounts_db, reconstructed_accounts_db_info) = reconstruct_accountsdb_from_fields(
+@@ -846,4 +850,12 @@
+     let runtime_config = Arc::new(runtime_config.clone());
+
++    rooted::restore(
++        &mut bank_fields,
++        genesis_config,
++        &bank_rc,
++        &reconstructed_accounts_db_info.calculated_accounts_lt_hash,
++        full,
++        limit_load_slot_count_from_snapshot.is_some(),
++    )?;
+     let bank = Bank::new_from_snapshot(
+         bank_rc,

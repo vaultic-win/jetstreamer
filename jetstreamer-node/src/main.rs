@@ -7166,6 +7166,8 @@ fn archive_generation_profile() -> String {
         feature = "epochs209-212-singleton-qualification"
     )))]
     let route = "old-faithful-to-horizon-v2";
+    #[cfg(rooted_snapshot)]
+    let route = format!("{route}-rooted-snapshot-v1");
     format!(
         "jetstreamer-node/{}/{route}@{}",
         env!("CARGO_PKG_VERSION"),
@@ -9154,6 +9156,19 @@ fn load_bank_from_snapshot_archive(
         None
     };
 
+    // Detect the retired cache fields before unpacking the pinned historical
+    // archive. This check grants neither live capture nor skipped verification.
+    let enforce_hash = env_truthy_default("JETSTREAMER_ENFORCE_ARCHIVE_HASH", true);
+    let rooted = live_rooted::manifest::historical_restore(
+        &full_snapshot,
+        limit_load_slot_count_from_snapshot.is_some(),
+        enforce_hash,
+    )
+    .map_err(|err| format!("snapshot compatibility: {err:#}"))?;
+    if rooted {
+        validate_mainnet_genesis_hash(genesis_config.hash())?;
+    }
+
     let archive_tag = snapshot_archive
         .file_name()
         .and_then(|name| name.to_str())
@@ -9379,24 +9394,36 @@ fn load_bank_from_snapshot_archive(
         farm_start.elapsed().as_secs_f64()
     );
 
-    let bank = snapshot_bank_utils::bank_from_snapshot_dir(
-        &account_run_paths,
-        &bank_snapshot,
-        &genesis_config,
-        &runtime_config,
-        None,
-        limit_load_slot_count_from_snapshot,
-        false,
-        accounts_db_config,
-        accounts_update_notifier,
-        exit,
-    )
+    let load = || {
+        snapshot_bank_utils::bank_from_snapshot_dir(
+            &account_run_paths,
+            &bank_snapshot,
+            &genesis_config,
+            &runtime_config,
+            None,
+            limit_load_slot_count_from_snapshot,
+            false,
+            accounts_db_config,
+            accounts_update_notifier,
+            exit,
+        )
+    };
+    let bank = if rooted {
+        #[cfg(rooted_snapshot)]
+        {
+            solana_runtime::serde_snapshot::rooted::with_full_archive(full_snapshot.slot(), load)
+        }
+        #[cfg(not(rooted_snapshot))]
+        return Err("missing rooted snapshot runtime".to_owned());
+    } else {
+        load()
+    }
     .map_err(|err| format!("failed to build bank from snapshot archive: {err}"))?;
 
     let bank_hash = bank.get_snapshot_hash();
     let archive_hash = *full_snapshot.hash();
     if bank_hash != archive_hash {
-        if env_truthy_default("JETSTREAMER_ENFORCE_ARCHIVE_HASH", true) {
+        if enforce_hash {
             return Err(format!(
                 "snapshot archive hash mismatch: deserialized bank: {bank_hash:?}, snapshot archive: {archive_hash:?}"
             ));

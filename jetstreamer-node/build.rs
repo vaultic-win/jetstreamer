@@ -353,6 +353,13 @@ fn main() {
     };
     println!("cargo:rustc-env=JETSTREAMER_BUILD_REVISION={revision}{dirty_suffix}",);
 
+    println!("cargo:rustc-check-cfg=cfg(rooted_snapshot)");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_ROOTED_SNAPSHOT");
+    println!("cargo:rerun-if-changed=snapshot-compat");
+    if let Some(mode) = env::var_os("JETSTREAMER_ROOTED_SNAPSHOT") {
+        assert_eq!(mode, "1", "unexpected snapshot compatibility build mode");
+        println!("cargo:rustc-cfg=rooted_snapshot");
+    }
     println!("cargo:rerun-if-env-changed=RUSTC");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../Cargo.lock");

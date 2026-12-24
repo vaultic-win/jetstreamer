@@ -1,0 +1,64 @@
+# Historical full snapshot compatibility
+
+The mainnet full archive at slot 431981560 has legacy Bank epoch zero and an
+empty RentCollector. The slot belongs to epoch 999. The old loader trusts both
+fields until it has built the index. The historical node now checks the archive
+before extraction. A stock build rejects the retired fields. The live snapshot
+probe and live backend continue to require a compatible legacy Bank.
+
+The [Agave 4.1 serializer](https://github.com/anza-xyz/agave/blob/v4.1.0/runtime/src/serde_snapshot.rs)
+writes zeroes into the retired fields. The [Agave 4.1 Bank loader](https://github.com/anza-xyz/agave/blob/v4.1.0/runtime/src/bank.rs)
+reconstructs them from the schedule and the rooted Rent sysvar. The version
+marker 1.2.0 alone cannot identify the writer.
+
+## Separate historical node build
+
+Use a clean checkout of the approved revision. Keep the runtime copy outside
+the repository in a private build directory on the designated volume. Run the
+following from the repository root with TMPDIR and CARGO_TARGET_DIR set to
+private absolute build paths. The patch applies solely to this node build.
+Leave the shared vendored runtime, Cargo configuration, lockfile, and R2
+publication reader unchanged.
+
+```bash
+set -euo pipefail
+umask 077
+: "${TMPDIR:?}" "${CARGO_TARGET_DIR:?}"
+test -z "$(git status --porcelain)"
+test "$(git rev-parse HEAD:vendor/solana-runtime-3.1.12)" = 73d43b9fbab0d737d780ce7d7d8dec6688f5084c
+runtime="$(mktemp -d "$TMPDIR/snapshot-runtime.XXXXXXXX")"
+git archive HEAD:vendor/solana-runtime-3.1.12 | tar -x -C "$runtime"
+source_dir="$PWD/jetstreamer-node/snapshot-compat"
+(cd "$runtime" && git apply --check "$source_dir/runtime.patch" && git apply "$source_dir/runtime.patch")
+cp "$source_dir/rooted.rs" "$runtime/src/serde_snapshot/rooted.rs"
+(cd "$runtime" && sha256sum --check "$source_dir/runtime.sha256")
+override="patch.crates-io.solana-runtime.path=\"$runtime\""
+JETSTREAMER_ROOTED_SNAPSHOT=1 cargo --config "$override" test --locked --offline \
+  -p jetstreamer-node --bin jetstreamer-node -- --test-threads=1
+```
+
+Use the same override and build variable for the separately reviewed release
+build. Keep the actual compiler inputs, features, source revision, binary hash,
+test record and distinct generation profile with the release. A missing override
+with the variable set is a compile error. Neither setting is needed by a stock
+node. The opt-in call is scoped to the synchronous load of the pinned full
+archive on one thread. Its temporary state is cleared even on errors.
+
+## Review before use
+
+Bind the exact GCS generation 1783867713260395, 108260267354 bytes,
+SHA-256 `23be3d211dfda484fd8b0649f589516edcefb010bdfc881e1de28b0a2b8c64fc`
+in the usual acquisition and custody checks. The node also requires mainnet
+genesis and the exact archive slot and accounts hash. Use fresh private scratch.
+The compatibility code never edits archived Bank or account bytes. It requires
+a full recomputed accounts lattice hash and checks the rooted Clock, EpochSchedule
+and Rent before constructing the Bank. The ordinary Bank hash, stakes, status
+cache, bootstrap and replay checkpoints remain mandatory.
+
+The synthetic tests exercise the retired layout, real index construction and
+directory loading. They cannot certify the producer version, actual bootstrap,
+active feature set or cross-epoch replay. Check those separately, including
+feature changes around the epoch boundary. Bind the fresh archive provenance
+and independent boundaries in the approved reader plan. Require matching full
+playback, remote readback and conditional publication before claiming delivery.
+This code grants no retry, cleanup or runtime transition.

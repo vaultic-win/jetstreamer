@@ -26,13 +26,17 @@ pub(super) struct Header {
     slot: u64,
     bank_epoch: u64,
     storage_slots: u64,
+    #[serde(skip)]
+    retired: bool,
+    #[serde(skip)]
+    empty_rent: bool,
 }
 
 impl Header {
     pub(super) fn require_v3(&self) -> Result<()> {
         let expected = self.slot / SLOTS;
         ensure!(
-            self.storage_slots > 0 && self.bank_epoch == expected,
+            self.storage_slots > 0 && self.bank_epoch == expected && !self.empty_rent,
             "snapshot at slot {} is incompatible with Agave 3.1.12: Bank epoch {} (expected {}), {} legacy storage slots. Use a matching replay runtime and retained ledger",
             self.slot,
             self.bank_epoch,
@@ -72,6 +76,50 @@ struct BankPrefix {
     _rent: RentCollector,
     _schedule: (u64, u64, bool, u64, u64),
     _inflation: [f64; 6],
+}
+
+// Match the complete Agave 4.1 writer sentinel. In particular, neither
+// version 1.2.0 nor epoch zero by itself is a format discriminator.
+fn retired(prefix: &BankPrefix) -> Result<bool> {
+    Ok(prefix.epoch == 0
+        && prefix._ancestors.is_empty()
+        && prefix._fees == 0
+        && prefix._fee_calculator == 0
+        && prefix._collected_rent == 0
+        && prefix._schedule == (SLOTS, SLOTS, false, 0, 0)
+        && bincode::serialize(&prefix._rent)? == [0; 66])
+}
+
+// Only the historical E1000 bootstrap is a candidate for the separate
+// compatibility runtime. The live validator always retains require_v3().
+const BOOTSTRAP: u64 = 431_981_560;
+const ACCOUNTS_HASH: &str = "CBAyMJyZkq1uSJhJSbUSiJZdjTeykA6nyuChXaH2PDwY";
+
+pub(crate) fn historical_restore(
+    info: &FullSnapshotArchiveInfo,
+    skip: bool,
+    enforce_hash: bool,
+) -> Result<bool> {
+    if info.slot() != BOOTSTRAP {
+        return Ok(false);
+    }
+    let header = inspect(info.path())?;
+    if !header.retired {
+        header.require_v3()?;
+        return Ok(false);
+    }
+    ensure!(
+        cfg!(rooted_snapshot),
+        "snapshot has retired Bank epoch and RentCollector fields at slot {BOOTSTRAP}. A qualified rooted snapshot runtime is required"
+    );
+    ensure!(
+        info.hash().0.to_string() == ACCOUNTS_HASH
+            && header.storage_slots > 0
+            && !skip
+            && enforce_hash,
+        "expected the pinned E1000 archive with full verification"
+    );
+    Ok(true)
 }
 
 fn integer(input: &mut impl Read) -> Result<u64> {
@@ -133,6 +181,8 @@ fn bank(mut input: impl Read, expected: u64) -> Result<Header> {
     Ok(Header {
         slot: expected,
         bank_epoch: prefix.epoch,
+        retired: retired(&prefix)?,
+        empty_rent: bincode::serialize(&prefix._rent)? == [0; 66],
         storage_slots,
     })
 }
@@ -217,23 +267,107 @@ mod tests {
     const SLOT: u64 = 483_198_270;
 
     fn manifest(epoch: u64, storage: bool) -> Vec<u8> {
-        let mut bank = bincode::serialize(&BankPrefix {
-            slot: SLOT,
+        manifest_at(SLOT, epoch, storage, |_| {})
+    }
+
+    fn manifest_at(
+        slot: u64,
+        epoch: u64,
+        storage: bool,
+        change: impl Fn(&mut BankPrefix),
+    ) -> Vec<u8> {
+        let mut fields = BankPrefix {
+            slot,
             epoch,
             _hashes_per_tick: Some(12_500),
             _forks: vec![(100, 1)],
             ..BankPrefix::default()
-        })
-        .unwrap();
+        };
+        change(&mut fields);
+        let mut bank = bincode::serialize(&fields).unwrap();
         // Empty vote accounts, delegations, two stake counters, history,
         // three unused collections, unused epoch stakes and is_delta.
         bank.extend([0; 9 * 8 + 1]);
         let mut map = std::collections::BTreeMap::new();
         if storage {
-            map.insert(SLOT - 1, vec![(123_u64, 4096_u64)]);
+            map.insert(slot - 1, vec![(123_u64, 4096_u64)]);
         }
-        bank.extend(bincode::serialize(&(map, 0_u64, SLOT)).unwrap());
+        bank.extend(bincode::serialize(&(map, 0_u64, slot)).unwrap());
         bank
+    }
+
+    #[test]
+    fn pinned_historical_route_requires_exact_sentinel_and_checks() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let archive = |hash: &str, manifest: Vec<u8>| -> Result<_> {
+            let path = tmp
+                .path()
+                .join(format!("snapshot-{BOOTSTRAP}-{hash}.tar.zst"));
+            let mut tar = tar::Builder::new(Vec::new());
+            for (name, data) in [
+                ("version".to_owned(), b"1.2.0".as_slice()),
+                (
+                    format!("snapshots/{BOOTSTRAP}/{BOOTSTRAP}"),
+                    manifest.as_slice(),
+                ),
+            ] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_cksum();
+                tar.append_data(&mut header, name, data)?;
+            }
+            std::fs::write(&path, zstd::stream::encode_all(&tar.into_inner()?[..], 1)?)?;
+            Ok(FullSnapshotArchiveInfo::new_from_path(path)?)
+        };
+        let sentinel = |p: &mut BankPrefix| {
+            p._schedule = (SLOTS, SLOTS, false, 0, 0);
+            p._rent = bincode::deserialize(&[0; 66]).unwrap();
+        };
+        let good = manifest_at(BOOTSTRAP, 0, true, sentinel);
+        let file = archive(ACCOUNTS_HASH, good.clone())?;
+        let expected = historical_restore(&file, false, true);
+        if cfg!(rooted_snapshot) {
+            assert!(expected?);
+        } else {
+            assert!(expected.unwrap_err().to_string().contains("retired Bank"));
+        }
+        assert!(inspect(file.path())?.require_v3().is_err());
+        assert!(historical_restore(&file, true, true).is_err());
+        assert!(historical_restore(&file, false, false).is_err());
+        let wrong = archive(&solana_hash::Hash::new_unique().to_string(), good)?;
+        assert!(historical_restore(&wrong, false, true).is_err());
+        for invalid in [
+            manifest_at(BOOTSTRAP, 0, false, sentinel),
+            manifest_at(BOOTSTRAP, 999, true, sentinel),
+            manifest_at(BOOTSTRAP, 0, true, |p| {
+                sentinel(p);
+                p._rent.epoch = 1;
+            }),
+            manifest_at(BOOTSTRAP, 0, true, |p| {
+                sentinel(p);
+                p._ancestors.insert(BOOTSTRAP, 0);
+            }),
+            manifest_at(BOOTSTRAP, 0, true, |p| {
+                sentinel(p);
+                p._schedule.1 = 0;
+            }),
+            manifest_at(BOOTSTRAP, 0, true, |p| {
+                sentinel(p);
+                p._fees = 1;
+            }),
+            manifest_at(BOOTSTRAP, 0, true, |p| {
+                sentinel(p);
+                p._fee_calculator = 1;
+            }),
+            manifest_at(BOOTSTRAP, 0, true, |p| {
+                sentinel(p);
+                p._collected_rent = 1;
+            }),
+        ] {
+            let info = archive(ACCOUNTS_HASH, invalid)?;
+            assert!(historical_restore(&info, false, true).is_err());
+        }
+        Ok(())
     }
 
     #[test]
@@ -330,3 +464,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(all(test, rooted_snapshot))]
+mod rooted_test;
