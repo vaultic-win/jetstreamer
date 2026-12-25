@@ -1,6 +1,7 @@
 use super::*;
 use replay::tests::{fixture, login, metadata};
 use tempfile::TempDir;
+mod restored_snapshot;
 
 #[test]
 fn busy_reports_get_one_pass_before_the_next_transfer_batch() {
@@ -789,7 +790,7 @@ fn intent(
                 id.to_string(),
                 e.epoch,
                 db.generation,
-                now(),
+                o.issued,
                 json!(e.phase).as_str(),
                 serde_json::to_string(&o)?
             ],

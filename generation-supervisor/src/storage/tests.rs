@@ -145,7 +145,10 @@ impl ScratchBackend for Backend {
     }
     fn put_if_absent(&self, o: &Object, body: &[u8]) -> Result<String> {
         let key = o.key();
-        assert!(key.starts_with("generation-supervisor-test-node-scratch/"));
+        assert!(key.starts_with(&format!(
+            "generation-supervisor-{}-scratch/",
+            self.scope.node
+        )));
         assert!(!key.contains(".jet"));
         assert!(!self.objects.borrow().contains_key(&key));
         let etag = format!("\"{}\"", sha(body));
@@ -1228,4 +1231,29 @@ fn pre_readback_journal_upgrade_preserves_objects_and_requires_fresh_proof() -> 
         7
     );
     Ok(())
+}
+
+impl Store<'_> {
+    pub(crate) fn restore_before_replay(
+        &mut self,
+        e: &crate::state::Epoch,
+        cursor: &str,
+    ) -> Result<()> {
+        self.probe = Some(|_| Ok(()));
+        let mut b = Backend::new();
+        b.scope.node.clone_from(&self.node);
+        let id = e.artifacts[0];
+        let set = self.park_for_controller(id, cursor.into(), reserve(), &b)?;
+        self.restore(id, set, reserve(), &b)?;
+        let consumer = format!("controller-{set}");
+        let receipt = crate::state::evidence(
+            self.db,
+            e.epoch,
+            "storage-restore-installed",
+            &serde_json::json!({"consumer":consumer,"epoch_version":e.version,"set":set,
+                "artifact":id,"installed": self.load(id)?.manifest.digest()?, "node":self.node}),
+        )?;
+        self.accept_restore(id, set, &consumer, &receipt, &b)?;
+        manage::release_cleared(self, &self.sweep()?)
+    }
 }
