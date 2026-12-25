@@ -106,7 +106,11 @@ to independently reconstruct the expected [V1 provenance](../jetstreamer-horizon
 from the approved build, mainnet genesis, bootstrap kind, slot and hash,
 epoch interval and observed metadata policy. Hash the exact bytes returned
 by `encode_archive_provenance`. Use `jetstreamer-node/VERSION/ROUTE@REVISION`
-with `rooted-blockstore-v1` for capture or `old-faithful-to-horizon-v2` for replay.
+with `rooted-blockstore-v1` for capture. For CAR replay, the ordinary build
+uses `old-faithful-to-horizon-v2`. A build with `JETSTREAMER_ROOTED_SNAPSHOT=1`
+uses `old-faithful-to-horizon-v2-rooted-snapshot-v1` even when the new
+bootstrap uses the ordinary loader. Check the approved binary's build
+record before choosing the provenance recipe.
 Match [Agave's runtime descriptor](../jetstreamer-node/src/compatibility.rs)
 and [node encoding](../jetstreamer-node/src/main.rs). Later live epochs use
 the carried parent Bank. Never derive the approval
