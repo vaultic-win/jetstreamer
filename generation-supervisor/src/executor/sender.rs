@@ -398,7 +398,7 @@ impl TraceSender {
     pub(crate) const OPENING_EPOCH: u64 = 273;
     pub(crate) const TURBINE_EPOCH: u64 = 294;
     pub(crate) const RETURN_DATA_EPOCH: u64 = 295;
-    pub(crate) const RETURN_DATA_DEPLOY_EPOCHS: [u64; 2] = [290, 298];
+    pub(crate) const RETURN_DATA_DEPLOY_EPOCHS: [u64; 3] = [290, 298, 281];
     pub const ED25519_EPOCH: u64 = 295;
 
     pub(crate) fn return_data_epoch(epoch: u64) -> bool {
@@ -635,7 +635,7 @@ impl Order {
                     && self.plan.private_tail.is_none()
                     && sender.loader_worker.is_some()
                     && sender.turbine_worker.is_none(),
-                "return-data observer requires an isolated epoch 290, 295 or 298 diagnostic"
+                "return-data observer requires an isolated epoch 281, 290, 295 or 298 diagnostic"
             );
             return Ok(Some(return_data));
         }
@@ -1447,7 +1447,7 @@ mod tests {
             grant.default_observers().next_back(),
             grant.loader_worker.as_ref()
         );
-        for epoch in [290, 298] {
+        for epoch in [281, 290, 298] {
             let mut deployment = order.clone();
             deployment.plan.epoch = epoch;
             assert_eq!(deployment.execution_plan()?.worker, observer.worker);
@@ -1457,7 +1457,7 @@ mod tests {
             deployment.action = Action::Replay;
             assert_eq!(deployment.execution_plan()?.worker, base);
         }
-        for epoch in [281, 289, 291, 294, 296, 297, 299, 300] {
+        for epoch in [280, 282, 289, 291, 294, 296, 297, 299, 300] {
             let mut wrong = order.clone();
             wrong.plan.epoch = epoch;
             assert!(wrong.worker_trace().is_none());

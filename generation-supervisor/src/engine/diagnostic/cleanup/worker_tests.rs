@@ -122,6 +122,10 @@ fn campaign_at(
             capture::OPENING_SLOT,
             capture::OPENING_SLOT + 1,
         )?;
+    } else if n == 281 {
+        loader::failure(&mut result, &original)?;
+    }
+    if matches!(n, capture::OPENING_EPOCH | 281) {
         let f = result.replay_failure.as_mut().unwrap();
         f.as_object_mut().unwrap().remove("worker_execution");
         f.as_object_mut().unwrap().remove("trace");

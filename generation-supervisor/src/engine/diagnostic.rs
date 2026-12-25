@@ -835,7 +835,7 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.accounts_delta_hash') IS 'text' AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.freeze.reward_records_sha256') IS 'text' AND
                      json_type(d.result,'$.replay_failure.worker_execution.matched.vote.boundary.transition.rewards') IS 'object')
-              WHEN d.epoch IN (?9,?13) AND json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL THEN
+              WHEN d.epoch IN (?9,?13,?14) AND json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL THEN
                 NOT (json_extract(d.result,'$.exit') IS 1 AND
                      json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'InvalidAccountData' AND
@@ -914,6 +914,7 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
             capture::OPENING_EPOCH,
             capture::OPENING_SLOT,
             capture::RETURN_DATA_DEPLOY_EPOCHS[1],
+            capture::RETURN_DATA_DEPLOY_EPOCHS[2],
         ],
         |r| {
             Ok((
