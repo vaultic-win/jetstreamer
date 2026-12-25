@@ -320,6 +320,51 @@ impl Store<'_> {
         self.check_tree(&a)
     }
 
+    // A snapshot can rotate through scratch while waiting for its first
+    // replay. No replay consumer existed then, so there was no suspended
+    // repair pin. This path only supplies a private diagnostic copy.
+    pub(crate) fn rebind_diagnostic_snapshot(
+        &self,
+        e: &Epoch,
+        replay: &Order,
+        file: &mut FileProof,
+    ) -> Result<()> {
+        let id = *e.artifacts.first().context("no snapshot")?;
+        let a = self.load(id)?;
+        let set = a.set.as_ref().context("missing restored snapshot set")?;
+        if set.repair.is_some() {
+            return self.rebind_repair_snapshot(e, replay.id, file);
+        }
+        let consumer = format!("replay-{}-{}", e.epoch, e.attempt);
+        ensure!(
+            idle(e)
+                && a.phase == Cleared
+                && a.epoch == e.epoch
+                && a.creator == format!("e{}-a{}", e.epoch, e.attempt)
+                && a.released.contains(&a.creator)
+                && a.kind == Kind::Snapshot
+                && a.epoch_dir.is_some()
+                && a.lane.is_none()
+                && qualified_pin(&a, &consumer)
+                && matches!(replay.action, Action::Replay)
+                && replay.node == self.node
+                && replay.attempt == e.attempt
+                && replay.plan.epoch == e.epoch
+                && replay.plan.snapshot_path() == file.path
+                && replay.plan.cache_path() == self.recorded_path(e.artifacts[1])?
+                && replay.plan.output_dir() == self.recorded_path(e.artifacts[2])?
+                && self.snapshot_matches(&a, file),
+            "unrelated pre-replay snapshot"
+        );
+        self.check_pre_replay_return(&a, replay, file, &consumer)?;
+        self.verify_dir(&a)?;
+        self.check_tree(&a)?;
+        let identity = (&fs::symlink_metadata(&file.path)?).into();
+        self.check_tree(&a)?;
+        file.identity = identity;
+        Ok(())
+    }
+
     // Only an accepted controller restore may replace the download's inode.
     // The original receipt remains immutable. The child hashes the copy again.
     pub(crate) fn rebind_repair_snapshot(

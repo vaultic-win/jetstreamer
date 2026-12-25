@@ -381,10 +381,15 @@ pub(super) fn finish(
     })
 }
 
-fn snapshot(db: &State, e: &Epoch, old: &Order, storage: &Store<'_>) -> Result<replay::FileProof> {
+pub(super) fn snapshot(
+    db: &State,
+    e: &Epoch,
+    old: &Order,
+    storage: &Store<'_>,
+) -> Result<replay::FileProof> {
     let mut file = acquired_snapshot(db, e, old)?;
     if file.identity != (&fs::symlink_metadata(&file.path)?).into() {
-        storage.rebind_repair_snapshot(e, old.id, &mut file)?;
+        storage.rebind_diagnostic_snapshot(e, old, &mut file)?;
     }
     Ok(file)
 }

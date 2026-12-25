@@ -108,6 +108,10 @@ pub(crate) fn diagnostic_fixture() -> Result<(TempDir, ReplayPlan, FileProof)> {
 #[test]
 fn diagnostic_uses_an_independent_verified_copy_only() -> Result<()> {
     let (_tmp, plan, original) = diagnostic_fixture()?;
+    check_diagnostic_copy(&plan, original)
+}
+
+pub(crate) fn check_diagnostic_copy(plan: &ReplayPlan, original: FileProof) -> Result<()> {
     let mut checks = Vec::new();
     plan.diagnostic_snapshot(&original, |copied, checking| {
         checks.push((copied, checking));
