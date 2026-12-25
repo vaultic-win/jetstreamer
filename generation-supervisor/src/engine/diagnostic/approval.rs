@@ -8,6 +8,7 @@ mod sbpf;
 use document::Document;
 pub use rooted::{approve_rooted_restore, inspect_rooted_restore};
 pub use sbpf::vote::{approve_vote_restore, inspect_vote_restore};
+pub(super) use sbpf::vote::{check_stopped_accounts, locked_stopped_accounts};
 pub use sbpf::{approve_sbpf_restore, inspect_sbpf_restore};
 
 pub(super) fn quiet(db: &State) -> Result<()> {

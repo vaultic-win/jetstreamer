@@ -12,7 +12,7 @@ operator authorizes space recovery and a replacement image separately.
 | --- | --- |
 | Spent private diagnostic account pairs and index files | Separate offline retirement below |
 | Diagnostic Bank, status cache, empty link targets, snapshot and workspace | Cleanup after verified landing |
-| First and second production inputs, caches and outputs | Superseded attempt cleanup after verified landing |
+| Production inputs, caches and outputs from all attempts | Superseded attempt cleanup after verified landing |
 | Compact delivery evidence and shared inputs | Retain according to their own dependencies |
 
 An extracted accounts directory can have several names for each inode. Count
@@ -21,6 +21,22 @@ removal. The original allocation in a receipt is an inventory measurement.
 Never add it to free space or count the previous attempt toward a fresh one.
 
 ## Retire just the diagnostic account files
+
+The original command supports the second repair. It also supports a separate
+maintenance window on the exact fourth Vote failure. No other attempt
+can use this route. The fourth repair requires all twelve production claims,
+four original drains, both previous operator reviews and the spent diagnostic
+`f6217337-ec55-4f3d-bfa6-727fe4a7d9fd`. It rechecks the same failure and
+predecessor as Vote inspection without constructing a retry proposal.
+
+For that fourth repair, first preserve a verified private backup of the
+account pairs and index files on separate storage. Check the backup against
+the originals after durable write and reopen, including contents, paths,
+hardlinks, sparse ranges, ownership and modes. Verify reconstruction outside
+the campaign. Leave the Bank, snapshot, status cache, link targets and
+all other evidence in place. A reconstruction cannot stand in for the
+original inode identities. Close all backup handles and get separate
+retirement authorization. Stop if either storage budget or verification fails.
 
 1. Verify the diagnostic operation UUID and digest of its exact
    `diagnostic-drain.json` against the spent handoff and creation records.
@@ -42,7 +58,8 @@ Never add it to free space or count the previous attempt toward a fresh one.
 
 The command derives the workspace from the order. It checks all links,
 mounts and references and requires the reviewed inventory of 421344 account
-pairs and 8193 index files before the first removal. It keeps the farm
+pairs and 8193 index files before the first removal. The fourth repair
+also requires 601952649216 allocated bytes in that inventory. It keeps the farm
 directory so the Bank's recorded
 `account_path_0` still resolves. It preserves the epoch hashes, versions,
 Bank, status cache and stage records. It cannot withdraw a production claim,
@@ -56,6 +73,9 @@ Never manually finish a partial batch. Confirm the terminal
 `diagnostic_accounts_removed` event, original allocated bytes, remaining
 paths and actual space on the campaign volume. Use a fresh full-lifetime
 resource estimate, including reserve, before authorizing more work.
+The fourth repair checks the matching start and completion events in order.
+An unfinished cursor blocks Vote approval. Always inspect the stopped
+generation again after maintenance.
 
 ## Qualify the replacement before inspecting the stopped campaign
 
@@ -218,12 +238,15 @@ The E1000 warmup crossed slot 431984064 on attempt 4. It stopped at the
 first transaction of slot 431988464. Mainnet accepted the signed Vote
 authorization. The old program returned `InvalidInstructionData`.
 The last applied slot was 431988463. Preserve the four production
-assignments, both mismatch files, the diagnostic and all original
+assignments, both mismatch files, the diagnostic evidence and all original
 operation and approval records. A consumed earlier decision cannot
 authorize this transition.
 
 1. Require independent operator authority and a fresh physical capacity
-   check before stopping the controller. Charge a full new acquisition.
+   check before stopping the controller. If the attempt cannot fit, only
+   separately authorized [diagnostic maintenance](#retire-just-the-diagnostic-account-files)
+   can proceed under its own capacity check. Measure again after maintenance.
+   Charge a full new acquisition.
    The failed lane's resident bytes give no credit to a disjoint attempt.
    On the original storage plan the simultaneous requirements in bytes
    are 824633720832 floor, 32000000000 guard, 10000000000 staging,
@@ -270,7 +293,9 @@ Do not preallocate attempt 5. Record the separate time of inspection.
   `vote_v4_activation_slot` 409968000, `compute_units` 36600, and the
   independently verified `transaction_sha256` and `instruction_sha256`.
   Verify the delayed commission activation at 428112000 and Bank test
-  results. The header probe alone cannot certify Bank restoration.
+  results, the prefunding activation at 422928004 and its System Program
+  tests, and the pending feature and Bank transition checks for 432000000.
+  The header probe alone cannot certify Bank restoration.
 * Use `generation-supervisor-vote-restore-approval-v1` with the exact
   observation, stopped generation, original and replacement config pins,
   qualification and same review fields as above. Independently authenticate

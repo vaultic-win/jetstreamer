@@ -382,9 +382,36 @@ fn retained(c: &Connection, attempt: u64) -> Result<Value> {
     Ok(row)
 }
 
+// Only the stopped A4 account sweep can resume the exact diagnostic it
+// names. Every replay review requires completed retirement or no journal.
+enum DiagnosticHandoff<'a> {
+    Complete,
+    A4Accounts { operation: Uuid, drain: &'a str },
+}
+
+impl DiagnosticHandoff<'_> {
+    fn verify(self, db: &State, diag: &Order, digest: &str) -> Result<()> {
+        match self {
+            Self::Complete => cleanup::accounts::check_handoff(db, diag, digest),
+            Self::A4Accounts { operation, drain } => {
+                ensure!(
+                    diag.id == operation && digest == drain,
+                    "different diagnostic account retirement"
+                );
+                cleanup::accounts::check_cursor(db, diag, digest)
+            }
+        }
+    }
+}
+
 // The A2 grant was consumed when A3 ran. Do not temporarily reinsert that
 // pending grant or ask the current-ticket API to validate a spent ticket.
-fn rooted_history(db: &State, pin: &r2::Bound, order: &Order) -> Result<History> {
+fn rooted_history(
+    db: &State,
+    pin: &r2::Bound,
+    order: &Order,
+    handoff: DiagnosticHandoff<'_>,
+) -> Result<History> {
     let c = &db.conn;
     let first = retained(c, 1)?;
     let second = retained(c, 2)?;
@@ -490,7 +517,7 @@ fn rooted_history(db: &State, pin: &r2::Bound, order: &Order) -> Result<History>
         .as_str()
         .context("missing diagnostic result")?;
     let drained = status_drain(db, &diag, result, run.original, &run.ticket)?;
-    cleanup::accounts::check_handoff(db, &diag, &drained.sha256)?;
+    handoff.verify(db, &diag, &drained.sha256)?;
     ensure!(
         old["schema"] == "generation-supervisor-diagnostic-follow-v1"
             && old["controller"]["boot"] == order.boot
@@ -606,7 +633,7 @@ fn subject(
         "different bootstrap image"
     );
 
-    let history = rooted_history(db, pin, &order)?;
+    let history = rooted_history(db, pin, &order, DiagnosticHandoff::Complete)?;
     let artifacts: [Uuid; 3] = e.artifacts.as_slice().try_into()?;
     check_assignments(db, &history, &artifacts, order.id)?;
     let predecessor = r2::export_predecessor(db, &e)?;
@@ -1221,6 +1248,34 @@ mod tests {
             *changed.pointer_mut(path).unwrap() = wrong;
             assert!(!failed_warmup(&changed), "{path}");
         }
+    }
+
+    #[test]
+    fn retirement_is_specific_to_the_diagnostic_and_cannot_clear_a_replay_handoff() -> Result<()> {
+        let (_root, db, _, _, original, diag, _) =
+            crate::engine::diagnostic::closed_status_fixture()?;
+        let digest = sha("diagnostic drain");
+        DiagnosticHandoff::Complete.verify(&db, &diag, &digest)?;
+        for (operation, drain) in [(original.id, digest.as_str()), (diag.id, DRAIN)] {
+            let error = DiagnosticHandoff::A4Accounts { operation, drain }
+                .verify(&db, &diag, &digest)
+                .unwrap_err();
+            assert_eq!(error.to_string(), "different diagnostic account retirement");
+        }
+        let key = format!("diagnostic_accounts:{}", diag.id);
+        let cursor = json!({
+            "binding":{},
+            "progress":{"accounts":421344,"indexes":8193,"allocated":4096,
+                "preserved":sha("proof"),"remaining":1,"suffixes":[sha("remaining")]}
+        });
+        put(&db.conn, &key, &cursor)?;
+        assert!(
+            DiagnosticHandoff::Complete
+                .verify(&db, &diag, &digest)
+                .is_err()
+        );
+        assert_eq!(get::<Value>(&db.conn, &key)?, Some(cursor));
+        Ok(())
     }
 
     #[test]

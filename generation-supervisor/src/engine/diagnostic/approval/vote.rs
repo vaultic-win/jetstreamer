@@ -1,7 +1,10 @@
 //! One reviewed transition from the drained Vote program mismatch to A5.
 //! Keep every earlier attempt and its independently authenticated disposition.
 use super::super::*;
-use super::{BYTES, GENERATION, N, Replacement, SLOT, SNAPSHOT, offline, release, retained};
+use super::{
+    BYTES, DiagnosticHandoff, GENERATION, N, Replacement, SLOT, SNAPSHOT, offline, release,
+    retained,
+};
 use crate::engine::{
     sbpf_dump,
     vote_dump::{self, AFTER_SHA, BEFORE_SHA, DRAIN, DUMP, FAILURE, ORDER, RESULT},
@@ -361,7 +364,12 @@ fn verify_incident(order: &Order, v: &Value) -> Result<()> {
 // The consumed A3 review links the exact A4 reader, image and config to
 // the earlier diagnostic migration and rooted restore. Recheck its durable
 // evidence without reactivating a spent grant or extending its validity.
-fn history(db: &State, pin: &r2::Bound, order: &Order) -> Result<History> {
+fn history(
+    db: &State,
+    pin: &r2::Bound,
+    order: &Order,
+    handoff: DiagnosticHandoff<'_>,
+) -> Result<History> {
     let c = &db.conn;
     let third = retained(c, 3)?;
     let retry = third["retry"].as_str().context("missing A3 retry")?;
@@ -374,7 +382,7 @@ fn history(db: &State, pin: &r2::Bound, order: &Order) -> Result<History> {
     let prior = effect(db, o.operation)?;
     sbpf_dump::committed(db, &prior)?;
     sbpf_dump::verify(&prior.plan.root)?;
-    let h = super::rooted_history(db, &doc.original, &prior)?;
+    let h = super::rooted_history(db, &doc.original, &prior, handoff)?;
     ensure!(
         retry == SBPF_RETRY
             && prior.digest()? == sbpf_dump::ORDER
@@ -457,13 +465,27 @@ fn empty_output(order: &Order) -> Result<()> {
     Ok(())
 }
 
-fn subject(
+// Internal evidence of the stopped failure. It contains no replacement
+// and cannot serve as a Vote review observation.
+struct FailedAttempt {
+    epoch: Epoch,
+    cfg: Config,
+    ticket_sha256: String,
+    order: Order,
+    file: replay::FileProof,
+    history: History,
+    artifacts: [Uuid; 3],
+    predecessor_sha256: String,
+    observed_at: i64,
+}
+
+fn failed_attempt(
     db: &State,
     pin: &r2::Bound,
     ticket: &str,
-    next: &r2::Bound,
     generation: i64,
-) -> Result<(Epoch, Observation)> {
+    handoff: DiagnosticHandoff<'_>,
+) -> Result<FailedAttempt> {
     offline(db)?;
     follow::settled(db)?;
     let c = &db.conn;
@@ -517,7 +539,7 @@ fn subject(
     );
 
     empty_output(&order)?;
-    let history = history(db, pin, &order)?;
+    let history = history(db, pin, &order, handoff)?;
     let artifacts: [Uuid; 3] = e.artifacts.as_slice().try_into()?;
     ensure!(
         artifacts[2].to_string() == OUTPUT,
@@ -530,6 +552,37 @@ fn subject(
         order.id,
     )?;
     let predecessor_sha256 = predecessor(&r2::export_predecessor(db, &e)?)?;
+    Ok(FailedAttempt {
+        epoch: e,
+        cfg,
+        ticket_sha256,
+        order,
+        file,
+        history,
+        artifacts,
+        predecessor_sha256,
+        observed_at: view["exited_at"].as_i64().context("missing exit time")?,
+    })
+}
+
+fn subject(
+    db: &State,
+    pin: &r2::Bound,
+    ticket: &str,
+    next: &r2::Bound,
+    generation: i64,
+) -> Result<(Epoch, Observation)> {
+    let FailedAttempt {
+        epoch,
+        cfg,
+        ticket_sha256,
+        order,
+        file,
+        history,
+        artifacts,
+        predecessor_sha256,
+        observed_at,
+    } = failed_attempt(db, pin, ticket, generation, DiagnosticHandoff::Complete)?;
     let replacement: Replacement =
         serde_json::from_value(replacement::check_vote(db, &cfg, next, N, 4, &file)?)?;
     ensure!(
@@ -555,7 +608,7 @@ fn subject(
         result_sha256: RESULT.into(),
         drain_sha256: DRAIN.into(),
         failure: REPAIR.into(),
-        observed_at: view["exited_at"].as_i64().context("missing exit time")?,
+        observed_at,
         node_sha256: order.plan.node.sha256,
         snapshot_slot: SLOT,
         snapshot_bytes: file.bytes,
@@ -566,7 +619,7 @@ fn subject(
         replacement,
         retry_authorized: false,
     };
-    Ok((e, observation))
+    Ok((epoch, observation))
 }
 
 fn disjoint(h: &History, current: &[Uuid; 3], id: Uuid) -> bool {
@@ -626,26 +679,81 @@ pub fn inspect_vote_restore(
     Ok(serde_json::to_value(observation)?)
 }
 
+fn stopped_accounts(
+    db: &State,
+    pin: &r2::Bound,
+    operation: Uuid,
+    drain: &str,
+) -> Result<FailedAttempt> {
+    failed_attempt(
+        db,
+        pin,
+        TICKET,
+        db.generation,
+        DiagnosticHandoff::A4Accounts { operation, drain },
+    )
+}
+
+pub(in crate::engine::diagnostic) fn check_stopped_accounts(
+    db: &State,
+    pin: &r2::Bound,
+    operation: Uuid,
+    drain: &str,
+) -> Result<()> {
+    stopped_accounts(db, pin, operation, drain)?;
+    Ok(())
+}
+
+pub(in crate::engine::diagnostic) fn locked_stopped_accounts<'a>(
+    db: &'a State,
+    pin: &r2::Bound,
+    operation: Uuid,
+    drain: &str,
+) -> Result<Store<'a>> {
+    let failed = stopped_accounts(db, pin, operation, drain)?;
+    lock_retained(
+        db,
+        &failed.history,
+        failed.artifacts,
+        &failed.order.boot,
+        &failed.file.identity,
+    )
+}
+
 // The read-only inspection never opens Store (its lease updates the storage
 // generation). Reconfirm every retained inode and all four production drains on
 // the writer side, keeping this lease through the disposition transaction.
 fn locked<'a>(db: &'a State, o: &Observation) -> Result<Store<'a>> {
+    ensure!(
+        o.operation.to_string() == OPERATION && o.drain_sha256 == DRAIN && o.order_sha256 == ORDER,
+        "different A4 observation"
+    );
+    lock_retained(db, &o.history, o.artifacts, &o.boot, &o.snapshot_identity)
+}
+
+fn lock_retained<'a>(
+    db: &'a State,
+    history: &History,
+    artifacts: [Uuid; 3],
+    boot: &str,
+    snapshot_identity: &replay::Identity,
+) -> Result<Store<'a>> {
     let prior: super::Review = serde_json::from_value(receipt(
         &db.conn,
         N,
         "restore_review",
-        &o.history.sbpf_review,
+        &history.sbpf_review,
     )?)?;
     let storage = super::locked(db, &prior.observation)?;
-    for artifact in o.artifacts {
+    for artifact in artifacts {
         storage.path(artifact)?;
     }
-    let (order, result, drain) = retirement::terminal_with_store(db, N, 4, &o.artifacts, &storage)?;
+    let (order, result, drain) = retirement::terminal_with_store(db, N, 4, &artifacts, &storage)?;
     ensure!(
-        order.id == o.operation
-            && drain == o.drain_sha256
-            && order.digest()? == o.order_sha256
-            && order.boot == o.boot
+        order.id.to_string() == OPERATION
+            && drain == DRAIN
+            && order.digest()? == ORDER
+            && order.boot == boot
             && matches!(order.action, Action::Replay)
             && order.trace_sender.is_none()
             && order.system_scope.is_some()
@@ -664,7 +772,7 @@ fn locked<'a>(db: &'a State, o: &Observation) -> Result<Store<'a>> {
     ensure!(
         held.sha256 == SNAPSHOT
             && held.bytes == BYTES
-            && held.identity == o.snapshot_identity
+            && &held.identity == snapshot_identity
             && held.identity == (&fs::symlink_metadata(&held.path)?).into(),
         "different A4 GCS acquisition"
     );
@@ -1227,5 +1335,28 @@ mod tests {
         assert_eq!(db.epoch(e.epoch)?, e);
         assert!(repair::pending_retry(&db.conn, e.epoch)?.is_none());
         Ok(())
+    }
+
+    #[test]
+    fn account_checks_refuse_a_live_or_unrelated_campaign_without_taking_storage() -> Result<()> {
+        let (_root, db, e, _) = crate::engine::abort_fixture()?;
+        let root = tempfile::tempdir()?;
+        let (doc, _) = fixture(root.path())?;
+        let id = doc.observation.history.diagnostic;
+        let drain = sha("diagnostic");
+        put(&db.conn, "pause", &true)?;
+        let rejected = || -> Result<()> {
+            let changes = db.conn.total_changes();
+            assert!(check_stopped_accounts(&db, &doc.original, id, &drain).is_err());
+            assert!(locked_stopped_accounts(&db, &doc.original, id, &drain).is_err());
+            assert_eq!(db.conn.total_changes(), changes);
+            assert_eq!(db.epoch(e.epoch)?, e);
+            assert!(repair::pending_retry(&db.conn, e.epoch)?.is_none());
+            Ok(())
+        };
+        let owner = crate::engine::register(&db, true)?;
+        rejected()?;
+        drop(owner);
+        rejected()
     }
 }
