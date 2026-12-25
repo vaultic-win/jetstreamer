@@ -367,6 +367,13 @@ impl Config {
                             .contains_key(&executor::TraceSender::OPENING_EPOCH)),
                 "opening observer requires an independent epoch 273 assignment"
             );
+            let epoch = executor::TraceSender::ED25519_ONLY_EPOCH;
+            ensure!(
+                sender.ed25519_only_worker.is_none()
+                    || (self.assigned.contains(&epoch)
+                        && !self.replay.private_tails.contains_key(&epoch)),
+                "Ed25519-only observer requires an independent epoch 282 assignment"
+            );
             sender.validate(&self.replay)?;
             sender.node.executable()?;
             for observer in sender.observers() {

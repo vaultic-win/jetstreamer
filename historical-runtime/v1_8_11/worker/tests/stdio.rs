@@ -108,12 +108,15 @@ fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
     let turbine_return_data = "--probe-worker-turbine-return-data-v1";
     let return_data = "--probe-worker-return-data-v1";
     let ed25519 = "--probe-worker-ed25519-v1";
+    let ed25519_only = "--probe-worker-ed25519-only-v1";
     let selected = if cfg!(feature = "turbine-loader-observer") {
         turbine_loader
     } else if cfg!(feature = "turbine-return-data-observer") {
         turbine_return_data
     } else if cfg!(feature = "ed25519-observer") {
         ed25519
+    } else if cfg!(feature = "ed25519-only-observer") {
+        ed25519_only
     } else if cfg!(feature = "return-data-observer") {
         return_data
     } else {
@@ -126,6 +129,7 @@ fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
         turbine_return_data,
         return_data,
         ed25519,
+        ed25519_only,
     ] {
         if selected != other {
             rejected_probe(other, false)?;
@@ -175,6 +179,7 @@ fn turbine_probe_reuses_the_freeze_packet() -> io::Result<()> {
     rejected_probe("--probe-worker-turbine-return-data-v1", true)?;
     rejected_probe("--probe-worker-return-data-v1", true)?;
     rejected_probe("--probe-worker-ed25519-v1", true)?;
+    rejected_probe("--probe-worker-ed25519-only-v1", true)?;
     Ok(())
 }
 

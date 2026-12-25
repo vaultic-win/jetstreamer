@@ -130,6 +130,13 @@ struct QualifyTraceArgs {
     turbine_return_data_worker_sha256: Option<String>,
     #[arg(long, requires = "turbine_return_data_worker", value_parser=parse_trace_revision)]
     turbine_return_data_worker_revision: Option<String>,
+    /// Isolated E282 Ed25519 diagnostic with the passive loader control.
+    #[arg(long, requires_all = ["loader_worker", "ed25519_only_worker_sha256", "ed25519_only_worker_revision"])]
+    ed25519_only_worker: Option<PathBuf>,
+    #[arg(long, requires = "ed25519_only_worker", value_parser=parse_review)]
+    ed25519_only_worker_sha256: Option<String>,
+    #[arg(long, requires = "ed25519_only_worker", value_parser=parse_trace_revision)]
+    ed25519_only_worker_revision: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -912,6 +919,9 @@ fn main() -> Result<()> {
                 turbine_return_data_worker,
                 turbine_return_data_worker_sha256,
                 turbine_return_data_worker_revision,
+                ed25519_only_worker,
+                ed25519_only_worker_sha256,
+                ed25519_only_worker_revision,
             } = *args;
             let db = State::open(&dir, None, false)?;
             let cfg = engine::load_config(&db, &config, &config_sha256)?;
@@ -1022,6 +1032,17 @@ fn main() -> Result<()> {
             }
             if opening_273 {
                 sender = sender.with_opening_273(&cfg.replay)?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) = (
+                ed25519_only_worker,
+                ed25519_only_worker_sha256,
+                ed25519_only_worker_revision,
+            ) {
+                sender = sender.with_ed25519_only_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
             }
             print(&sender)
         }
@@ -1924,6 +1945,30 @@ mod commands {
             .chain(chain.iter().flatten().copied())
             .chain(["--opening-273"]);
         assert_eq!(Cli::try_parse_from(opening).is_ok(), ed25519);
+        // E282 needs the passive control. It can be enrolled with or without
+        // every sibling, and cannot itself grant the E273 comparison.
+        let mut only = chain.clone();
+        only.extend([
+            ["--ed25519-only-worker", "/ed-only"],
+            ["--ed25519-only-worker-sha256", &digest],
+            ["--ed25519-only-worker-revision", &revision],
+        ]);
+        assert_eq!(parse(&only).is_ok(), loader);
+        let opening = base
+            .into_iter()
+            .chain(only.iter().flatten().copied())
+            .chain(["--opening-273"]);
+        assert_eq!(Cli::try_parse_from(opening).is_ok(), loader && ed25519);
+        for i in chain.len()..only.len() {
+            let mut partial = only.clone();
+            partial.remove(i);
+            assert!(parse(&partial).is_err(), "missing {}", only[i][0]);
+            if i > chain.len() {
+                let mut bad = only.clone();
+                bad[i][1] = "bad";
+                assert!(parse(&bad).is_err(), "invalid {}", only[i][0]);
+            }
+        }
         for (i, pin) in chain.iter().enumerate() {
             let mut partial = chain.clone();
             partial.remove(i);

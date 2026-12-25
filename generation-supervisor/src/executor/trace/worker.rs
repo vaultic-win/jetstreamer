@@ -96,7 +96,8 @@ fn evidence_permitted(o: &Observation, order: &Order) -> bool {
             || sender.turbine_loader_worker.as_ref() == Some(observer)
             || sender.turbine_return_data_worker.as_ref() == Some(observer)
             || sender.return_data_worker.as_ref() == Some(observer)
-            || sender.ed25519_worker.as_ref() == Some(observer);
+            || sender.ed25519_worker.as_ref() == Some(observer)
+            || sender.ed25519_only_worker.as_ref() == Some(observer);
         let elf = sender.elf_worker.as_ref() == Some(observer)
             || sender.turbine_worker.as_ref() == Some(observer)
             || loader;
@@ -261,6 +262,7 @@ mod tests {
             opening_273: false,
             turbine_loader_worker: None,
             turbine_return_data_worker: None,
+            ed25519_only_worker: None,
             node: replay::Bound {
                 path: "/trace/parent".into(),
                 sha256: sha("parent"),
@@ -555,29 +557,48 @@ mod tests {
 
     #[test]
     fn return_data_accepts_loader_and_elf_evidence_only_for_its_isolated_order() -> Result<()> {
-        check_loader_and_elf_evidence(false)
+        check_loader_and_elf_evidence(Experiment::ReturnData)
     }
 
     #[test]
     fn ed25519_inherits_loader_and_elf_evidence_only_for_its_isolated_order() -> Result<()> {
-        check_loader_and_elf_evidence(true)
+        check_loader_and_elf_evidence(Experiment::Combined)
     }
 
-    fn check_loader_and_elf_evidence(ed25519: bool) -> Result<()> {
+    #[test]
+    fn ed25519_only_inherits_correlated_loader_and_elf_evidence_only_for_e282() -> Result<()> {
+        check_loader_and_elf_evidence(Experiment::Ed25519Only)
+    }
+
+    enum Experiment {
+        ReturnData,
+        Combined,
+        Ed25519Only,
+    }
+
+    fn check_loader_and_elf_evidence(experiment: Experiment) -> Result<()> {
         let (_tmp, mut order) = diagnostic_order()?;
         grant(&mut order);
         enroll_boundary(&mut order);
-        order.plan.epoch = TraceSender::RETURN_DATA_EPOCH;
         order.trace_sender.as_mut().unwrap().freeze_worker = Some(pin(&order, "freeze"));
         order.trace_sender.as_mut().unwrap().elf_worker = Some(pin(&order, "elf"));
         order.trace_sender.as_mut().unwrap().loader_worker = Some(pin(&order, "loader"));
-        let observer = pin(&order, "return-data");
-        order.trace_sender.as_mut().unwrap().return_data_worker = Some(observer.clone());
-        assert_eq!(order.worker_trace(), Some(&observer));
-        if ed25519 {
-            let observer = pin(&order, "ed25519");
-            order.trace_sender.as_mut().unwrap().ed25519_worker = Some(observer.clone());
+        if matches!(experiment, Experiment::Ed25519Only) {
+            order.plan.epoch = TraceSender::ED25519_ONLY_EPOCH;
+            order.attempt = 1;
+            let observer = pin(&order, "ed25519-only");
+            order.trace_sender.as_mut().unwrap().ed25519_only_worker = Some(observer.clone());
             assert_eq!(order.worker_trace(), Some(&observer));
+        } else {
+            order.plan.epoch = TraceSender::RETURN_DATA_EPOCH;
+            let observer = pin(&order, "return-data");
+            order.trace_sender.as_mut().unwrap().return_data_worker = Some(observer.clone());
+            assert_eq!(order.worker_trace(), Some(&observer));
+            if matches!(experiment, Experiment::Combined) {
+                let observer = pin(&order, "ed25519");
+                order.trace_sender.as_mut().unwrap().ed25519_worker = Some(observer.clone());
+                assert_eq!(order.worker_trace(), Some(&observer));
+            }
         }
 
         let mut frame = frame();
@@ -621,7 +642,16 @@ mod tests {
             for invalid in [&wrong, &mixed, &missing, &production] {
                 assert!(!saved.valid(invalid, Some(&mismatch), trace.as_ref()));
             }
-            if ed25519 {
+            if matches!(experiment, Experiment::Ed25519Only) {
+                let mut combined = order.clone();
+                combined.trace_sender.as_mut().unwrap().return_data_worker =
+                    Some(pin(&order, "return-data"));
+                assert!(!saved.valid(&combined, Some(&mismatch), trace.as_ref()));
+                let mut retry = order.clone();
+                retry.attempt = 2;
+                assert!(!saved.valid(&retry, Some(&mismatch), trace.as_ref()));
+            }
+            if matches!(experiment, Experiment::Combined) {
                 let mut incomplete = order.clone();
                 incomplete.trace_sender.as_mut().unwrap().return_data_worker = None;
                 assert!(!saved.valid(&incomplete, Some(&mismatch), trace.as_ref()));

@@ -3,6 +3,7 @@ use super::*;
 use capture::Upgrade;
 use flat_tests::traced;
 mod boundary;
+mod ed25519_only;
 mod elf;
 mod loader;
 mod opening273;
@@ -124,8 +125,13 @@ fn campaign_at(
         )?;
     } else if n == 281 {
         loader::failure(&mut result, &original)?;
+    } else if n == capture::ED25519_ONLY_EPOCH {
+        ed25519_only::failure(&mut result, &original)?;
     }
-    if matches!(n, capture::OPENING_EPOCH | 281) {
+    if matches!(
+        n,
+        capture::OPENING_EPOCH | 281 | capture::ED25519_ONLY_EPOCH
+    ) {
         let f = result.replay_failure.as_mut().unwrap();
         f.as_object_mut().unwrap().remove("worker_execution");
         f.as_object_mut().unwrap().remove("trace");
