@@ -398,14 +398,11 @@ impl TraceSender {
     pub(crate) const OPENING_EPOCH: u64 = 273;
     pub(crate) const TURBINE_EPOCH: u64 = 294;
     pub(crate) const RETURN_DATA_EPOCH: u64 = 295;
-    pub(crate) const RETURN_DATA_DEPLOY_EPOCH: u64 = 290;
+    pub(crate) const RETURN_DATA_DEPLOY_EPOCHS: [u64; 2] = [290, 298];
     pub const ED25519_EPOCH: u64 = 295;
 
     pub(crate) fn return_data_epoch(epoch: u64) -> bool {
-        matches!(
-            epoch,
-            Self::RETURN_DATA_EPOCH | Self::RETURN_DATA_DEPLOY_EPOCH
-        )
+        epoch == Self::RETURN_DATA_EPOCH || Self::RETURN_DATA_DEPLOY_EPOCHS.contains(&epoch)
     }
 
     pub(crate) fn default_observers(&self) -> impl DoubleEndedIterator<Item = &WorkerObserver> {
@@ -638,7 +635,7 @@ impl Order {
                     && self.plan.private_tail.is_none()
                     && sender.loader_worker.is_some()
                     && sender.turbine_worker.is_none(),
-                "return-data observer requires an isolated epoch 290 or 295 diagnostic"
+                "return-data observer requires an isolated epoch 290, 295 or 298 diagnostic"
             );
             return Ok(Some(return_data));
         }
@@ -1450,12 +1447,17 @@ mod tests {
             grant.default_observers().next_back(),
             grant.loader_worker.as_ref()
         );
-        let mut deployment = order.clone();
-        deployment.plan.epoch = 290;
-        assert_eq!(deployment.execution_plan()?.worker, observer.worker);
-        deployment.action = Action::Replay;
-        assert_eq!(deployment.execution_plan()?.worker, base);
-        for epoch in [289, 291, 294, 296] {
+        for epoch in [290, 298] {
+            let mut deployment = order.clone();
+            deployment.plan.epoch = epoch;
+            assert_eq!(deployment.execution_plan()?.worker, observer.worker);
+            let mut tail = deployment.clone();
+            tail.plan.private_tail = Some(epoch + 1);
+            assert!(tail.execution_plan().is_err());
+            deployment.action = Action::Replay;
+            assert_eq!(deployment.execution_plan()?.worker, base);
+        }
+        for epoch in [281, 289, 291, 294, 296, 297, 299, 300] {
             let mut wrong = order.clone();
             wrong.plan.epoch = epoch;
             assert!(wrong.worker_trace().is_none());

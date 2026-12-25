@@ -625,9 +625,11 @@ mod tests {
                 let mut incomplete = order.clone();
                 incomplete.trace_sender.as_mut().unwrap().return_data_worker = None;
                 assert!(!saved.valid(&incomplete, Some(&mismatch), trace.as_ref()));
-                let mut deployment = order.clone();
-                deployment.plan.epoch = TraceSender::RETURN_DATA_DEPLOY_EPOCH;
-                assert!(!saved.valid(&deployment, Some(&mismatch), trace.as_ref()));
+                for epoch in TraceSender::RETURN_DATA_DEPLOY_EPOCHS {
+                    let mut deployment = order.clone();
+                    deployment.plan.epoch = epoch;
+                    assert!(!saved.valid(&deployment, Some(&mismatch), trace.as_ref()));
+                }
             }
         }
         Ok(())
