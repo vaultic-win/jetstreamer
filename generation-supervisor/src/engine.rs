@@ -25,6 +25,8 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+mod backfill;
+pub use backfill::{approve_backfill_extension, inspect_backfill_extension};
 mod corroborate;
 pub(crate) mod diagnostic;
 pub(crate) mod final_check;

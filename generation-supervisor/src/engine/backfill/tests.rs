@@ -1,0 +1,523 @@
+use super::*;
+
+const NEXT: u64 = FIRST + 1;
+
+fn pin(name: &str) -> r2::Bound {
+    r2::Bound {
+        path: PathBuf::from("/").join(name),
+        sha256: sha(name),
+    }
+}
+
+fn configs() -> Result<(Config, Release, Config, Release)> {
+    let mut old: Config = serde_json::from_value(json!({
+        "destination":{"account":"1".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
+        "assigned":[1000],"rules":pin("rules"),"ownership":pin("release"),"uploader":pin("uploader"),
+        "replay":{"node":pin("stock"),"reader":pin("previous"),"threads":2,"root":"/epochs","genesis":"/genesis",
+            "manifests":{"/first":format!("sha256:{}",sha("first"))},
+            "nodes":{"1000":pin("approved")},"readers":{"1000":pin("reader")}}
+    }))?;
+    old.limits.system_scope = Some(Default::default());
+    old.limits.max_lanes = 1;
+    let active: Release = serde_json::from_value(json!({
+        "schema":"generation-supervisor-owner-v1","campaign":Uuid::new_v4(),"node":"host",
+        "boot":boot()?,"destination":old.destination,"exclusive":old.assigned,
+        "rules_sha256":old.rules.sha256,"uploader_sha256":old.uploader.sha256,
+        "source_revision":"a".repeat(40),"prior_writer_drained":true,"conditional_writes_verified":true,
+        "valid_until":1000,"transfers":{}
+    }))?;
+    let mut grant = active.clone();
+    grant.exclusive.insert(NEXT);
+    let mut next = old.clone();
+    next.assigned = grant.exclusive.clone();
+    next.ownership = pin("extended");
+    next.replay
+        .nodes
+        .insert(NEXT, old.replay.nodes[&FIRST].clone());
+    next.replay
+        .readers
+        .insert(NEXT, serde_json::from_value(json!(pin("new-plan")))?);
+    next.replay
+        .manifest_for
+        .insert(NEXT, PathBuf::from("/second"));
+    next.replay.manifests.insert(
+        PathBuf::from("/second"),
+        format!("sha256:{}", sha("second")),
+    );
+    Ok((old, active, next, grant))
+}
+
+#[test]
+fn same_agave_only_and_one_new_assignment() -> Result<()> {
+    let (old, active, next, grant) = configs()?;
+    assert_ne!(old.runtime_hash(&active)?, next.runtime_hash(&grant)?);
+    assert_eq!(policy(&old, &active, &next, &grant)?, NEXT);
+    let mut late = old.clone();
+    late.assigned = (FIRST..=1034).collect();
+    let mut also_late = active.clone();
+    also_late.exclusive.clone_from(&late.assigned);
+    assert!(
+        policy(&late, &also_late, &next, &grant)
+            .unwrap_err()
+            .to_string()
+            .contains("transaction v1")
+    );
+    for change in [
+        |n: &mut Config| {
+            n.assigned.remove(&FIRST);
+        },
+        |n: &mut Config| {
+            n.assigned.insert(NEXT + 1);
+        },
+        |n: &mut Config| {
+            n.replay.nodes.remove(&NEXT);
+        },
+        |n: &mut Config| {
+            n.replay.nodes.remove(&FIRST);
+        },
+        |n: &mut Config| {
+            n.replay.nodes.insert(NEXT, n.replay.node.clone());
+        },
+        |n: &mut Config| {
+            n.replay.readers.remove(&NEXT);
+        },
+        |n: &mut Config| {
+            n.replay.readers.remove(&FIRST);
+        },
+        |n: &mut Config| {
+            n.replay.manifests.remove(Path::new("/first"));
+        },
+        |n: &mut Config| {
+            n.replay.manifest_for.insert(NEXT, PathBuf::from("/first"));
+        },
+        |n: &mut Config| n.replay.threads += 1,
+        |n: &mut Config| n.limits.max_lanes += 1,
+        |n: &mut Config| n.limits.smt_overflow = true,
+        |n: &mut Config| n.repairs.enabled = true,
+        |n: &mut Config| n.uploader = pin("mutated"),
+        |n: &mut Config| n.limits.system_scope = None,
+        |n: &mut Config| n.rules = pin("other"),
+    ] {
+        let mut n = next.clone();
+        change(&mut n);
+        assert!(policy(&old, &active, &n, &grant).is_err());
+    }
+    for change in [
+        |r: &mut Release| r.valid_until -= 1,
+        |r: &mut Release| r.source_revision = "f".repeat(40),
+        |r: &mut Release| r.conditional_writes_verified = false,
+        |r: &mut Release| r.prior_writer_drained = false,
+        |r: &mut Release| {
+            r.transfers.insert(NEXT, pin("transfer"));
+        },
+        |r: &mut Release| {
+            r.exclusive.remove(&NEXT);
+        },
+        |r: &mut Release| r.node = "other".into(),
+    ] {
+        let mut r = grant.clone();
+        change(&mut r);
+        assert!(policy(&old, &active, &next, &r).is_err());
+    }
+    Ok(())
+}
+
+fn stopped_state() -> Result<(tempfile::TempDir, State)> {
+    let t = tempfile::tempdir()?;
+    let mut cfg = Campaign::new(node()?, FIRST, NEXT, t.path().join("epochs"))?;
+    cfg.track_tip = true;
+    let db = State::open(&t.path().join("state"), Some(cfg), true)?;
+    put(&db.conn, "mode", &"execute")?;
+    put(&db.conn, "follow", &db.generation)?;
+    put(&db.conn, "drain", &false)?;
+    Ok((t, db))
+}
+
+fn pair(n: u64) -> Result<r2::Observation> {
+    Ok(r2::Observation {
+        destination: configs()?.0.destination,
+        status: None,
+        pair: r2::Pair {
+            epoch: n,
+            archive: None,
+            checksum: None,
+        },
+    })
+}
+
+#[test]
+fn successor_requires_actual_absence_no_attempt_or_claim() -> Result<()> {
+    let (_t, db) = stopped_state()?;
+    let mut e = db.epoch(NEXT)?;
+    e.inventory = "missing".into();
+    db.save(&mut e, "missing")?;
+    let mut obs = pair(NEXT)?;
+    vacant(&db, &obs)?;
+    obs.status = Some(r2::Object {
+        bytes: vec![1],
+        etag: sha("status"),
+        version: None,
+    });
+    assert!(vacant(&db, &obs).is_err());
+    obs.status = None;
+    for change in [
+        |e: &mut Epoch| e.held = true,
+        |e: &mut Epoch| e.audit = true,
+        |e: &mut Epoch| e.archive_bytes = 1,
+        |e: &mut Epoch| e.restart_after = now() + 3600,
+        |e: &mut Epoch| e.attempt += 1,
+        |e: &mut Epoch| e.imported = true,
+        |e: &mut Epoch| e.landed = Some(1),
+        |e: &mut Epoch| e.prior_verified = true,
+        |e: &mut Epoch| e.operation = Some(Uuid::new_v4()),
+        |e: &mut Epoch| e.status = Some(json!({})),
+        |e: &mut Epoch| e.artifacts.push(Uuid::new_v4()),
+    ] {
+        let mut x = e.clone();
+        change(&mut x);
+        db.save(&mut x, "unavailable")?;
+        assert!(vacant(&db, &obs).is_err());
+        e.version = x.version;
+        db.save(&mut e, "reset")?;
+    }
+    let mut narrow = Intake::parse(&db.config, "1000")?;
+    narrow.revision = 1;
+    put(&db.conn, "intake_v1", &narrow)?;
+    assert!(!Intake::load(&db.conn, &db.config)?.active(NEXT));
+    assert!(vacant(&db, &obs).is_err());
+    db.conn
+        .execute("DELETE FROM settings WHERE k='intake_v1'", [])?;
+    vacant(&db, &obs)?;
+    fs::create_dir(db.config.root.join("epoch-1001"))?;
+    assert!(vacant(&db, &obs).is_err());
+    Ok(())
+}
+
+fn retire(db: &State) -> Result<(r2::Observation, Value)> {
+    let mut obs = pair(FIRST)?;
+    obs.pair.archive = Some(r2::ArchiveHead {
+        length: 321,
+        etag: "1".repeat(32),
+        version: None,
+        content_type: "application/octet-stream".into(),
+        metadata: BTreeMap::from([("sha256".into(), sha("archive"))]),
+        checksum_type: None,
+        checksum_sha256: None,
+    });
+    obs.pair.checksum = Some(r2::Object {
+        etag: "2".repeat(32),
+        version: None,
+        bytes: format!("{}  epoch-1000.jet\n", sha("archive")).into_bytes(),
+    });
+    let id = Uuid::new_v4().to_string();
+    let at = now();
+    let mut e = db.epoch(FIRST)?;
+    e.phase = Phase::Landed;
+    e.inventory = "ready-pair".into();
+    e.landed = Some(at);
+    db.save(&mut e, "test")?;
+    db.conn.execute(
+        "INSERT INTO landings VALUES(?,?,?,?)",
+        params![
+            FIRST,
+            id,
+            at,
+            json!({"pair":obs.pair,"destination":obs.destination}).to_string()
+        ],
+    )?;
+    assert!(completed(db, &obs).is_err());
+    let body = json!({"schema":"generation-supervisor-done-v1","epoch":FIRST,
+        "pair_digest":sha(json!([obs.destination,obs.pair]).to_string()),"parent":sha("parent"),"terminal":sha("terminal")});
+    let proof = json!({"done":body,"digest":sha(serde_json::to_vec(&(&id,at,&body))?)});
+    db.conn
+        .execute("UPDATE landings SET proof=?", [proof.to_string()])?;
+    Ok((obs, body))
+}
+
+#[test]
+fn predecessor_needs_compaction_bound_to_actual_pair_and_retirement() -> Result<()> {
+    let (_t, db) = stopped_state()?;
+    let (obs, body) = retire(&db)?;
+    assert_eq!(completed(&db, &obs)?.1, body);
+    let mut changed = obs.clone();
+    changed.pair.archive.as_mut().unwrap().version = Some("other".into());
+    assert!(completed(&db, &changed).is_err());
+    changed = obs.clone();
+    changed.pair.checksum = None;
+    assert!(completed(&db, &changed).is_err());
+    fs::create_dir_all(db.dir.join("diagnostics/epoch-1000"))?;
+    assert!(completed(&db, &obs).is_err());
+    Ok(())
+}
+
+fn save(dir: &Path, name: &str, obj: &impl Serialize) -> Result<r2::Bound> {
+    let bytes = serde_json::to_vec(obj)?;
+    let path = dir.join(name);
+    publish(&path, &bytes)?;
+    Ok(r2::Bound {
+        path,
+        sha256: sha(bytes),
+    })
+}
+
+#[test]
+fn renewed_lease_does_not_allow_policy_or_runtime_drift() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut old, mut active, _, _) = configs()?;
+    old.ownership = save(tmp.path(), "release", &active)?;
+    let config = save(tmp.path(), "config", &old)?;
+    renewal(&config, &old, &active)?;
+    active.valid_until += 500;
+    old.ownership = save(tmp.path(), "renewal", &active)?;
+    renewal(&config, &old, &active)?;
+    let mut changed = active.clone();
+    changed.valid_until -= 501;
+    assert!(renewal(&config, &old, &changed).is_err());
+    changed.valid_until = active.valid_until;
+    changed.source_revision = "f".repeat(40);
+    assert!(renewal(&config, &old, &changed).is_err());
+    old.limits.max_lanes += 1;
+    assert!(renewal(&config, &old, &active).is_err());
+    Ok(())
+}
+
+fn review(db: &State, cfg: &Config) -> Result<Review> {
+    let at = now();
+    let (row, _) = retire(db)?;
+    let mut e = db.epoch(NEXT)?;
+    e.inventory = "missing".into();
+    db.save(&mut e, "missing")?;
+    put(&db.conn, "inventory", &[row, pair(NEXT)?])?;
+    put(&db.conn, "inventory_at", &at)?;
+    put(&db.conn, "status_inventory_at", &at)?;
+    let (inventory_sha256, predecessor, _) = retired_prefix(db, &cfg.destination, NEXT)?;
+    Ok(Review {
+        schema: SCHEMA.into(),
+        issued_at: at,
+        valid_until: at + 150,
+        approve_one_epoch: true,
+        extension: Extension {
+            campaign: db.config.id,
+            boot: boot()?,
+            generation: db.generation,
+            epoch: NEXT,
+            original: save(&db.dir, "original", &configs()?.0)?,
+            approved_config: pin("original"),
+            replacement: save(&db.dir, "proposed", cfg)?,
+            prior_runtime: sha("old"),
+            next_runtime: sha("next"),
+            inventory_at: at,
+            inventory_sha256,
+            intake_sha256: sha(serde_json::to_vec(&Intake::load(&db.conn, &db.config)?)?),
+            predecessor,
+            seam: sha("seam"),
+            plan_sha256: sha("plan"),
+            provenance_sha256: sha("expected"),
+        },
+    })
+}
+
+#[test]
+fn review_is_exact_short_lived_and_needs_the_same_stopped_cut() -> Result<()> {
+    let (_tmp, db) = stopped_state()?;
+    let mut doc = review(&db, &configs()?.2)?;
+    let at = doc.issued_at;
+    let mut x: Extension = serde_json::from_value(json!(doc.extension))?;
+    doc.check(&x, at)?;
+    assert!(doc.check(&x, at - 1).is_err());
+    assert!(doc.check(&x, at + 150).is_err());
+    doc.approve_one_epoch = false;
+    assert!(doc.check(&x, at).is_err());
+    doc.approve_one_epoch = true;
+    doc.valid_until = at + 1801;
+    assert!(doc.check(&x, at).is_err());
+    doc.valid_until = at + 150;
+    for (field, _) in json!(x).as_object().unwrap() {
+        let mut altered = json!(x);
+        altered[field] = match field.as_str() {
+            "approved_config" | "original" | "replacement" => json!(pin("new")),
+            "inventory_at" | "generation" | "epoch" => json!(0),
+            "campaign" => json!(Uuid::new_v4()),
+            _ => json!(sha("drift")),
+        };
+        assert!(
+            doc.check(&serde_json::from_value(altered)?, at).is_err(),
+            "{field}"
+        );
+    }
+    x.inventory_at -= 1800;
+    doc.extension.inventory_at = x.inventory_at;
+    assert!(doc.check(&x, at).is_err());
+    stopped(&db)?;
+    put(&db.conn, "controller", &json!({"stale":true}))?;
+    assert!(stopped(&db).is_err());
+    db.conn
+        .execute("DELETE FROM settings WHERE k='controller'", [])?;
+    for field in ["pause", "drain"] {
+        put(&db.conn, field, &(field == "drain"))?;
+        assert!(stopped(&db).is_err());
+        put(&db.conn, field, &(field == "pause"))?;
+    }
+    stopped(&db)?;
+    Ok(())
+}
+
+#[test]
+fn interrupted_approval_fences_both_bindings_and_cannot_repeat() -> Result<()> {
+    let (tmp, db) = stopped_state()?;
+    let (_, _, cfg, _) = configs()?;
+    let doc = review(&db, &cfg)?;
+    let pin = save(tmp.path(), "review", &doc)?;
+    let dir = db.dir.clone();
+    drop(db);
+    let db = State::open(&dir, None, true)?;
+    assert!(committed(&db, &pin, &doc, &cfg).is_err());
+    let aborted = db.transaction(|_| -> Result<()> {
+        record_approval(&db, &pin, &doc)?;
+        bail!("simulated interruption");
+    });
+    assert!(aborted.is_err());
+    assert!(get::<Value>(&db.conn, routes::RESTORE_PENDING)?.is_none());
+    assert!(get::<Value>(&db.conn, &key(NEXT))?.is_none());
+    db.transaction(|_| record_approval(&db, &pin, &doc))?;
+    assert!(
+        db.transaction(|_| record_approval(&db, &pin, &doc))
+            .is_err()
+    );
+    drop(db);
+    let db = State::open(&dir, None, true)?;
+    let binding = |config: &r2::Bound| -> Result<()> {
+        let path = db.dir.join("execution-binding.json");
+        let data = json!({"campaign":db.config.id,"config":config});
+        let temp = save(&db.dir, &Uuid::new_v4().to_string(), &data)?;
+        fs::rename(temp.path, path)?;
+        Ok(())
+    };
+    assert!(committed(&db, &pin, &doc, &cfg).is_err());
+    binding(&doc.extension.original)?;
+    committed(&db, &pin, &doc, &cfg)?;
+    binding(&pin)?;
+    assert!(committed(&db, &pin, &doc, &cfg).is_err());
+    binding(&doc.extension.replacement)?;
+    committed(&db, &pin, &doc, &cfg)?;
+    assert!(db.paused()?);
+    assert_eq!(db.epoch(NEXT)?.attempt, 0);
+    assert!(!ready_for_dispatch(&db, &db.epoch(NEXT)?)?);
+    assert!(diagnostic::follow::settled_with_binding(&db, None).is_err());
+    let copy = save(tmp.path(), "copy", &doc)?;
+    assert!(committed(&db, &copy, &doc, &cfg).is_err());
+    for k in [
+        "capture_owner",
+        "capture_binding",
+        "pending_status_1001",
+        "report_pending",
+    ] {
+        put(&db.conn, k, &true)?;
+        assert!(committed(&db, &pin, &doc, &cfg).is_err(), "{k}");
+        db.conn.execute("DELETE FROM settings WHERE k=?", [k])?;
+    }
+    put(
+        &db.conn,
+        "status_inventory_at",
+        &(doc.extension.inventory_at + 1),
+    )?;
+    assert!(committed(&db, &pin, &doc, &cfg).is_err());
+    put(&db.conn, "status_inventory_at", &doc.extension.inventory_at)?;
+    committed(&db, &pin, &doc, &cfg)?;
+    let obs = get::<Vec<r2::Observation>>(&db.conn, "inventory")?.unwrap();
+    put(&db.conn, "inventory", &[&obs[1], &obs[0]])?;
+    assert!(committed(&db, &pin, &doc, &cfg).is_err());
+    put(&db.conn, "inventory", &obs)?;
+    fs::create_dir(db.config.root.join("epoch-1000"))?;
+    assert!(committed(&db, &pin, &doc, &cfg).is_err());
+    Ok(())
+}
+
+// Separate evidence directories, signed off independently. The opening and
+// closing windows need not share RPC ids, file names or response bytes.
+fn edges(root: &Path, n: u64, offset: u64, first_key: u8) -> Result<Value> {
+    let start = n * tip::SLOTS;
+    let end = start + tip::SLOTS;
+    let h = |b: u8| bs58::encode([b; 32]).into_string();
+    let mut refs = Vec::new();
+    let mut add = |name: &str, method: &str, params: Value, result: Value| -> Result<()> {
+        let id = offset + refs.len() as u64;
+        let response = save(
+            root,
+            &format!("{name}.json"),
+            &json!({"id":id,"jsonrpc":"2.0","result":result}),
+        )?;
+        let request = save(
+            root,
+            &format!("{name}-request.json"),
+            &json!({
+                "endpoint":"https://api.mainnet-beta.solana.com","started_unix_seconds":1,
+                "received_unix_seconds":2,"response_sha256":response.sha256,
+                "request":{"id":id,"jsonrpc":"2.0","method":method,"params":params}
+            }),
+        )?;
+        refs.extend([request, response]);
+        Ok(())
+    };
+    add(
+        "first-block-census",
+        "getBlocks",
+        json!([start,start+1023,{"commitment":"finalized"}]),
+        json!([start]),
+    )?;
+    add(
+        "terminal-block-census",
+        "getBlocks",
+        json!([end-1024,end+1023,{"commitment":"finalized"}]),
+        json!([end - 2, end - 1, end]),
+    )?;
+    let key = if n == FIRST { 1u8 } else { 3 };
+    for (name, slot, blockhash, parent) in [
+        ("parent-block", start - 1, key, key - 1),
+        ("first-block", start, first_key, key),
+        ("terminal-block", end - 1, key + 2, key + 1),
+        ("successor-block", end, key + 3, key + 2),
+    ] {
+        add(
+            name,
+            "getBlock",
+            json!([slot,{"commitment":"finalized","transactionDetails":"none","rewards":false,"maxSupportedTransactionVersion":0}]),
+            json!({"blockhash":h(blockhash),"previousBlockhash":h(parent),"parentSlot":slot-1,"blockHeight":slot-10}),
+        )?;
+    }
+    Ok(
+        json!({"epoch":n,"schema":"horizon-current-reader-epoch-expectation-v1",
+        "parent_slot":start-1,"parent_blockhash":h(key),"terminal_slot":end-1,
+        "terminal_blockhash":h(key+2),"independent_evidence":refs}),
+    )
+}
+
+#[test]
+fn independently_pinned_boundaries_must_agree_on_both_headers() -> Result<()> {
+    let (a, b, c) = (
+        tempfile::tempdir()?,
+        tempfile::tempdir()?,
+        tempfile::tempdir()?,
+    );
+    let prev = edges(a.path(), FIRST, 1, 2)?;
+    let mut next = edges(b.path(), NEXT, 30, 4)?;
+    let fork = edges(c.path(), NEXT, 60, 9)?;
+    let mut done = json!({"parent":landed::compact::edge(&prev,"parent")?,
+        "terminal":landed::compact::edge(&prev,"terminal")?});
+    assert_eq!(seam(&done, &prev, &next, NEXT)?.len(), 64);
+    // Both pairs are internally consistent, but disagree on the new child.
+    assert!(landing_links::finalized(&fork, NEXT)?.0.is_some());
+    assert!(seam(&done, &prev, &fork, NEXT).is_err());
+    let mut missing = next.clone();
+    missing["independent_evidence"]
+        .as_array_mut()
+        .unwrap()
+        .drain(0..2);
+    assert!(seam(&done, &prev, &missing, NEXT).is_err());
+    let valid = next.clone();
+    next["independent_evidence"][0]["sha256"] = json!(sha("wrong"));
+    assert!(seam(&done, &prev, &next, NEXT).is_err());
+    done["terminal"] = json!(sha("wrong"));
+    assert!(seam(&done, &prev, &valid, NEXT).is_err());
+    Ok(())
+}

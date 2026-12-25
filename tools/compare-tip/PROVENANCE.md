@@ -82,7 +82,19 @@ SHA-256 `23be3d211dfda484fd8b0649f589516edcefb010bdfc881e1de28b0a2b8c64fc`.
 These three custody checks are outside the V1 envelope. The selected origin
 determines the profile even if another producer uses the same snapshot.
 
-## Compute each E1000 digest
+### Historical backfill after E1000
+
+For E1001 through E1034, use `"kind":"car-rooted-build"` only if the
+separately reviewed rooted binary is reused with an ordinary compatible
+snapshot from the preceding epoch. Supply the actual new snapshot's
+`slot` and `snapshot_hash` as for CAR and the exact clean 40-character
+build revision. The binary selects its generation profile at compile time,
+so the suffix `-rooted-snapshot-v1` remains in the provenance even though
+the historical Bank conversion is restricted to the E1000 bootstrap.
+The ordinary binary continues to use `"kind":"car"`. Neither recipe proves
+the new snapshot is compatible or permits weakening Bank verification.
+
+## Compute each digest
 
 From the repository root, with cached dependencies and the approved input
 paths and lowercase SHA-256 pins already supplied, run

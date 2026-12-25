@@ -187,3 +187,71 @@ A successful live landing permits a separately authorized replay under
 `tip-audit-ops` under state. This replay cannot publish. A lost order keeps
 its reservation. A mismatch freezes retirement. Let the supervisor issue
 `live-N.retired.json` after corroboration and all retirement checks pass.
+
+## 5. Extend a reviewed historical follower by one epoch
+
+Use this procedure only for a paused, single-lane historical campaign
+starting at E1000 with a persisted runtime approval. A change to a reader
+or manifest changes the approved runtime hash. Ordinary lease renewal
+cannot authorize it. Each extension requires a new review. The transition
+keeps the UUID, requires a system scope and stops before E1035.
+
+1. Keep the current assignment in force through delivery, authenticated R2
+   readback, public playback, marker confirmation and status retirement.
+   Wait for the supervisor to remove obsolete attempts and compact every
+   prior landing. Verify the physical cleanup and retain the required proofs.
+2. Prepare the next adjacent epoch in the active intake range. Check
+   exclusive ownership, a missing remote pair with no status, finalized
+   Old Faithful CAR and index availability, and the enrolled GCS identity.
+   Leave time for a new inventory, acquisition, replay, publication and
+   retirement. The dispatcher checks the remaining lease at each step.
+3. Create a separate owner release that preserves all fields except for
+   adding this epoch to `exclusive` and optionally extending `valid_until`.
+   In a copy of the current config, bind this release, add the epoch to
+   `assigned` and pin its new singleton report in `replay.manifests` and
+   `replay.manifest_for[N]`. Set `replay.nodes[N]` explicitly to the
+   predecessor's effective executable. Preserve all older inputs.
+4. Independently qualify the new snapshot against the actual executable.
+   The [E1000 compatibility change](E1000-restore.md) applies only to its
+   pinned Bank. Later slots use ordinary deserialization. A different
+   retired-field layout needs its own qualification before approval. Check
+   the [build profile](../tools/compare-tip/PROVENANCE.md), compute the new
+   provenance independently and collect both finalized links as described
+   in section 3. Set `replay.readers[N]` to a new plan with the same qualification
+   and exactly one expectation for N. Its parent and first produced block
+   must match the previous terminal and successor, including heights.
+5. With maintenance authority, use `control pause`, confirm all work has
+   settled, and cleanly stop the sole follower. Check that no service will
+   auto-restart it. Keep the current binding and its files in place.
+
+Inspect while the paired inventory and status observations are under 30
+minutes old. After a lease-only renewal, also pass `--approved-config PATH`
+to name the previous approved config. The stored digest and original
+release must still match.
+
+```sh
+generation-supervisor --state "$STATE" inspect-backfill-extension \
+  --config "$CURRENT" --sha256 "$CURRENT_SHA" \
+  --replacement "$NEXT" --replacement-sha256 "$NEXT_SHA"
+```
+
+Have the operator check the complete observation, including the campaign,
+generation, runtime hashes, inventory, compact predecessor and independent
+reader link. Put the exact output object under `extension` in a private
+JSON file with schema `generation-supervisor-backfill-extension-v1`,
+`approve_one_epoch` set to true, and integer UTC Unix seconds `issued_at`
+and `valid_until` no more than 1800 seconds apart. Independently pin the
+file SHA-256. The command rechecks the evidence under the writer and
+destination locks before committing the change.
+
+```sh
+generation-supervisor --state "$STATE" approve-backfill-extension \
+  --review "$REVIEW" --sha256 "$REVIEW_SHA"
+```
+
+If interrupted after the database commit, keep the controller stopped.
+Use the identical review and command with `--finish-binding` to reconcile
+only that pending decision. Never clear a pending fence manually. Before
+any separate resume, restart the same approved follower paused, check its
+sole ownership and bound release, and require a newer authenticated status
+inventory. The extension does not allocate a replay or grant live capture.

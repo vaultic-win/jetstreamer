@@ -483,6 +483,30 @@ enum Cmd {
         #[arg(long, value_parser=parse_review)]
         drain_sha256: String,
     },
+    /// Inspect a stopped historical follower and its next assignment without writing state.
+    InspectBackfillExtension {
+        /// Last approved configuration, if its ownership lease has since been renewed.
+        #[arg(long)]
+        approved_config: Option<PathBuf>,
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        replacement: PathBuf,
+        #[arg(long, value_parser=parse_review)]
+        replacement_sha256: String,
+    },
+    /// Bind one reviewed historical successor after verified local retirement. Remain paused.
+    ApproveBackfillExtension {
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long, value_parser=parse_review)]
+        sha256: String,
+        /// Finish only the exact committed, interrupted binding.
+        #[arg(long)]
+        finish_binding: bool,
+    },
     /// Check a proposed rooted E1000 loader against the drained second attempt. Read-only.
     InspectRootedRestore {
         #[arg(long)]
@@ -969,6 +993,44 @@ fn main() -> Result<()> {
             operation,
             &drain_sha256,
         )?),
+        Cmd::InspectBackfillExtension {
+            approved_config,
+            config,
+            sha256,
+            replacement,
+            replacement_sha256,
+        } => {
+            use generation_supervisor::r2::Bound;
+            let db = State::open(&dir, None, false)?;
+            print(&engine::inspect_backfill_extension(
+                &db,
+                &Bound {
+                    path: config,
+                    sha256,
+                },
+                &Bound {
+                    path: replacement,
+                    sha256: replacement_sha256,
+                },
+                approved_config.as_deref(),
+            )?)
+        }
+        Cmd::ApproveBackfillExtension {
+            review,
+            sha256,
+            finish_binding,
+        } => {
+            engine::approve_backfill_extension(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: review,
+                    sha256,
+                },
+                finish_binding,
+            )?;
+            println!("Backfill extension bound. Verify the paused follower before resuming.");
+            Ok(())
+        }
         Cmd::InspectRootedRestore {
             config,
             sha256,

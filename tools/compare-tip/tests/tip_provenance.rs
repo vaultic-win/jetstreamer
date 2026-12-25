@@ -260,3 +260,54 @@ fn bootstrap_kinds_follow_capture_start_and_agave_range() {
         assert!(compute(&a).is_err());
     }
 }
+
+#[test]
+fn later_car_with_same_rooted_build_preserves_profile_without_extending_e1000_origin() {
+    let mut a = approval();
+    a["epoch"] = json!(1001);
+    a["origin"]["slot"] = json!(432_420_000);
+    let stock = compute(&a).unwrap();
+    a["origin"]["kind"] = json!("car-rooted");
+    assert!(compute(&a).is_err());
+    a["origin"]["kind"] = json!("car-rooted-build");
+    let expected = ArchiveProvenance::V1(ArchiveProvenanceV1 {
+        generation_profile: format!(
+            "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2-rooted-snapshot-v1@{REVISION}"
+        ),
+        runtime_profile: "agave-v3".into(),
+        runtime_admission: RuntimeAdmission::Verified,
+        runtime_revision: REVISION.into(),
+        runtime_toolchain: format!("{RUSTC}; target=x86_64-unknown-linux-gnu"),
+        genesis_hash: GENESIS.parse().unwrap(),
+        bootstrap_state_kind: BootstrapStateKind::SnapshotArchive,
+        bootstrap_slot: 432_420_000,
+        bootstrap_state_hash: Hash::new_from_array([7; 32]),
+        requested_slot_start: 432_432_000,
+        requested_slot_count: 432_000,
+        transaction_metadata: TransactionMetadataPolicy::observed(),
+    });
+    let actual = compute(&a).unwrap();
+    assert_ne!(actual, stock);
+    assert_eq!(actual, sha(&encode_archive_provenance(&expected).unwrap()));
+    for (field, changed) in [
+        ("/origin/slot", json!(431_999_999)),
+        ("/origin/slot", json!(432_432_000)),
+        ("/build_revision", json!("package-0.9.0")),
+        (
+            "/build_revision",
+            json!(format!("{REVISION}-dirty-{}", "f".repeat(24))),
+        ),
+    ] {
+        let mut other = a.clone();
+        *other.pointer_mut(field).unwrap() = changed;
+        assert!(compute(&other).is_err());
+    }
+    for (n, allowed) in [(1000, false), (1001, true), (1034, true), (1035, false)] {
+        a["epoch"] = json!(n);
+        a["origin"]["slot"] = json!(n * 432_000 - 1);
+        assert_eq!(compute(&a).is_ok(), allowed);
+    }
+    let mut rooted = rooted_approval();
+    rooted["origin"]["kind"] = json!("car-rooted-build");
+    assert!(compute(&rooted).is_err());
+}

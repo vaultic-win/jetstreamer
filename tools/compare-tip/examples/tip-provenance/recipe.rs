@@ -42,6 +42,11 @@ enum Origin {
         slot: u64,
         snapshot_hash: String,
     },
+    // Same labeled binary as E1000, ordinary loader on a later Bank.
+    CarRootedBuild {
+        slot: u64,
+        snapshot_hash: String,
+    },
     LiveSnapshot {
         first_epoch: u64,
         slot: u64,
@@ -144,6 +149,23 @@ impl Approval {
                     "old-faithful-to-horizon-v2-rooted-snapshot-v1",
                     BootstrapStateKind::SnapshotArchive,
                     ROOTED_SLOT,
+                    snapshot_hash,
+                )
+            }
+            // archive_generation_profile is selected at compile time, even
+            // when historical_restore returns false outside the E1000 pin.
+            // This origin does not authorize a retired-field conversion.
+            Origin::CarRootedBuild {
+                slot,
+                snapshot_hash,
+            } if (1001..1035).contains(&self.epoch)
+                && predecessor.contains(&slot)
+                && hex(&self.build_revision, 40) =>
+            {
+                (
+                    "old-faithful-to-horizon-v2-rooted-snapshot-v1",
+                    BootstrapStateKind::SnapshotArchive,
+                    slot,
                     snapshot_hash,
                 )
             }

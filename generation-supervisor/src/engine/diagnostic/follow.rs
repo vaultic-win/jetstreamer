@@ -69,12 +69,21 @@ fn quiet(db: &State) -> Result<()> {
 }
 
 pub(super) fn settled(db: &State) -> Result<()> {
+    settled_with_binding(db, None)
+}
+
+// Only the offline binding finisher may name a pending handback.
+pub(in crate::engine) fn settled_with_binding(
+    db: &State,
+    pending: Option<&r2::Bound>,
+) -> Result<()> {
     let c = &db.conn;
     ensure!(
         db.config.first == N
             && db.config.track_tip
             && get::<i64>(c, "generation")? == Some(db.generation)
             && get::<String>(c, "mode")?.as_deref() == Some("execute")
+            && get::<r2::Bound>(c, routes::RESTORE_PENDING)?.as_ref() == pending
             && !get::<bool>(c, "report_pending")?.unwrap_or(false)
             && get::<BTreeMap<u64, String>>(c, "status_failures")?
                 .unwrap_or_default()
@@ -94,7 +103,6 @@ pub(super) fn settled(db: &State) -> Result<()> {
         "capture_reservation",
         "capture_intent",
         "capture_owner",
-        routes::RESTORE_PENDING,
     ] {
         ensure!(
             get::<Value>(c, key)?.is_none(),

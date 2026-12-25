@@ -173,7 +173,7 @@ fn absent(path: &Path) -> Result<()> {
     }
 }
 
-fn retired(db: &State, n: u64) -> Result<()> {
+pub(in crate::engine) fn retired(db: &State, n: u64) -> Result<()> {
     let c = &db.conn;
     for dir in ["lane-agents", "diagnostics"] {
         absent(&db.dir.join(dir).join(format!("epoch-{n}")))?;
