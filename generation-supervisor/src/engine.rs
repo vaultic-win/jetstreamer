@@ -2314,6 +2314,14 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  let changed=c.execute("UPDATE effects SET result=? WHERE id=? AND result IS NULL AND epoch=?",params![serde_json::to_string(r)?,order.id.to_string(),n])?;
  ensure!(changed==1,"duplicate result");e.operation=None;e.owner=None;
  let hash=evidence(c,n,"drain",&drain)?;
+ // The terminal transaction consumes the dispatch receipt. Remember whether
+ // this replay was the single attempt granted by a stopped restore review.
+ let reviewed_retry = if matches!(order.action,Action::Replay) {
+    match repair::pending_retry(c,n)? {
+        Some(retry) => get::<bool>(c,&format!("preserve-retry:{retry}"))? == Some(true),
+        None => false,
+    }
+ } else { false };
  if matches!(order.action,Action::Replay | Action::Deliver{..}){
     repair::clear_retry_dispatch(c,n)?;
  }
@@ -2329,6 +2337,10 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  let message=r.error.as_deref().unwrap_or("unsuccessful closure");
  if relief::confirmed(c,order,r)? {
     record_measurement(c,e,order,message,false)?;
+    if reviewed_retry {
+        e.transition(Phase::Attention,"Reviewed replay yielded under host pressure. Retain the attempt for a new operator review.")?;
+        return record(c,e,"reviewed_pressure_yield")
+    }
     retain_failed(c,e,relief::REASON)?;
     e.transition(Phase::Reconcile,"Yielded under host pressure. Queue a fresh replay after relief")?;
     e.restart_after=now()+300;

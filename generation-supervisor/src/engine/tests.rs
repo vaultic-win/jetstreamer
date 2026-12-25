@@ -1283,6 +1283,41 @@ fn replay_in_progress() -> Result<(TempDir, State, Epoch, ReplayPlan, Order, Res
 }
 
 #[test]
+fn pressure_yield_cannot_extend_a_single_reviewed_restore() -> Result<()> {
+    let (_root, db, mut e, p, order, mut r) = replay_in_progress()?;
+    let ids = e.artifacts.clone();
+    let n = e.epoch;
+    let retry = sha("operator restore receipt");
+    put(&db.conn, &format!("lane-retry-pending:{n}"), &retry)?;
+    put(&db.conn, &format!("preserve-retry:{retry}"), &true)?;
+    fs::write(p.archive_path(), b"uncommitted replay")?;
+    r.exit = None;
+    r.safe = false;
+    r.error = Some(relief::REASON.into());
+    let digest = order.digest()?;
+    publish(&order.dir.join("yield"), digest.as_bytes())?;
+    put(&db.conn, &format!("yield:{}", order.id), &digest)?;
+    publish(
+        &order.dir.join("owner.json"),
+        &serde_json::to_vec(&r.owner)?,
+    )?;
+    publish(&order.dir.join("result.json"), &serde_json::to_vec(&r)?)?;
+    assert!(relief::confirmed(&db.conn, &order, &r)?);
+    finished(&db, &mut e, &order, &r)?;
+    let saved = db.epoch(n)?;
+    assert_eq!(saved.phase, Phase::Attention);
+    assert!(saved.operation.is_none() && saved.owner.is_none());
+    assert_eq!(saved.artifacts, ids);
+    assert_eq!(saved.attempt, order.attempt);
+    assert!(repair::pending_retry(&db.conn, n)?.is_none());
+    assert!(get::<Value>(&db.conn, &format!("superseded:{n}:{}", saved.attempt))?.is_none());
+    retirement::sweep_failed(&db, &storage::explain(&db.conn, &db.config.node)?)?;
+    assert_eq!(fs::read(p.archive_path())?, b"uncommitted replay");
+    assert!(p.snapshot_path().exists());
+    Ok(())
+}
+
+#[test]
 fn pressure_yield_only_releases_drained_replay_for_encrypted_parking() -> Result<()> {
     let (_root, db, mut e, p, order, mut r) = replay_in_progress()?;
     let ids = e.artifacts.clone();

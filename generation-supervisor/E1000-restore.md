@@ -285,7 +285,10 @@ the exact durable pending decision before using `--finish-binding` on
 that same review. A writer generation spent before commit requires a fresh
 inspection. Recheck binding, capacity, authentication, ownership and
 destination with one compatible paused follower before a separately
-authorized resume. Stop on any ambiguity. Check applied replay, Bank,
+authorized resume. A confirmed pressure yield on an operator-reviewed
+replay consumes the decision, retains the attempt and enters Attention.
+Review it separately before any further attempt. Stop on any ambiguity.
+Check applied replay, Bank,
 boundaries, readback, public playback, marker, status retirement and durable
 landing. Verify physical retirement afterwards, including both distinct
 mismatch files and their retained digests. Never manually remove prior
