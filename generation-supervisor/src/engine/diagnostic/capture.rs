@@ -65,7 +65,7 @@ pub(super) fn turbine_return_data_enrolled(order: &Order) -> bool {
 }
 
 pub(super) const RETURN_DATA_EPOCH: u64 = executor::TraceSender::RETURN_DATA_EPOCH;
-pub(super) const RETURN_DATA_DEPLOY_EPOCHS: [u64; 2] =
+pub(super) const RETURN_DATA_DEPLOY_EPOCHS: [u64; 3] =
     executor::TraceSender::RETURN_DATA_DEPLOY_EPOCHS;
 
 pub(super) fn return_data_enrolled(order: &Order) -> bool {
@@ -883,7 +883,7 @@ pub(super) fn replaceable(
     };
     // A corroborated diagnostic at a different signed transaction cannot
     // explain the production incident. Reopen its authenticated drain too.
-    if upgrade == Upgrade::Opening273
+    if (upgrade == Upgrade::Opening273 || (upgrade == Upgrade::ReturnData && e.epoch == 281))
         && !repair::replay_incident(db, e.epoch, ticket)?.is_some_and(|incident| {
             incident["operation"] == json!(prior.original)
                 && incident["attempt"] == e.attempt

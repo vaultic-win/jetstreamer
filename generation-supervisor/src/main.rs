@@ -104,7 +104,7 @@ struct QualifyTraceArgs {
     loader_worker_sha256: Option<String>,
     #[arg(long, requires = "loader_worker", value_parser=parse_trace_revision)]
     loader_worker_revision: Option<String>,
-    /// Isolated return-data diagnostic worker for deployment (290, 298) and VM (295) failures.
+    /// Isolated return-data diagnostic worker for deployment (281, 290, 298) and VM (295) failures.
     #[arg(long, requires_all = ["loader_worker", "return_data_worker_sha256", "return_data_worker_revision"])]
     return_data_worker: Option<PathBuf>,
     #[arg(long, requires = "return_data_worker", value_parser=parse_review)]

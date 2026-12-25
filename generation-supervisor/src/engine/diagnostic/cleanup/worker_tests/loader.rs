@@ -102,7 +102,7 @@ pub(super) fn deployment_failure(r: &mut ResultFile, order: &Order, label: &str)
 
 #[test]
 fn only_a_bound_passive_deployment_can_select_the_return_data_observer() -> Result<()> {
-    for n in [290, 298] {
+    for n in [281, 290, 298] {
         check_passive_deployment(n)?;
     }
     Ok(())
@@ -207,6 +207,50 @@ fn e298_requires_finalized_deployment_and_spends_one_return_data_comparison() ->
     for lost in [false, true] {
         check_deployment_upgrade(Some(298), lost)?;
     }
+    Ok(())
+}
+
+#[test]
+fn e281_requires_finalized_deployment_and_spends_one_return_data_comparison() -> Result<()> {
+    for lost in [false, true] {
+        check_deployment_upgrade(Some(281), lost)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn e281_rejects_a_confirmed_deployment_with_a_different_production_signature() -> Result<()> {
+    let (_tmp, db, mut e, ticket, original, trace, mut r) = campaign_at(281)?;
+    let old = with_loader(&db, &trace)?;
+    start(&db, &mut e, &ticket, &original, &old)?;
+    deployment_failure(&mut r, &old, "sol_set_return_data")?;
+    let detail = r.replay_failure.as_mut().unwrap();
+    for field in [
+        "/execution_mismatch/signature_sha256",
+        "/worker_execution/matched/signature_sha256",
+    ] {
+        *detail.pointer_mut(field).unwrap() = json!(sha("different signature"));
+    }
+    finish(&db, &mut e, &old, Some(&r))?;
+    retire(&db, &old, i64::MAX, || Ok(()))?;
+    let saved = load(&db.conn, &e)?.unwrap();
+    let view = evidence(&db, e.epoch, &ticket)?.unwrap();
+    let position = pin_position(&db, &old, &view)?;
+    let worker = &view["diagnostic"]["worker_execution"]["matched"];
+    let kind = "diagnostic_finalized_loader";
+    let proof = json!({
+        "position_sha256":position,"response_sha256":sha("block"),"accounts_sha256":worker["accounts_sha256"],
+        "instruction":{"DeployWithMaxDataLen":{"max_data_len":2048}}
+    });
+    let digest = crate::state::evidence(&db.conn, e.epoch, kind, &proof)?;
+    put(&db.conn, &format!("{kind}:{}", old.id), &digest)?;
+    assert_eq!(
+        capture::checked(&db, &saved, &old)?,
+        Some(Upgrade::ReturnData)
+    );
+    assert!(capture::replaceable(&db, &e, &ticket, &saved)?.is_none());
+    let next = return_data::candidate(&db, &old)?;
+    assert!(reserve(&db, &mut e, &ticket, original.id, &next).is_err());
     Ok(())
 }
 
