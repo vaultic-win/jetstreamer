@@ -2,7 +2,7 @@
 use super::{Result, check, run};
 use std::{fs, io::Write, path::Path, process::Command};
 
-const PACKAGES: [(&str, &str, &str); 5] = [
+const PACKAGES: [(&str, &str, &str); 6] = [
     (
         "solana-vote-program",
         "3.1.12",
@@ -28,8 +28,13 @@ const PACKAGES: [(&str, &str, &str); 5] = [
         "3.3.0",
         "654ea8d31bbb4b0b9c28f9c545edb32691de27d4e2fc0e252c1ff47da50c5f2a",
     ),
+    (
+        "solana-system-program",
+        "3.1.12",
+        "578e44e2abb14c34efbc0074f9009132f12ff66cc3ab1a7715d24b6801bb7f32",
+    ),
 ];
-const LOCK: &str = "a6796a8758c55d7f128f3be515199477959f64e27b3dfbc7f3c0bbd2088d3b8f";
+const LOCK: &str = "28fe4355143bf2c961d9497a944f0599e7d1f236eb8d3b6b3fdb285066c1ac04";
 
 pub(super) fn extend(dir: &Path, cache: &Path, bls: &Path, config: &mut String) -> Result<()> {
     for (name, version, sha) in PACKAGES {
@@ -58,6 +63,7 @@ pub(super) fn extend(dir: &Path, cache: &Path, bls: &Path, config: &mut String) 
         include_bytes!("rewards.patch"),
         include_bytes!("limit.patch"),
         include_bytes!("lock.patch"),
+        include_bytes!("prefund.patch"),
     ] {
         run(
             Command::new("/usr/bin/git").current_dir(dir).args([

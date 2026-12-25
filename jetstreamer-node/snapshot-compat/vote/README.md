@@ -6,11 +6,12 @@ epoch 999. Entry 0, block transaction 0, instruction 0 returned
 09:53:15 UTC**. The same signed transaction succeeded for 36,600 compute
 units (CU) and a fee of 10,000 lamports.
 
-This private build adds three feature-gated changes to the
+This private build adds four feature-gated changes to the
 [rooted sBPF v3 producer](../sbpf/README.md). The first addresses the
 instruction failure. The second covers reward accounting at the epoch
 boundary. The third activates the instruction account limit from a
-pending feature account. The restored Bank must report these exact
+pending feature account. The fourth handles System Program account
+prefunding. The restored Bank must report these exact
 mainnet activations.
 [The restore check](active.rs) also requires the corresponding runtime
 flags. It never turns them on.
@@ -18,6 +19,7 @@ flags. It never turns them on.
 | Feature | Mainnet account | Activation slot |
 | --- | --- | ---: |
 | Vote state V4 | `Gx4XFcrVMt4HUvPzTpTSVkdDVgcDSjKhDN1RqRS6KDuZ` | 409968000 |
+| SIMD-0312 account prefunding | `6sPDzwyARRExKH52LECxcGoqziH8G7SZofwuxi8Ja331` | 422928004 |
 | SIMD-0249 delayed commission | `76dHtohc2s5dR3ahJyBxs7eJJVipFkaPdih9CLgTTb4B` | 428112000 |
 | SIMD-0387 BLS key management | `AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo` | 431568000 |
 
@@ -104,14 +106,14 @@ done
 ```
 
 The [sBPF preparer](../sbpf/prepare.rs) builds the prior rooted profile for
-`before`. Its [Vote extension](prepare.rs) checks five additional packages
+`before`. Its [Vote extension](prepare.rs) checks six additional packages
 for `after` and applies [cost](cost.patch), [authorization](author.patch),
-[rewards](rewards.patch), [instruction limit](limit.patch) and
-[lockfile](lock.patch) changes to private
+[rewards](rewards.patch), [instruction limit](limit.patch),
+[lockfile](lock.patch) and [prefunding](prefund.patch) changes to private
 copies only. It keeps the 3.1.12 runtime and 4.0.4 Vote interface, with
 BLS 3.3.0 for the Vote program alongside existing 1.0.0 users. The final
 private lockfile SHA-256 must be
-`a6796a8758c55d7f128f3be515199477959f64e27b3dfbc7f3c0bbd2088d3b8f`.
+`28fe4355143bf2c961d9497a944f0599e7d1f236eb8d3b6b3fdb285066c1ac04`.
 Each preparation writes `overlay.toml` last. Discard an incomplete build
 from consideration and start again in a fresh directory.
 
@@ -170,6 +172,9 @@ link("after", "rewards_tests.rs", "rewards-tests", bank, test=True)
 boundary = """agave_feature_set solana_runtime solana_account solana_pubkey
 solana_message solana_transaction solana_transaction_error""".split()
 link("after", "boundary_tests.rs", "boundary-tests", boundary, test=True)
+prefund = """agave_feature_set solana_account solana_instruction solana_pubkey
+solana_program_runtime solana_sdk_ids solana_system_program""".split()
+link("after", "prefund_tests.rs", "prefund-tests", prefund, test=True)
 PY
 
 fixtures="$PWD/generation-supervisor/src/engine/diagnostic/approval/vote"
@@ -180,6 +185,7 @@ done
 sha256sum "$BUILD/before.json" "$BUILD/after.json"
 "$BUILD/rewards-tests" --test-threads=1 > "$BUILD/rewards.log"
 "$BUILD/boundary-tests" --test-threads=1 > "$BUILD/boundary.log"
+"$BUILD/prefund-tests" --test-threads=1 > "$BUILD/prefund.log"
 ```
 
 Keep the actual stdout bytes including their final LF. The comparison
@@ -224,6 +230,16 @@ legacy and v0 messages the entry, retry and verification paths must
 count repeated indices per instruction and retain the independent
 64-instruction cap. A synthetic transition cannot certify the contents
 of the retained snapshot.
+
+[The eight prefunding tests](prefund_tests.rs) invoke the native System
+Program with synthetic accounts. The 3.1.12 interface ends at tag 12.
+The private processor decodes tag 13 with the same bounded bincode decoder
+and the field order used by `CreateAccountAllowPrefund` in Agave 4.1.
+It reuses the System Program’s allocation, assignment and transfer checks.
+The destination at index 0 must sign. A positive transfer requires the
+funding signer at index 1. Check the 150 CU charge, legacy behavior,
+activation, signatures, funded accounts and malformed input. This is
+independent of the Vote failure at 431988464.
 
 ## Production limits
 

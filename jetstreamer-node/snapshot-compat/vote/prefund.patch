@@ -1,0 +1,97 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -11211,8 +11211,6 @@
+ [[package]]
+ name = "solana-system-program"
+ version = "3.1.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "578e44e2abb14c34efbc0074f9009132f12ff66cc3ab1a7715d24b6801bb7f32"
+ dependencies = [
+  "bincode",
+  "log",
+--- a/agave-feature-set/src/lib.rs
++++ b/agave-feature-set/src/lib.rs
+@@ -171,6 +171,7 @@
+             increase_cpi_account_info_limit: self.is_active(&increase_cpi_account_info_limit::id()),
+             bls_pubkey_management_in_vote_account: self
+                 .is_active(&bls_pubkey_management_in_vote_account::id()),
++            create_account_allow_prefund: self.is_active(&create_account_allow_prefund::id()),
+             delay_commission_updates: self.is_active(&delay_commission_updates::id()),
+             vote_state_v4: self.is_active(&vote_state_v4::id()),
+             poseidon_enforce_padding: self.is_active(&poseidon_enforce_padding::id()),
+@@ -1166,6 +1167,10 @@
+     solana_pubkey::declare_id!("AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo");
+ }
+
++pub mod create_account_allow_prefund {
++    solana_pubkey::declare_id!("6sPDzwyARRExKH52LECxcGoqziH8G7SZofwuxi8Ja331");
++}
++
+ pub mod limit_instruction_accounts {
+     solana_pubkey::declare_id!("6aHuNsUmwSzCEMjrBzBCYaxHAyAcQBjVES92JigHBDuC");
+ }
+@@ -2147,6 +2152,10 @@
+         (
+             bls_pubkey_management_in_vote_account::id(),
+             "SIMD-0387: BLS Pubkey Management in Vote Account",
++        ),
++        (
++            create_account_allow_prefund::id(),
++            "SIMD-0312: Create account with prefunding",
+         ),
+         (limit_instruction_accounts::id(), "SIMD-0406: Limit instruction accounts"),
+         (delay_commission_updates::id(), "SIMD-0249: Delay Commission Updates"),
+--- a/solana-svm-feature-set/src/lib.rs
++++ b/solana-svm-feature-set/src/lib.rs
+@@ -49,6 +49,7 @@
+     pub provide_instruction_data_offset_in_vm_r2: bool,
+     pub increase_cpi_account_info_limit: bool,
+     pub bls_pubkey_management_in_vote_account: bool,
++    pub create_account_allow_prefund: bool,
+     pub delay_commission_updates: bool,
+     pub vote_state_v4: bool,
+     pub poseidon_enforce_padding: bool,
+@@ -98,6 +99,7 @@
+             provide_instruction_data_offset_in_vm_r2: true,
+             increase_cpi_account_info_limit: true,
+             bls_pubkey_management_in_vote_account: true,
++            create_account_allow_prefund: true,
+             delay_commission_updates: true,
+             vote_state_v4: true,
+             poseidon_enforce_padding: true,
+--- a/solana-system-program/src/system_processor.rs
++++ b/solana-system-program/src/system_processor.rs
+@@ -285,7 +285,33 @@
+     let transaction_context = &invoke_context.transaction_context;
+     let instruction_context = transaction_context.get_current_instruction_context()?;
+     let instruction_data = instruction_context.get_instruction_data();
++    // The 2.0 System interface ends at UpgradeNonceAccount (tag 12).
++    // Decode only SIMD-0312's fixed-width variant here, retaining the packet
++    // limit and trailing-byte semantics of the standard bincode decoder.
++    if instruction_data.starts_with(&13u32.to_le_bytes()) {
++        if !invoke_context.get_feature_set().create_account_allow_prefund {
++            return Err(InstructionError::InvalidInstructionData);
++        }
++        let (_, lamports, space, owner): (u32, u64, u64, Pubkey) =
++            limited_deserialize(instruction_data, solana_packet::PACKET_DATA_SIZE as u64)?;
++        let signers = instruction_context.get_signers()?;
++        let required = if lamports > 0 { 2 } else { 1 };
++        instruction_context.check_number_of_instruction_accounts(required)?;
++        let address = Address::create(
++            instruction_context.get_key_of_instruction_account(0)?,
++            None,
++            invoke_context,
++        )?;
++        {
++            let mut to = instruction_context.try_borrow_instruction_account(0)?;
++            allocate_and_assign(&mut to, &address, space, &owner, &signers, invoke_context)?;
++        }
++        if lamports > 0 {
++            transfer(1, 0, lamports, invoke_context, &instruction_context)?;
++        }
++        return Ok(());
++    }
+     let instruction =
+         limited_deserialize(instruction_data, solana_packet::PACKET_DATA_SIZE as u64)?;
+
+     trace!("process_instruction: {instruction:?}");
