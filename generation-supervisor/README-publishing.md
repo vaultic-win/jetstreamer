@@ -26,8 +26,13 @@ Give that user read access to the root-owned immutable current-reader plan,
 qualification, boundary evidence and verifier binaries (for example `0440`
 for data and `0550` for executables). Use canonical paths and regular,
 single-link files. The user must own the reader repository and be able to
-fetch `origin/account-updates` over SSH. A supervised reader requires its
-qualified source paths to remain byte-identical. Requalify changed inputs.
+fetch `origin/account-updates`. Use native SSH or the opt-in
+[Git proxy through a connected coordinator](../tools/horizon-git-proxy/README.md).
+The proxy requires a fresh signed exchange for each fetch and remote ref check
+at both publication checkpoints. On clients without GitHub access, send staged
+diffs through Gent for coordinator review and keep direct repair pushes disabled.
+A supervised reader requires its qualified source paths to remain byte-identical.
+Requalify changed inputs.
 
 ```text
 generation-supervisor template
