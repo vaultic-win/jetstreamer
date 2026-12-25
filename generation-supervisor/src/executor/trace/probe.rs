@@ -183,19 +183,20 @@ pub(crate) fn check_elf_worker(worker: &Bound) -> Result<()> {
     )
 }
 
+const TURBINE_PROBE: &str = "--probe-worker-turbine-v1";
+const LOADER_PROBE: &str = "--probe-worker-loader-v1";
+const RETURN_DATA_PROBE: &str = "--probe-worker-return-data-v1";
+const ED25519_PROBE: &str = "--probe-worker-ed25519-v1";
+const ED25519_ONLY_PROBE: &str = "--probe-worker-ed25519-only-v1";
+const TURBINE_LOADER_PROBE: &str = "--probe-worker-turbine-loader-v1";
+const TURBINE_RETURN_DATA_PROBE: &str = "--probe-worker-turbine-return-data-v1";
+
 pub(crate) fn check_turbine_worker(worker: &Bound) -> Result<()> {
     check_elf_worker(worker)?;
     // This flag checks the activation path inside the worker. Its evidence
     // uses the existing frozen Bank packet, without extending the wire.
-    check_packet(
-        worker,
-        "--probe-worker-turbine-v1",
-        wire::Observation::freeze_probe(),
-    )
+    check_packet(worker, TURBINE_PROBE, wire::Observation::freeze_probe())
 }
-
-const TURBINE_LOADER_PROBE: &str = "--probe-worker-turbine-loader-v1";
-const TURBINE_RETURN_DATA_PROBE: &str = "--probe-worker-turbine-return-data-v1";
 
 pub(crate) fn check_turbine_loader_worker(worker: &Bound) -> Result<()> {
     check_turbine_loader_packet(worker, TURBINE_LOADER_PROBE)
@@ -211,11 +212,7 @@ fn check_turbine_loader_packet(worker: &Bound, probe: &str) -> Result<()> {
     check_elf_worker(worker)?;
     // The two E294 experiments have distinct self-checks and the same wire
     // envelope. Neither may answer for the independent controls.
-    for flag in [
-        "--probe-worker-turbine-v1",
-        "--probe-worker-loader-v1",
-        "--probe-worker-return-data-v1",
-    ] {
+    for flag in [TURBINE_PROBE, LOADER_PROBE, RETURN_DATA_PROBE] {
         exclude_probe(worker, flag)?;
     }
     check_packet(worker, probe, wire::Observation::loader_probe())
@@ -223,25 +220,40 @@ fn check_turbine_loader_packet(worker: &Bound, probe: &str) -> Result<()> {
 
 pub(crate) fn check_loader_worker(worker: &Bound) -> Result<()> {
     check_elf_worker(worker)?;
-    check_packet(
-        worker,
-        "--probe-worker-loader-v1",
-        wire::Observation::loader_probe(),
-    )
+    check_packet(worker, LOADER_PROBE, wire::Observation::loader_probe())
 }
 
 pub(crate) fn check_return_data_worker(worker: &Bound) -> Result<()> {
     check_elf_worker(worker)?;
     // The return-data build uses a distinct self-check and the same typed
     // loader packet. Only the passive build accepts --probe-worker-loader-v1.
+    check_packet(worker, RETURN_DATA_PROBE, wire::Observation::loader_probe())
+}
+
+pub(crate) fn exclude_ed25519_only_worker(worker: &Bound) -> Result<()> {
+    exclude_probe(worker, ED25519_ONLY_PROBE)
+}
+
+pub(crate) fn check_ed25519_only_worker(worker: &Bound) -> Result<()> {
+    check_elf_worker(worker)?;
+    // The E282 worker shares the passive loader wire format but its
+    // feature lookup self-check must be distinct from every sibling.
+    for flag in [
+        LOADER_PROBE,
+        RETURN_DATA_PROBE,
+        ED25519_PROBE,
+        TURBINE_PROBE,
+        TURBINE_LOADER_PROBE,
+        TURBINE_RETURN_DATA_PROBE,
+    ] {
+        exclude_probe(worker, flag)?;
+    }
     check_packet(
         worker,
-        "--probe-worker-return-data-v1",
+        ED25519_ONLY_PROBE,
         wire::Observation::loader_probe(),
     )
 }
-
-const ED25519_PROBE: &str = "--probe-worker-ed25519-v1";
 
 pub(crate) fn exclude_ed25519_worker(worker: &Bound) -> Result<()> {
     exclude_probe(worker, ED25519_PROBE)
@@ -436,6 +448,12 @@ mod tests {
     #[test]
     fn ed25519_probe_must_be_silent_for_every_prior_worker() -> Result<()> {
         check_silent_probe(ED25519_PROBE)
+    }
+
+    #[test]
+    fn ed25519_only_probe_must_be_silent_for_every_other_worker() -> Result<()> {
+        assert_eq!(ED25519_ONLY_PROBE, "--probe-worker-ed25519-only-v1");
+        check_silent_probe(ED25519_ONLY_PROBE)
     }
 
     #[test]

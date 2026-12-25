@@ -179,15 +179,28 @@ compile_error!("turbine-loader-observer cannot enable return-data-observer or ed
 ))]
 compile_error!("turbine-return-data-observer requires a separate E294 diagnostic build");
 
+#[cfg(all(
+    feature = "ed25519-only-observer",
+    any(
+        feature = "turbine-loader-observer",
+        feature = "turbine-return-data-observer",
+        feature = "return-data-observer",
+        feature = "ed25519-observer",
+        feature = "epoch271-boundary-trace"
+    )
+))]
+compile_error!("ed25519-only-observer requires a separate E282 diagnostic build");
+
 /// Keep the worker and Bank in agreement even under Cargo feature unification.
 pub const TURBINE_RETURN_DATA_OBSERVER: bool = cfg!(feature = "turbine-return-data-observer");
+pub const ED25519_ONLY_OBSERVER: bool = cfg!(feature = "ed25519-only-observer");
 
 #[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
 mod mainnet_return_data_feature {
     solana_sdk::declare_id!("DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB");
 }
 
-#[cfg(feature = "ed25519-observer")]
+#[cfg(any(feature = "ed25519-observer", feature = "ed25519-only-observer"))]
 mod mainnet_ed25519_feature {
     // ed25519_program_enabled in agave-feature-set 3.1.12.
     solana_sdk::declare_id!("6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX");
@@ -204,7 +217,7 @@ pub fn feature_account_id(cluster: Option<ClusterType>, feature_id: &Pubkey) -> 
         if *feature_id == feature_set::return_data_syscall_enabled::id() {
             return mainnet_return_data_feature::id();
         }
-        #[cfg(feature = "ed25519-observer")]
+        #[cfg(any(feature = "ed25519-observer", feature = "ed25519-only-observer"))]
         if *feature_id == feature_set::ed25519_program_enabled::id() {
             return mainnet_ed25519_feature::id();
         }
@@ -12776,7 +12789,7 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(feature = "ed25519-observer")]
+    #[cfg(any(feature = "ed25519-observer", feature = "ed25519-only-observer"))]
     #[test]
     fn mainnet_ed25519_observer_preserves_native_activation_and_restore() {
         check_observer_activation_and_restore(
@@ -12785,7 +12798,11 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
+    #[cfg(any(
+        feature = "return-data-observer",
+        feature = "turbine-return-data-observer",
+        feature = "ed25519-only-observer"
+    ))]
     fn check_observer_activation_and_restore(legacy: Pubkey, canonical: Pubkey) {
         let (mut genesis, _) = create_genesis_config(100_000);
         genesis.cluster_type = ClusterType::MainnetBeta;

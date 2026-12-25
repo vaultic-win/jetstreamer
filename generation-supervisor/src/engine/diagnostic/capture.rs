@@ -17,6 +17,7 @@ pub(super) enum Upgrade {
     ReturnData,
     Ed25519,
     Opening273,
+    Ed25519Only,
 }
 
 impl Upgrade {
@@ -34,6 +35,7 @@ impl Upgrade {
             Self::ReturnData => "legacy_return_data_account",
             Self::Ed25519 => "legacy_ed25519_account",
             Self::Opening273 => "legacy_opening_273_accounts",
+            Self::Ed25519Only => "legacy_ed25519_only_account",
         }
     }
 }
@@ -82,6 +84,13 @@ pub(super) fn ed25519_enrolled(order: &Order) -> bool {
         .is_some_and(|s| s.ed25519_worker.is_some())
 }
 
+pub(super) fn ed25519_only_enrolled(order: &Order) -> bool {
+    order
+        .trace_sender
+        .as_ref()
+        .is_some_and(|s| s.ed25519_only_worker.is_some())
+}
+
 pub(super) fn opening_enrolled(order: &Order) -> bool {
     order.trace_sender.as_ref().is_some_and(|s| s.opening_273)
 }
@@ -93,6 +102,7 @@ pub(super) fn feature_experiment(order: &Order) -> bool {
         || turbine_return_data_enrolled(order)
         || return_data_enrolled(order)
         || ed25519_enrolled(order)
+        || ed25519_only_enrolled(order)
 }
 
 // These observers change the replayed feature set. Preserve the original
@@ -126,6 +136,9 @@ pub(super) fn sender_for(
         || (upgrade == Some(Upgrade::Ed25519) && epoch == executor::TraceSender::ED25519_EPOCH);
     if !ed25519 {
         sender.ed25519_worker = None;
+    }
+    if epoch != ED25519_ONLY_EPOCH || upgrade != Some(Upgrade::Ed25519Only) {
+        sender.ed25519_only_worker = None;
     }
     if !ed25519
         && (upgrade != Some(Upgrade::ReturnData)
@@ -419,6 +432,44 @@ fn turbine_deployment(order: &Order, detail: &Value) -> Option<Upgrade> {
 pub(super) const ED25519_PROGRAM: &str =
     "037d46d67c93fbbe12f9428f838d40ff0570744927f48a64fcca704480000000";
 
+pub(super) const ED25519_ONLY_EPOCH: u64 = executor::TraceSender::ED25519_ONLY_EPOCH;
+pub(super) const ED25519_ONLY_SLOT: u64 = 121_898_426;
+pub(super) const ED25519_ONLY_ENTRY: u64 = 898;
+pub(super) const ED25519_ONLY_TX: u64 = 3_227;
+
+// This comparison starts directly from the passive loader. The E295
+// return-data control would introduce an unrelated feature change here.
+fn missing_ed25519_only(order: &Order, detail: &Value) -> Option<Upgrade> {
+    let m = &detail["execution_mismatch"];
+    let ix = &m["actual"]["Error"]["InstructionError"];
+    let w = &detail["worker_execution"]["matched"];
+    (order.plan.epoch == ED25519_ONLY_EPOCH
+        && order.attempt == 1
+        && order.plan.private_tail.is_none()
+        && order.trace_sender.as_ref()?.loader_worker.as_ref()? == order.worker_trace()?
+        && !feature_experiment(order)
+        && detail["phase"] == "generate"
+        && m["slot"] == ED25519_ONLY_SLOT
+        && m["entry"] == ED25519_ONLY_ENTRY
+        && m["transaction"] == ED25519_ONLY_TX
+        && ix["instruction_index"] == 0
+        && ix["error"] == "UnsupportedProgramId"
+        && w["bank_slot"] == m["slot"]
+        && w["slot"] == m["slot"]
+        && w["entry"] == m["entry"]
+        && w["signature_sha256"].as_str()? == m["signature_sha256"].as_str()?
+        && w["program_id"] == ED25519_PROGRAM
+        && w["instruction_index"] == ix["instruction_index"]
+        && w["error"] == ix["error"]
+        && w["account_count"] == 0
+        && w["accounts"].as_array()?.is_empty()
+        && w["accounts_sha256"] == sha("")
+        && w["loader"].is_null()
+        && w["vm"].is_null()
+        && w["vote"].is_null())
+    .then_some(Upgrade::Ed25519Only)
+}
+
 fn missing_ed25519(order: &Order, detail: &Value) -> Option<Upgrade> {
     let sender = order.trace_sender.as_ref()?;
     let w = &detail["worker_execution"]["matched"];
@@ -487,6 +538,7 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
             return missing_elf_detail(order, detail)
                 .or_else(|| missing_return_data(order, detail))
                 .or_else(|| missing_loader_detail(order, detail))
+                .or_else(|| missing_ed25519_only(order, detail))
                 .or_else(|| missing_vote_observation(order, detail));
         }
         return Some(Upgrade::Worker);
@@ -566,6 +618,7 @@ impl Upgrade {
                     Self::Ed25519 | Self::TurbineLoader | Self::TurbineReturnData
                 ))
             || opening_enrolled(next) != (self == Self::Opening273)
+            || ed25519_only_enrolled(next) != (self == Self::Ed25519Only)
             || ed25519_enrolled(next) != matches!(self, Self::Ed25519 | Self::Opening273)
             || return_data_enrolled(next)
                 != matches!(self, Self::ReturnData | Self::Ed25519 | Self::Opening273)
@@ -583,6 +636,22 @@ impl Upgrade {
         let loader = sender.loader_worker.take();
         let elf = sender.elf_worker.take();
         match self {
+            Self::Ed25519Only => {
+                let Some(observer) = sender.ed25519_only_worker.take() else {
+                    return false;
+                };
+                sender.loader_worker = loader;
+                sender.elf_worker = elf;
+                old.plan.epoch == ED25519_ONLY_EPOCH
+                    && next.plan.epoch == ED25519_ONLY_EPOCH
+                    && old.attempt == 1
+                    && next.attempt == 1
+                    && old.plan.private_tail.is_none()
+                    && sender.loader_worker.is_some()
+                    && old.worker_trace() == sender.loader_worker.as_ref()
+                    && next.worker_trace() == Some(&observer)
+                    && old.trace_sender.as_ref() == Some(&sender)
+            }
             Self::TurbineLoader | Self::TurbineReturnData => {
                 // Removing just the new pin must recover the complete prior
                 // enrollment, including the exact turbine binary and parent.
@@ -811,6 +880,22 @@ fn checked_detail(db: &State, prior: &Run, order: &Order) -> Result<Option<(Upgr
         return Ok(None);
     };
     let upgrade = missing(order, &r, &detail);
+    // The signed position belongs to the passive diagnostic. Independently
+    // re-open the production ticket and drain, including its own signature,
+    // even when the current diagnostic pointer has moved to the successor.
+    if upgrade == Some(Upgrade::Ed25519Only)
+        && !repair::replay_incident(db, order.plan.epoch, &prior.ticket)?.is_some_and(|incident| {
+            incident["operation"] == json!(prior.original)
+                && incident["attempt"] == 1
+                && incident["exit"] == 1
+                && incident["capture"]["generic_engine_exit"] == true
+                && incident["diagnostic"]["phase"] == "generate"
+                && incident["diagnostic"]["signal"].is_null()
+                && incident["diagnostic"]["execution_mismatch"] == detail["execution_mismatch"]
+        })
+    {
+        return Ok(None);
+    }
     if matches!(
         upgrade,
         Some(
@@ -821,6 +906,7 @@ fn checked_detail(db: &State, prior: &Run, order: &Order) -> Result<Option<(Upgr
                 | Upgrade::ReturnData
                 | Upgrade::Ed25519
                 | Upgrade::Opening273
+                | Upgrade::Ed25519Only
         )
     ) {
         // Use the closed predecessor, even during retirement when the
@@ -832,7 +918,7 @@ fn checked_detail(db: &State, prior: &Run, order: &Order) -> Result<Option<(Upgr
         });
         let confirmed = if upgrade == Some(Upgrade::Opening273) {
             crate::recovery::lane::opening273_activations(&db.conn, &view)?
-        } else if upgrade == Some(Upgrade::Ed25519) {
+        } else if matches!(upgrade, Some(Upgrade::Ed25519 | Upgrade::Ed25519Only)) {
             crate::recovery::lane::confirmed_ed25519(&db.conn, &view)?
         } else if upgrade == Some(Upgrade::ReturnData) && order.plan.epoch == RETURN_DATA_EPOCH {
             crate::recovery::lane::confirmed_vm_call(&db.conn, &view)?
@@ -921,6 +1007,18 @@ fn history(
     upgrade: Upgrade,
     detail: &Value,
 ) -> Result<bool> {
+    // A1 starts with exactly one scoped, retired passive loader. A previous
+    // link is terminal even if the successor effect or run pointer is lost.
+    if upgrade == Upgrade::Ed25519Only {
+        return Ok(order.plan.root == workspace(db, e.epoch, order.id)
+            && db.conn.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM effects WHERE epoch=?1 AND id!=?2
+                                    AND (kind='diagnostic' OR result IS NULL))
+                    AND NOT EXISTS(SELECT 1 FROM evidence WHERE epoch=?1 AND kind='diagnostic_replaced')",
+                params![e.epoch, order.id.to_string()],
+                |row| row.get::<_, bool>(0),
+            )?);
+    }
     let mut q = db.conn.prepare(
         "SELECT id FROM effects WHERE epoch=? AND
          (result IS NULL OR (kind='diagnostic' AND json_extract(spec,'$.attempt')=?))

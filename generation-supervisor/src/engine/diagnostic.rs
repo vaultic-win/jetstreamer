@@ -246,6 +246,9 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         if capture::ed25519_enrolled(&order) {
             view["ed25519_observer"] = json!(true);
         }
+        if capture::ed25519_only_enrolled(&order) {
+            view["ed25519_only_observer"] = json!(true);
+        }
     }
     let sample = if let Some(hash) = &run.receipt {
         let proof = receipt(&db.conn, n, "diagnostic_drain", hash)?;
@@ -690,7 +693,19 @@ fn launch(
 // match a supported follow-up comparison. The checked drain and lineage are
 // authoritative at launch and again under the reservation transaction.
 // Close the read cursor before taking a durable admission reservation.
+// The idle, restore-request and ticket paths have no feature grant.
+#[cfg(test)]
 fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<(u64, String)>> {
+    queue_for(c, repairing, fresh, at, None)
+}
+
+fn queue_for(
+    c: &Connection,
+    repairing: &[u64],
+    fresh: bool,
+    at: i64,
+    grant: Option<&executor::TraceSender>,
+) -> Result<Vec<(u64, String)>> {
     let mut q = c.prepare(
         "SELECT t.epoch,t.id,json_extract(t.request,'$.created'),j.started
          FROM tickets t JOIN epochs e USING(epoch) JOIN effects j ON j.epoch=t.epoch
@@ -700,6 +715,7 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
          AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.turbine_return_data_worker') IS NOT NULL OR
               json_extract(d.spec,'$.trace_sender.ed25519_worker') IS NOT NULL OR
+              json_extract(d.spec,'$.trace_sender.ed25519_only_worker') IS NOT NULL OR
               CASE WHEN json_extract(d.spec,'$.trace_sender.turbine_loader_worker') IS NOT NULL THEN
                 NOT (d.epoch=?3 AND json_extract(d.spec,'$.trace_sender.turbine_worker') IS NOT NULL AND
                       json_extract(d.spec,'$.trace_sender.loader_worker') IS NULL AND
@@ -774,6 +790,28 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.loader.elf.kind') IS 'UnresolvedSymbol' AND
                      (json_extract(d.result,'$.replay_failure.worker_execution.matched.loader.elf.symbol_sha256') IS ?7 OR
                       json_extract(d.result,'$.replay_failure.worker_execution.matched.loader.elf.symbol_sha256') IS ?8))
+              WHEN d.epoch=?15 AND json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL THEN
+                NOT (?19 AND json_extract(d.spec,'$.attempt') IS 1 AND
+                     json_extract(d.spec,'$.plan.private_tail') IS NULL AND
+                     json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.phase') IS 'generate' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.slot') IS ?16 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.entry') IS ?17 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.transaction') IS ?18 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.instruction_index') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.error') IS 'UnsupportedProgramId' AND
+                     json_type(d.result,'$.replay_failure.execution_mismatch.signature_sha256') IS 'text' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.signature_sha256')
+                         IS json_extract(j.result,'$.replay_failure.execution_mismatch.signature_sha256') AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?10 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'UnsupportedProgramId' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.instruction_index') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.account_count') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.loader') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote') IS NULL AND
+                     NOT EXISTS(SELECT 1 FROM evidence WHERE epoch=?15 AND kind='diagnostic_replaced'))
               WHEN json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL THEN 1
               WHEN json_extract(d.spec,'$.trace_sender.worker_trace') IS NOT NULL
                     AND json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'InvalidAccountData' THEN
@@ -845,6 +883,11 @@ fn queue(c: &Connection, repairing: &[u64], fresh: bool, at: i64) -> Result<Vec<
             capture::OPENING_SLOT,
             capture::RETURN_DATA_DEPLOY_EPOCHS[1],
             capture::RETURN_DATA_DEPLOY_EPOCHS[2],
+            capture::ED25519_ONLY_EPOCH,
+            capture::ED25519_ONLY_SLOT,
+            capture::ED25519_ONLY_ENTRY,
+            capture::ED25519_ONLY_TX,
+            grant.is_some_and(|s| s.ed25519_only_worker.is_some()),
         ],
         |r| {
             Ok((
@@ -883,7 +926,13 @@ pub(super) fn admit(
     {
         return Ok(false);
     }
-    for (n, t) in queue(&db.conn, repairing, fresh, now())? {
+    for (n, t) in queue_for(
+        &db.conn,
+        repairing,
+        fresh,
+        now(),
+        release.trace_sender.as_ref(),
+    )? {
         let result = launch(db, cfg, release, hash, pass, n, &t);
         let launched = matches!(result, Ok(true));
         gate(&db.conn, &format!("diagnostic:{n}"), result.map(|_| ()))?;

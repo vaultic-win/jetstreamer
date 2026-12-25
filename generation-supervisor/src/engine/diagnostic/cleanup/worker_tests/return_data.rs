@@ -162,7 +162,7 @@ fn return_data_requires_signed_finalized_match_and_spends_once_across_restart() 
 
 // Exercise both experiment gates with independent signed positions, including
 // the original digest binding after the current pointer has advanced.
-fn pin_position(db: &State, ticket: &str, old: &Order, saved: &Run) -> Result<()> {
+pub(super) fn pin_position(db: &State, ticket: &str, old: &Order, saved: &Run) -> Result<()> {
     let n = old.plan.epoch;
     let view = evidence(db, n, ticket)?.unwrap();
     let m = &view["diagnostic"]["execution_mismatch"];

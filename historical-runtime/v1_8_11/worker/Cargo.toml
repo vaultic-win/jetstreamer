@@ -15,6 +15,8 @@ turbine-loader-observer = ["passive-loader-observer", "solana-runtime/turbine-lo
 turbine-return-data-observer = ["passive-loader-observer", "solana-runtime/turbine-return-data-observer"]
 return-data-observer = ["passive-loader-observer", "solana-runtime/return-data-observer"]
 ed25519-observer = ["return-data-observer", "solana-runtime/ed25519-observer"]
+# E282 diagnostic only. Keep the passive loader's ReturnData and turbine behavior.
+ed25519-only-observer = ["passive-loader-observer", "solana-runtime/ed25519-only-observer"]
 epoch271-boundary-trace = ["solana-runtime/epoch271-boundary-trace"]
 # Test-only escape hatch used to exercise sha2 0.9.9's portable backend on
 # SHA-NI hosts. Production builds leave this disabled and runtime-dispatch.
