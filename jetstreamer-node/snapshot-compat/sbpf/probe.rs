@@ -21,6 +21,10 @@ use {
 };
 
 const PROGRAM: &str = "2afa21c90a56259c37b7991feb796a6921ac5487d3e16ec24180c22cf083aea8";
+const COLD_IMAGE: &str = "9c5825895e924c1395b1b6f90d12fd298c13131a9d814beb77f4e7ddf996f2d1";
+// DeployWithMaxDataLen at 431088662, then ExtendProgram at 431361688.
+const CAPACITY: usize = 927_408 + 10_240;
+const ACCOUNT_BYTES: usize = 36 + 45 + CAPACITY;
 const WIRE: &str = "2b74315697f47ba286af42a139b86c0e60f41f66abecfd381bbe129a518fc689";
 const LEGACY: &str = "BUwGLeF3Lxyfv1J1wY8biFHBB2hrk2QhbNftQf3VV3cC";
 const MAINNET: &str = "5cC3foj77CWun58pC51ebHFUWavHWKarWyR5UUik7dnC";
@@ -104,7 +108,7 @@ fn load(
     bytes: &[u8],
     env: ProgramRuntimeEnvironment,
 ) -> Result<ProgramCacheEntry, Box<dyn std::error::Error>> {
-    // Upgradeable ProgramData and Program metadata add 45 and 36 bytes.
+    // Both paths charge the full program and ProgramData accounts.
     // The cold-load path verifies and compiles. Cache reload would skip verification.
     ProgramCacheEntry::new(
         &solana_sdk_ids::bpf_loader_upgradeable::id(),
@@ -112,7 +116,7 @@ fn load(
         DEPLOYMENT,
         DEPLOYMENT + DELAY_VISIBILITY_SLOT_OFFSET,
         bytes,
-        bytes.len() + 45 + 36,
+        ACCOUNT_BYTES,
         &mut LoadProgramMetrics::default(),
     )
 }
@@ -147,6 +151,7 @@ fn after(bytes: &[u8]) -> Check<String> {
     }
     let entry = load(bytes, environment(MAINNET, true)?).map_err(|_| "load_verify_jit")?;
     if entry.account_owner != ProgramCacheEntryOwner::LoaderV3
+        || entry.account_size != ACCOUNT_BYTES
         || entry.deployment_slot != DEPLOYMENT
         || entry.effective_slot != DEPLOYMENT + 1
     {
@@ -222,11 +227,17 @@ fn run() -> Check<()> {
         Some("after") => after,
         _ => return Err("usage"),
     };
-    let bytes = pinned(program, 937_560, PROGRAM)?;
+    let mut bytes = pinned(program, 937_560, PROGRAM)?;
     pinned(wire, 887, WIRE)?;
     let result = qualify(&bytes)?;
+    // Upgrade copies the buffer and clears the remaining capacity. The cold
+    // cache miss on replay loads everything after the ProgramData header.
+    bytes.resize(CAPACITY, 0);
+    if format!("{:x}", Sha256::digest(&bytes)) != COLD_IMAGE || qualify(&bytes)? != result {
+        return Err("programdata_image");
+    }
     println!(
-        r#"{{"schema":"jetstreamer-sbpf-loader-v1","program_sha256":"{PROGRAM}","transaction_sha256":"{WIRE}","activation_slot":{ACTIVATION},"deployment_slot":{DEPLOYMENT},"executed":false,{result}}}"#
+        r#"{{"schema":"jetstreamer-sbpf-loader-v2","program_sha256":"{PROGRAM}","cold_image_sha256":"{COLD_IMAGE}","cold_image_bytes":{CAPACITY},"transaction_sha256":"{WIRE}","activation_slot":{ACTIVATION},"deployment_slot":{DEPLOYMENT},"executed":false,{result}}}"#
     );
     Ok(())
 }

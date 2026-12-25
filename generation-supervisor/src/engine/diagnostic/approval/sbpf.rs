@@ -231,8 +231,8 @@ impl Review {
                 && q.old_error == "UnsupportedSBPFVersion"
                 // Exact, deterministic output of the two reviewed loader probes.
                 // Accept neither an unrelated build log nor a bare success flag.
-                && q.old_loader.sha256 == "d70495dba66bee86014cace378c58fdad0985ff1f8aac524ce10a9d861fb64ea"
-                && q.new_loader.sha256 == "128e761d92402133d99b149bdce05182268e46830966c45d2ee786f66461ba4d"
+                && q.old_loader.sha256 == "08a1d435c168eb7236679c4a29894856da5fef64c0916fda6df12fd132250874"
+                && q.new_loader.sha256 == "00346d0d134ee2cd435edeb0d3d456850d4439376a30904edd90d425044c62fb"
                 && q.new_loader_verified
                 && q.independent_agreement
                 && q.sbpf_version == 3
@@ -1052,6 +1052,27 @@ mod tests {
         let mut wrong = serde_json::to_value(doc)?;
         wrong["observation"]["test_only"] = json!(true);
         assert!(serde_json::from_value::<Review>(wrong).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn raw_buffer_only_cannot_qualify_the_cold_load() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        for (key, body) in [
+            ("old_loader", include_str!("sbpf/before.json")),
+            ("new_loader", include_str!("sbpf/after.json")),
+        ] {
+            let (mut doc, mut q) = fixture(root.path())?;
+            doc.check(&doc.observation, 60)?;
+            let mut raw: Value = serde_json::from_str(body)?;
+            assert_eq!(raw["cold_image_bytes"], 937_648);
+            let fields = raw.as_object_mut().unwrap();
+            fields.remove("cold_image_bytes").unwrap();
+            fields.remove("cold_image_sha256").unwrap();
+            q[key] = json!(pin(root.path(), "raw", &raw.to_string())?);
+            doc.qualification = pin(root.path(), "qualification", &q.to_string())?;
+            assert!(doc.check(&doc.observation, 60).is_err(), "{key}");
+        }
         Ok(())
     }
 

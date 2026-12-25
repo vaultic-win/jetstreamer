@@ -182,8 +182,10 @@ time. Record the actual inspection time separately. Use the exact
 * Use `generation-supervisor-sbpf-restore-qualification-v1` for the
   qualification. Populate the common fields from the rooted qualification
   above using the new build, actual header, tests, limits and fresh transcript.
-  Add distinct pins for `old_loader`, `new_loader` and `independent`. The
-  latter records the independent chain and feature checks. Require
+  Add distinct pins for `old_loader`, `new_loader` and `independent`. Both
+  loader receipts must use `jetstreamer-sbpf-loader-v2` and cover the raw
+  upgrade buffer and padded cold image. The independent record must verify
+  the deployment, extension, upgrade and feature history. Require
   `old_error` equal to `UnsupportedSBPFVersion`, `new_loader_verified`
   and `independent_agreement` true, `sbpf_version` 3, `activation_slot`
   428976000, `deployment_slot` 431362169 and both `program_sha256` and

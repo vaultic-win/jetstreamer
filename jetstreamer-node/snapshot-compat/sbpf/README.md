@@ -67,14 +67,26 @@ Reconstruct the public inputs independently from finalized mainnet history.
 Verify the program and ProgramData link, loader authority and last upgrade
 through the failing slot. Check the successful signed buffer creation,
 initialization, 977 nonoverlapping writes with complete coverage after the
-37-byte header and upgrade at slot 431362169, index 1732. Verify both
+37-byte header and upgrade at slot 431362169, index 1732.
+
+Check the signed deployment and extension of ProgramData account
+`CUdR5HqS5nquEfX7wqQ9kSoJQLtGa9YAFmQNymFhzWtR` as well. At slot
+431088662, index 1168, the loader reserved 927408 bytes of program space.
+At slot 431361688, index 1178, it added 10240 bytes. The upgrade copied
+937560 bytes from the buffer and zeroed the last 88. A cold load reads
+all 937648 bytes after the 45-byte header. The two accounts together
+occupy 937729 bytes including the 36-byte Program account. Confirm the
+account history through slot 431984064 before using those lengths.
+
+Verify both
 signatures of transaction 94, the wire, its instruction and its successful
 metadata against the full block. Bind the feature activations at the target
 slot. Keep evidence as private data outside the checkout.
 
 | Exact input | Bytes | SHA-256 |
 | --- | ---: | --- |
-| Deployed program ELF | 937560 | `2afa21c90a56259c37b7991feb796a6921ac5487d3e16ec24180c22cf083aea8` |
+| Upgrade buffer ELF | 937560 | `2afa21c90a56259c37b7991feb796a6921ac5487d3e16ec24180c22cf083aea8` |
+| Cold-load image with padding | 937648 | `9c5825895e924c1395b1b6f90d12fd298c13131a9d814beb77f4e7ddf996f2d1` |
 | Signed v0 transaction | 887 | `2b74315697f47ba286af42a139b86c0e60f41f66abecfd381bbe129a518fc689` |
 
 Build [probe.rs](probe.rs) twice. Use the two dependency graphs from the
@@ -93,6 +105,9 @@ rustc +1.98.0 --edition 2024 -D warnings -L "dependency=$CARGO_TARGET_DIR/debug/
 cmp "$BUILD/$mode.json" "generation-supervisor/src/engine/diagnostic/approval/sbpf/$mode.json"
 ```
 
+Pass the unpadded buffer as `ELF`. Each probe also derives the padded
+image, checks its digest and requires both loads to give identical results
+before emitting a `jetstreamer-sbpf-loader-v2` receipt.
 `before` must reproduce both the version and header errors. `after` must
 cold-load, verify and JIT the v3 executable at entry 37242, map read-only
 data at zero, and resolve all 238 external calls to 15 names. The probe
