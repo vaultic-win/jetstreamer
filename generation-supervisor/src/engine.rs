@@ -35,12 +35,14 @@ pub(crate) mod landed;
 mod landing_links;
 mod live_retire;
 pub(crate) mod local_playback;
+mod mismatch;
 pub(crate) mod public_playback;
 pub(crate) mod relief;
 mod routes;
 pub(crate) mod sbpf_dump;
 mod sizes;
 mod staged;
+pub(crate) mod vote_dump;
 use staged::regenerate;
 mod stream;
 mod takeover;
@@ -50,9 +52,9 @@ pub use diagnostic::follow::{
     prepare_diagnostic_handoff,
 };
 pub use diagnostic::{
-    approve_restore, approve_rooted_restore, approve_sbpf_restore, check_diagnostic_ticket,
-    check_restore_request, inspect_restore, inspect_rooted_restore, inspect_sbpf_restore,
-    plan_restore,
+    approve_restore, approve_rooted_restore, approve_sbpf_restore, approve_vote_restore,
+    check_diagnostic_ticket, check_restore_request, inspect_restore, inspect_rooted_restore,
+    inspect_sbpf_restore, inspect_vote_restore, plan_restore,
 };
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;

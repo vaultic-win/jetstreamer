@@ -92,6 +92,16 @@ release. The profile is `old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3`.
 This recipe is limited to E1000. The default and earlier rooted profiles
 remain distinct, even when the input archive is identical.
 
+### E1000 with Vote authorization and delayed commission
+
+For the [historical Vote producer](../../jetstreamer-node/snapshot-compat/vote/README.md)
+select `"kind":"car-rooted-sbpf-vote"` with the same pinned E1000 slot
+and snapshot hash. Require the producer's new clean revision and verified
+toolchain, all three build settings, the private lock and the exact node
+image. This profile adds `-vote-v1` after `-sbpf-v3`. It binds neither
+a live source nor any later epoch. Retain the approved reader and every
+boundary record. Change only the E1000 provenance and its plan references.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

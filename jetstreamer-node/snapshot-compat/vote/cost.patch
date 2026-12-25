@@ -1,0 +1,83 @@
+--- a/agave-feature-set/src/lib.rs
++++ b/agave-feature-set/src/lib.rs
+@@ -169,6 +169,9 @@
+             provide_instruction_data_offset_in_vm_r2: self
+                 .is_active(&provide_instruction_data_offset_in_vm_r2::id()),
+             increase_cpi_account_info_limit: self.is_active(&increase_cpi_account_info_limit::id()),
++            bls_pubkey_management_in_vote_account: self
++                .is_active(&bls_pubkey_management_in_vote_account::id()),
++            delay_commission_updates: self.is_active(&delay_commission_updates::id()),
+             vote_state_v4: self.is_active(&vote_state_v4::id()),
+             poseidon_enforce_padding: self.is_active(&poseidon_enforce_padding::id()),
+             fix_alt_bn128_pairing_length_check: self
+@@ -1159,6 +1162,14 @@
+     solana_pubkey::declare_id!("shredXP8xLjJWp1AWh3gAFsFn4GSH1vohhCMDHw5koU");
+ }
+
++pub mod bls_pubkey_management_in_vote_account {
++    solana_pubkey::declare_id!("AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo");
++}
++
++pub mod delay_commission_updates {
++    solana_pubkey::declare_id!("76dHtohc2s5dR3ahJyBxs7eJJVipFkaPdih9CLgTTb4B");
++}
++
+ pub mod vote_state_v4 {
+     solana_pubkey::declare_id!("Gx4XFcrVMt4HUvPzTpTSVkdDVgcDSjKhDN1RqRS6KDuZ");
+
+@@ -2129,6 +2140,11 @@
+             "SIMD-0337: Markers for Alpenglow Fast Leader Handover, DATA_COMPLETE_SHRED placement \
+              rules",
+         ),
++        (
++            bls_pubkey_management_in_vote_account::id(),
++            "SIMD-0387: BLS Pubkey Management in Vote Account",
++        ),
++        (delay_commission_updates::id(), "SIMD-0249: Delay Commission Updates"),
+         (vote_state_v4::id(), "SIMD-0185: Vote State v4"),
+         (
+             switch_to_chacha8_turbine::id(),
+--- a/solana-builtins-default-costs/src/lib.rs
++++ b/solana-builtins-default-costs/src/lib.rs
+@@ -99,12 +99,17 @@
+     TOTAL_COUNT_BUILTINS
+ );
+
+-/// MIGRATING_BUILTINS_COSTS is empty as no builtins are presently being migrated.
+-/// We leave it and the related scaffolding in place for future planned migrations.
+-pub const MIGRATING_BUILTINS_COSTS: &[(Pubkey, BuiltinCost)] = &[];
++// SIMD-0387 changes the Vote instruction's default CU allocation at
++// activation. The program itself remains native.
++pub const MIGRATING_BUILTINS_COSTS: &[(Pubkey, BuiltinCost)] = &[(
++    vote::id(),
++    BuiltinCost::Migrating(MigratingBuiltinCost {
++        core_bpf_migration_feature: agave_feature_set::bls_pubkey_management_in_vote_account::id(),
++        position: 0,
++    }),
++)];
+
+ const NON_MIGRATING_BUILTINS_COSTS: &[(Pubkey, BuiltinCost)] = &[
+-    (vote::id(), BuiltinCost::NotMigrating),
+     (system_program::id(), BuiltinCost::NotMigrating),
+     (compute_budget::id(), BuiltinCost::NotMigrating),
+     (bpf_loader_upgradeable::id(), BuiltinCost::NotMigrating),
+--- a/solana-svm-feature-set/src/lib.rs
++++ b/solana-svm-feature-set/src/lib.rs
+@@ -48,6 +48,8 @@
+     pub raise_cpi_nesting_limit_to_8: bool,
+     pub provide_instruction_data_offset_in_vm_r2: bool,
+     pub increase_cpi_account_info_limit: bool,
++    pub bls_pubkey_management_in_vote_account: bool,
++    pub delay_commission_updates: bool,
+     pub vote_state_v4: bool,
+     pub poseidon_enforce_padding: bool,
+     pub fix_alt_bn128_pairing_length_check: bool,
+@@ -95,6 +97,8 @@
+             raise_cpi_nesting_limit_to_8: true,
+             provide_instruction_data_offset_in_vm_r2: true,
+             increase_cpi_account_info_limit: true,
++            bls_pubkey_management_in_vote_account: true,
++            delay_commission_updates: true,
+             vote_state_v4: true,
+             poseidon_enforce_padding: true,
+             fix_alt_bn128_pairing_length_check: true,

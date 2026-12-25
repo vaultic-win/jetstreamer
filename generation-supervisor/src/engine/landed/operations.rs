@@ -12,17 +12,20 @@ type Census<'a> = dyn Fn(&Path, &Manifest, bool) -> Result<()> + 'a;
 enum Target<'a> {
     Guardian(&'a Order, &'a str),
     EmptyAttempt,
-    ReviewedMismatch,
+    ReviewedMismatch(&'static mismatch::Pins),
 }
 
-// Compact removes operation archives. Keep only this digest afterwards.
-// Its first insert and the archive intent must commit together.
-const MISMATCH_DIGEST: &str = "sbpf-mismatch-digest:1000:3";
+// The digest outlives compaction. Keep the A3 key unchanged and record
+// each verified dump atomically with its own archived removal intent.
+fn mismatch_key(pin: &mismatch::Pins) -> String {
+    format!("{}-mismatch-digest:1000:{}", pin.kind, pin.number)
+}
 
-fn mismatch_marker(c: &Connection, archived: bool) -> Result<()> {
+fn mismatch_marker(c: &Connection, pin: &mismatch::Pins, archived: bool) -> Result<()> {
     ensure!(
-        get::<String>(c, MISMATCH_DIGEST)?.as_deref() == archived.then_some(sbpf_dump::DUMP),
-        "conflicting A3 mismatch digest"
+        get::<String>(c, &mismatch_key(pin))?.as_deref() == archived.then_some(pin.dump),
+        "conflicting mismatch digest for attempt {}",
+        pin.number
     );
     Ok(())
 }
@@ -66,7 +69,7 @@ impl Archive {
         let order = match target {
             Target::Guardian(order, _) => Some(order),
             Target::EmptyAttempt => None,
-            Target::ReviewedMismatch => return sbpf_dump::layout(m),
+            Target::ReviewedMismatch(pin) => return pin.layout(m),
         };
         let Some((root, entries)) = m.0.split_first() else {
             bail!("empty operation manifest");
@@ -153,12 +156,12 @@ impl Archive {
         };
         let digest = sha(drain);
         let proof: Value = serde_json::from_str(drain)?;
-        if r.spec_sha256 == sbpf_dump::ORDER {
+        if let Some(pin) = mismatch::for_order(&r.spec_sha256) {
             ensure!(
-                digest == sbpf_dump::DRAIN
-                    && sha(raw) == sbpf_dump::RESULT
-                    && sha(self.document("replay-failure.json")?) == sbpf_dump::FAILURE,
-                "changed A3 guardian evidence"
+                digest == pin.drain
+                    && sha(raw) == pin.result
+                    && sha(self.document("replay-failure.json")?) == pin.failure,
+                "changed replay guardian evidence"
             );
         }
         ensure!(
@@ -409,16 +412,15 @@ impl Cleanup<'_> {
             "conflicting operation disposition"
         );
         let prior = pending.as_ref().or(done.as_ref());
-        let mismatch = matches!(target, Target::ReviewedMismatch);
-        if mismatch {
+        if let Target::ReviewedMismatch(pin) = target {
             ensure!(
                 self.n == 1000
                     && parent == "attempts"
-                    && name == "1000-3"
-                    && key == "attempt_retired:1000:3",
+                    && name == pin.attempt
+                    && key == format!("attempt_retired:1000:{}", pin.number),
                 "foreign mismatch disposition"
             );
-            mismatch_marker(&db.conn, prior.is_some())?;
+            mismatch_marker(&db.conn, pin, prior.is_some())?;
         }
         let archive = if let Some(hash) = prior {
             let body: String = db.conn.query_row(
@@ -449,8 +451,8 @@ impl Cleanup<'_> {
                 archive.verify(&db.conn, order, raw, prior.is_none())?;
                 interrupted::verify(&db.conn, self.n, &archive)?;
             }
-            Target::ReviewedMismatch => {
-                sbpf_dump::document(&archive.manifest, archive.document(sbpf_dump::PATH)?)?;
+            Target::ReviewedMismatch(pin) => {
+                pin.document(&archive.manifest, archive.document(pin.path)?)?;
             }
             Target::EmptyAttempt => {}
         }
@@ -477,12 +479,12 @@ impl Cleanup<'_> {
                     )?,
                     "operation archive conflict"
                 );
-                if mismatch {
+                if let Target::ReviewedMismatch(pin) = target {
                     c.execute(
                         "INSERT INTO settings(k,v) VALUES(?,?)",
-                        params![MISMATCH_DIGEST, serde_json::to_string(sbpf_dump::DUMP)?],
+                        params![mismatch_key(pin), serde_json::to_string(pin.dump)?],
                     )?;
-                    mismatch_marker(c, true)?;
+                    mismatch_marker(c, pin, true)?;
                 }
                 put(c, &intent, &hash)?;
                 Ok(hash)
@@ -531,8 +533,8 @@ impl Cleanup<'_> {
                     && get::<String>(c, &intent)?.as_ref() == Some(&hash),
                 "operation retirement incomplete"
             );
-            if mismatch {
-                mismatch_marker(c, true)?;
+            if let Target::ReviewedMismatch(pin) = target {
+                mismatch_marker(c, pin, true)?;
             }
             put(c, &key, &hash)?;
             c.execute("DELETE FROM settings WHERE k=?", [&intent])?;
@@ -583,7 +585,7 @@ impl Cleanup<'_> {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut attempts = BTreeSet::new();
-        let mut reviewed_mismatch = false;
+        let mut reviewed = BTreeMap::new();
         for (id, kind, generation, started, spec, raw) in rows {
             let order: Order = serde_json::from_str(&spec)?;
             let digest = sha(&spec);
@@ -626,22 +628,23 @@ impl Cleanup<'_> {
                 );
                 attempts.insert(order.attempt);
             }
-            if digest == sbpf_dump::ORDER {
+            if let Some(pin) = mismatch::for_order(&digest) {
                 ensure!(
-                    !reviewed_mismatch
+                    !reviewed.contains_key(&pin.number)
+                        && (pin.number == 3 || reviewed.contains_key(&3))
                         && n == 1000
-                        && order.attempt == 3
+                        && order.attempt == pin.number
                         && matches!(order.action, Action::Replay)
                         && epoch.phase == Phase::Landed
-                        && epoch.attempt >= 4
+                        && epoch.attempt > pin.number
                         && !epoch.held
                         && !epoch.imported
                         && !receipt.path.starts_with(&order.plan.root)
                         && !pins.iter().any(|p| p.path.starts_with(&order.plan.root)),
-                    "A3 mismatch still referenced or not superseded"
+                    "mismatch still referenced or not superseded"
                 );
-                sbpf_dump::committed(db, &order)?;
-                reviewed_mismatch = true;
+                pin.committed(db, &order)?;
+                reviewed.insert(pin.number, pin);
             }
             ensure!(
                 !pins.iter().any(|b| b.path.starts_with(&order.dir))
@@ -660,8 +663,8 @@ impl Cleanup<'_> {
                 "attempts",
                 &format!("{n}-{attempt}"),
                 format!("attempt_retired:{n}:{attempt}"),
-                if reviewed_mismatch && attempt == 3 {
-                    Target::ReviewedMismatch
+                if let Some(&pin) = reviewed.get(&attempt) {
+                    Target::ReviewedMismatch(pin)
                 } else {
                     Target::EmptyAttempt
                 },
@@ -1200,7 +1203,7 @@ mod tests {
         assert!(!allowed(sbpf_dump::PATH));
         assert!(sweep(&db).is_err());
         assert_eq!(fs::read(dump)?, b"retained");
-        assert!(get::<String>(&db.conn, MISMATCH_DIGEST)?.is_none());
+        assert!(get::<String>(&db.conn, &mismatch_key(&sbpf_dump::PINS))?.is_none());
         Ok(())
     }
 
@@ -1208,14 +1211,21 @@ mod tests {
     fn mismatch_digest_can_only_resume_with_its_archive() -> Result<()> {
         let c = Connection::open_in_memory()?;
         c.execute("CREATE TABLE settings(k PRIMARY KEY,v)", [])?;
-        mismatch_marker(&c, false)?;
-        assert!(mismatch_marker(&c, true).is_err());
-        put(&c, MISMATCH_DIGEST, &sbpf_dump::DUMP)?;
-        mismatch_marker(&c, true)?;
-        assert!(mismatch_marker(&c, false).is_err());
-        put(&c, MISMATCH_DIGEST, &sha("another dump"))?;
-        assert!(mismatch_marker(&c, true).is_err());
-        assert!(mismatch_marker(&c, false).is_err());
+        let a3 = &sbpf_dump::PINS;
+        let a4 = &vote_dump::PINS;
+        assert_eq!(mismatch_key(a3), "sbpf-mismatch-digest:1000:3");
+        assert_eq!(mismatch_key(a4), "vote-mismatch-digest:1000:4");
+        for pin in [a3, a4] {
+            let key = mismatch_key(pin);
+            mismatch_marker(&c, pin, false)?;
+            assert!(mismatch_marker(&c, pin, true).is_err());
+            put(&c, &key, &pin.dump)?;
+            mismatch_marker(&c, pin, true)?;
+            assert!(mismatch_marker(&c, pin, false).is_err());
+            put(&c, &key, &if pin.number == 3 { a4.dump } else { a3.dump })?;
+            assert!(mismatch_marker(&c, pin, true).is_err());
+            assert!(mismatch_marker(&c, pin, false).is_err());
+        }
         Ok(())
     }
 

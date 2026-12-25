@@ -1,0 +1,381 @@
+--- a/solana-vote-interface/src/state/mod.rs
++++ b/solana-vote-interface/src/state/mod.rs
+@@ -32,6 +32,9 @@
+
+ /// Size of a BLS public key in a compressed point representation
+ pub const BLS_PUBLIC_KEY_COMPRESSED_SIZE: usize = 48;
++
++/// Size of a compressed BLS proof of possession.
++pub const BLS_PROOF_OF_POSSESSION_COMPRESSED_SIZE: usize = 96;
+
+ // Maximum number of votes to keep around, tightly coupled with epoch_schedule::MINIMUM_SLOTS_PER_EPOCH
+ pub const MAX_LOCKOUT_HISTORY: usize = 31;
+--- a/solana-vote-interface/src/state/vote_instruction_data.rs
++++ b/solana-vote-interface/src/state/vote_instruction_data.rs
+@@ -1,9 +1,14 @@
+ #[cfg(feature = "serde")]
+ use serde_derive::{Deserialize, Serialize};
++#[cfg(feature = "serde")]
++use serde_with::serde_as;
+ #[cfg(feature = "frozen-abi")]
+ use solana_frozen_abi_macro::{frozen_abi, AbiExample};
+ use {
+-    crate::state::{Lockout, MAX_LOCKOUT_HISTORY},
++    crate::state::{
++        Lockout, BLS_PROOF_OF_POSSESSION_COMPRESSED_SIZE, BLS_PUBLIC_KEY_COMPRESSED_SIZE,
++        MAX_LOCKOUT_HISTORY,
++    },
+     solana_clock::{Slot, UnixTimestamp},
+     solana_hash::Hash,
+     solana_pubkey::Pubkey,
+@@ -201,11 +206,38 @@
+     pub commission: u8,
+ }
+
++// SIMD-0387 encodes two fixed arrays, without vector length prefixes.
++#[cfg_attr(feature = "serde", cfg_eval::cfg_eval, serde_as)]
++#[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
++#[derive(Debug, PartialEq, Eq, Clone, Copy)]
++pub struct VoterWithBLSArgs {
++    #[cfg_attr(
++        feature = "serde",
++        serde_as(as = "[_; BLS_PUBLIC_KEY_COMPRESSED_SIZE]")
++    )]
++    pub bls_pubkey: [u8; BLS_PUBLIC_KEY_COMPRESSED_SIZE],
++    #[cfg_attr(
++        feature = "serde",
++        serde_as(as = "[_; BLS_PROOF_OF_POSSESSION_COMPRESSED_SIZE]")
++    )]
++    pub bls_proof_of_possession: [u8; BLS_PROOF_OF_POSSESSION_COMPRESSED_SIZE],
++}
++
++impl Default for VoterWithBLSArgs {
++    fn default() -> Self {
++        Self {
++            bls_pubkey: [0; BLS_PUBLIC_KEY_COMPRESSED_SIZE],
++            bls_proof_of_possession: [0; BLS_PROOF_OF_POSSESSION_COMPRESSED_SIZE],
++        }
++    }
++}
++
+ #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
+ #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+ pub enum VoteAuthorize {
+     Voter,
+     Withdrawer,
++    VoterWithBLS(VoterWithBLSArgs),
+ }
+
+ #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
+--- a/solana-vote-program/Cargo.toml
++++ b/solana-vote-program/Cargo.toml
+@@ -82,6 +82,10 @@
+ [dependencies.solana-bincode]
+ version = "3.0.0"
+
++[dependencies.solana-bls-signatures]
++version = "=3.3.0"
++features = ["serde"]
++
+ [dependencies.solana-clock]
+ version = "3.0.0"
+
+--- a/solana-vote-program/src/vote_processor.rs
++++ b/solana-vote-program/src/vote_processor.rs
+@@ -4,6 +4,7 @@
+     crate::vote_state::{self, handler::VoteStateTargetVersion},
+     log::*,
+     solana_bincode::limited_deserialize,
++    solana_clock::Clock,
+     solana_instruction::error::InstructionError,
+     solana_program_runtime::{
+         declare_process_instruction, invoke_context::InvokeContext,
+@@ -14,6 +15,32 @@
+     solana_vote_interface::{instruction::VoteInstruction, program::id, state::VoteAuthorize},
+     std::collections::HashSet,
+ };
++
++fn process_authorize(
++    invoke_context: &InvokeContext,
++    vote_account: &mut BorrowedInstructionAccount,
++    target_version: VoteStateTargetVersion,
++    new_authority: &Pubkey,
++    authorization_type: VoteAuthorize,
++    signers: &HashSet<Pubkey>,
++    clock: &Clock,
++) -> Result<(), InstructionError> {
++    let features = invoke_context.get_feature_set();
++    let bls_enabled = features.vote_state_v4 && features.bls_pubkey_management_in_vote_account;
++    vote_state::authorize_with_bls(
++        vote_account,
++        target_version,
++        new_authority,
++        authorization_type,
++        signers,
++        clock,
++        bls_enabled.then_some(|| {
++            invoke_context
++                .consume_checked(BLS_PROOF_OF_POSSESSION_VERIFICATION_COMPUTE_UNITS)
++                .map_err(|_| InstructionError::ComputationalBudgetExceeded)
++        }),
++    )
++}
+
+ fn process_authorize_with_seed_instruction(
+     invoke_context: &InvokeContext,
+@@ -40,7 +67,8 @@
+             .map_err(|e| e as u64)?,
+         );
+     };
+-    vote_state::authorize(
++    process_authorize(
++        invoke_context,
+         vote_account,
+         target_version,
+         new_authority,
+@@ -53,6 +81,9 @@
+ // Citing `runtime/src/block_cost_limit.rs`, vote has statically defined 2100
+ // units; can consume based on instructions in the future like `bpf_loader` does.
+ pub const DEFAULT_COMPUTE_UNITS: u64 = 2_100;
++
++/// Additional cost of checking the SIMD-0387 proof of possession.
++pub const BLS_PROOF_OF_POSSESSION_VERIFICATION_COMPUTE_UNITS: u64 = 34_500;
+
+ declare_process_instruction!(Entrypoint, DEFAULT_COMPUTE_UNITS, |invoke_context| {
+     let transaction_context = &invoke_context.transaction_context;
+@@ -88,7 +119,8 @@
+         VoteInstruction::Authorize(voter_pubkey, vote_authorize) => {
+             let clock =
+                 get_sysvar_with_account_check::clock(invoke_context, &instruction_context, 1)?;
+-            vote_state::authorize(
++            process_authorize(
++                invoke_context,
+                 &mut me,
+                 target_version,
+                 &voter_pubkey,
+@@ -135,13 +167,14 @@
+         VoteInstruction::UpdateCommission(commission) => {
+             let sysvar_cache = invoke_context.get_sysvar_cache();
+
+-            vote_state::update_commission(
++            vote_state::update_commission_with_delay(
+                 &mut me,
+                 target_version,
+                 commission,
+                 &signers,
+                 sysvar_cache.get_epoch_schedule()?.as_ref(),
+                 sysvar_cache.get_clock()?.as_ref(),
++                invoke_context.get_feature_set().delay_commission_updates,
+             )
+         }
+         VoteInstruction::Vote(vote) | VoteInstruction::VoteSwitch(vote, _) => {
+@@ -237,7 +270,8 @@
+             }
+             let clock =
+                 get_sysvar_with_account_check::clock(invoke_context, &instruction_context, 1)?;
+-            vote_state::authorize(
++            process_authorize(
++                invoke_context,
+                 &mut me,
+                 target_version,
+                 voter_pubkey,
+--- a/solana-vote-program/src/vote_state/handler.rs
++++ b/solana-vote-program/src/vote_state/handler.rs
+@@ -852,6 +852,24 @@
+ }
+
+ impl VoteStateHandler {
++    pub(super) fn has_bls_pubkey(&self) -> bool {
++        match &self.target_state {
++            TargetVoteState::V3(_) => false,
++            TargetVoteState::V4(v4) => v4.bls_pubkey_compressed.is_some(),
++        }
++    }
++
++    pub(super) fn set_bls_pubkey(
++        &mut self,
++        pubkey: [u8; BLS_PUBLIC_KEY_COMPRESSED_SIZE],
++    ) -> Result<(), InstructionError> {
++        let TargetVoteState::V4(v4) = &mut self.target_state else {
++            return Err(InstructionError::InvalidInstructionData);
++        };
++        v4.bls_pubkey_compressed = Some(pubkey);
++        Ok(())
++    }
++
+     pub fn init_vote_account_state(
+         vote_account: &mut BorrowedInstructionAccount,
+         vote_init: &VoteInit,
+--- a/solana-vote-program/src/vote_state/mod.rs
++++ b/solana-vote-program/src/vote_state/mod.rs
+@@ -11,6 +11,7 @@
+     handler::{VoteStateHandle, VoteStateHandler, VoteStateTargetVersion},
+     log::*,
+     solana_account::{AccountSharedData, WritableAccount},
++    solana_bls_signatures::VerifiableProofOfPossession,
+     solana_clock::{Clock, Epoch, Slot},
+     solana_epoch_schedule::EpochSchedule,
+     solana_hash::Hash,
+@@ -721,41 +722,97 @@
+     signers: &HashSet<Pubkey, S>,
+     clock: &Clock,
+ ) -> Result<(), InstructionError> {
++    // Preserve the 3.1 API for callers without a runtime feature set or meter.
++    authorize_with_bls(
++        vote_account,
++        target_version,
++        authorized,
++        vote_authorize,
++        signers,
++        clock,
++        None::<fn() -> Result<(), InstructionError>>,
++    )
++}
++
++pub(super) fn authorize_with_bls<S: std::hash::BuildHasher>(
++    vote_account: &mut BorrowedInstructionAccount,
++    target_version: VoteStateTargetVersion,
++    authorized: &Pubkey,
++    vote_authorize: VoteAuthorize,
++    signers: &HashSet<Pubkey, S>,
++    clock: &Clock,
++    consume_pop_compute_units: Option<impl FnOnce() -> Result<(), InstructionError>>,
++) -> Result<(), InstructionError> {
+     let mut vote_state = get_vote_state_handler_checked(
+         vote_account,
+         PreserveBehaviorInHandlerHelper::new(target_version, false),
+     )?;
+
+-    match vote_authorize {
++    let withdrawer = verify_authorized_signer(vote_state.authorized_withdrawer(), signers);
++    let bls_pubkey = match vote_authorize {
+         VoteAuthorize::Voter => {
+-            let authorized_withdrawer_signer =
+-                verify_authorized_signer(vote_state.authorized_withdrawer(), signers).is_ok();
+-
+-            vote_state.set_new_authorized_voter(
+-                authorized,
+-                clock.epoch,
+-                clock
+-                    .leader_schedule_epoch
+-                    .checked_add(1)
+-                    .ok_or(InstructionError::InvalidAccountData)?,
+-                |epoch_authorized_voter| {
+-                    // current authorized withdrawer or authorized voter must say "yay"
+-                    if authorized_withdrawer_signer {
+-                        Ok(())
+-                    } else {
+-                        verify_authorized_signer(&epoch_authorized_voter, signers)
+-                    }
+-                },
+-            )?;
++            if consume_pop_compute_units.is_some() && vote_state.has_bls_pubkey() {
++                return Err(InstructionError::InvalidInstructionData);
++            }
++            None
+         }
+         VoteAuthorize::Withdrawer => {
+-            // current authorized withdrawer must say "yay"
+-            verify_authorized_signer(vote_state.authorized_withdrawer(), signers)?;
++            withdrawer?;
+             vote_state.set_authorized_withdrawer(*authorized);
++            return vote_state.set_vote_account_state(vote_account);
+         }
++        VoteAuthorize::VoterWithBLS(args) => {
++            let consume =
++                consume_pop_compute_units.ok_or(InstructionError::InvalidInstructionData)?;
++            verify_bls_proof_of_possession(
++                vote_account.get_key(),
++                &args.bls_pubkey,
++                &args.bls_proof_of_possession,
++                consume,
++            )?;
++            Some(args.bls_pubkey)
++        }
++    };
++
++    // Both voter variants share the signer, epoch and reauthorization checks.
++    vote_state.set_new_authorized_voter(
++        authorized,
++        clock.epoch,
++        clock
++            .leader_schedule_epoch
++            .checked_add(1)
++            .ok_or(InstructionError::InvalidAccountData)?,
++        |epoch_authorized_voter| {
++            if withdrawer.is_ok() {
++                Ok(())
++            } else {
++                verify_authorized_signer(&epoch_authorized_voter, signers)
++            }
++        },
++    )?;
++    if let Some(pubkey) = bls_pubkey {
++        vote_state.set_bls_pubkey(pubkey)?;
+     }
+
+     vote_state.set_vote_account_state(vote_account)
++}
++
++pub fn verify_bls_proof_of_possession(
++    vote_account_pubkey: &Pubkey,
++    bls_pubkey: &[u8; BLS_PUBLIC_KEY_COMPRESSED_SIZE],
++    proof: &[u8; BLS_PROOF_OF_POSSESSION_COMPRESSED_SIZE],
++    consume_pop_compute_units: impl FnOnce() -> Result<(), InstructionError>,
++) -> Result<(), InstructionError> {
++    consume_pop_compute_units()?;
++
++    // Agave 4.1: solana-bls-signatures 3.3 appends the compressed BLS key.
++    const LABEL: &[u8; 9] = b"ALPENGLOW";
++    let mut message = [0u8; LABEL.len() + std::mem::size_of::<Pubkey>()];
++    message[..LABEL.len()].copy_from_slice(LABEL);
++    message[LABEL.len()..].copy_from_slice(vote_account_pubkey.as_ref());
++    proof
++        .verify(bls_pubkey, Some(&message))
++        .map_err(|_| InstructionError::InvalidArgument)
+ }
+
+ /// Update the node_pubkey, requires signature of the authorized voter
+@@ -793,15 +850,37 @@
+     epoch_schedule: &EpochSchedule,
+     clock: &Clock,
+ ) -> Result<(), InstructionError> {
++    update_commission_with_delay(
++        vote_account,
++        target_version,
++        commission,
++        signers,
++        epoch_schedule,
++        clock,
++        false,
++    )
++}
++
++pub(super) fn update_commission_with_delay<S: std::hash::BuildHasher>(
++    vote_account: &mut BorrowedInstructionAccount,
++    target_version: VoteStateTargetVersion,
++    commission: u8,
++    signers: &HashSet<Pubkey, S>,
++    epoch_schedule: &EpochSchedule,
++    clock: &Clock,
++    delay_commission_updates: bool,
++) -> Result<(), InstructionError> {
+     let vote_state_result = get_vote_state_handler_checked(
+         vote_account,
+         PreserveBehaviorInHandlerHelper::new(target_version, false),
+     );
+-    let enforce_commission_update_rule = if let Ok(decoded_vote_state) = &vote_state_result {
+-        commission > decoded_vote_state.commission()
+-    } else {
+-        true
+-    };
++    // SIMD-0249 applies the delay at reward calculation instead of rejecting
++    // increases during the second half of the epoch.
++    let enforce_commission_update_rule = !delay_commission_updates
++        && match &vote_state_result {
++            Ok(decoded_vote_state) => commission > decoded_vote_state.commission(),
++            Err(_) => true,
++        };
+
+     if enforce_commission_update_rule && !is_commission_update_allowed(clock.slot, epoch_schedule) {
+         return Err(VoteError::CommissionUpdateTooLate.into());

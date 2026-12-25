@@ -1,0 +1,100 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -259,7 +259,7 @@
+ dependencies = [
+  "agave-logger",
+  "serde",
+- "solana-bls-signatures",
++ "solana-bls-signatures 1.0.0",
+  "solana-clock",
+  "solana-hash 3.1.0",
+ ]
+@@ -8693,6 +8693,26 @@
+ ]
+
+ [[package]]
++name = "solana-bls-signatures"
++version = "3.3.0"
++dependencies = [
++ "base64 0.22.1",
++ "blst",
++ "blstrs",
++ "cfg_eval",
++ "ff 0.13.1",
++ "group 0.13.0",
++ "pairing",
++ "rand 0.8.6",
++ "serde",
++ "serde_json",
++ "serde_with",
++ "thiserror 2.0.18",
++ "wincode 0.5.3",
++ "zeroize",
++]
++
++[[package]]
+ name = "solana-bn254"
+ version = "3.2.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -8785,8 +8805,6 @@
+ [[package]]
+ name = "solana-builtins-default-costs"
+ version = "3.1.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5c6cd4d41f391f427e64e03fb00fb0c93443f18464dafd71e06f996ac03a3982"
+ dependencies = [
+  "agave-feature-set",
+  "ahash 0.8.12",
+@@ -8809,7 +8827,7 @@
+  "chrono",
+  "clap 2.34.0",
+  "rpassword",
+- "solana-bls-signatures",
++ "solana-bls-signatures 1.0.0",
+  "solana-clock",
+  "solana-cluster-type",
+  "solana-commitment-config",
+@@ -10564,7 +10582,7 @@
+  "solana-account-info",
+  "solana-accounts-db",
+  "solana-address-lookup-table-interface",
+- "solana-bls-signatures",
++ "solana-bls-signatures 1.0.0",
+  "solana-bpf-loader-program",
+  "solana-bucket-map",
+  "solana-builtins",
+@@ -11110,8 +11128,6 @@
+ [[package]]
+ name = "solana-svm-feature-set"
+ version = "3.1.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "08924d3b4918008d75a5807e73af8eb9f1c409067c772de518d1dd67dd4c03de"
+
+ [[package]]
+ name = "solana-svm-log-collector"
+@@ -11605,8 +11621,6 @@
+ [[package]]
+ name = "solana-vote-interface"
+ version = "4.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "db6e123e16bfdd7a81d71b4c4699e0b29580b619f4cd2ef5b6aae1eb85e8979f"
+ dependencies = [
+  "bincode",
+  "cfg_eval",
+@@ -11631,8 +11645,6 @@
+ [[package]]
+ name = "solana-vote-program"
+ version = "3.1.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ac7f37540da27c0ec132ee1b5380ad32d98663afba7ade3581f2d963fd2f63c2"
+ dependencies = [
+  "agave-feature-set",
+  "bincode",
+@@ -11642,6 +11654,7 @@
+  "serde",
+  "solana-account",
+  "solana-bincode",
++ "solana-bls-signatures 3.3.0",
+  "solana-clock",
+  "solana-epoch-schedule",
+  "solana-hash 3.1.0",

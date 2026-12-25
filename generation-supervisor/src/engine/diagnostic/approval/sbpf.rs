@@ -1,6 +1,10 @@
 //! One offline, paused correction for the known E1000 sBPF v3 mismatch.
 //! A3 already passed snapshot restore. The spent rooted review proves history
 //! only. Its qualification and the failed replay cannot qualify the new image.
+// The next, independent review must authenticate the spent A3 handback
+// with these exact typed checks, without reissuing or extending it.
+#[path = "vote.rs"]
+pub(super) mod vote;
 use super::*;
 use crate::engine::sbpf_dump::{DRAIN, DUMP, FAILURE, ORDER, RESULT};
 

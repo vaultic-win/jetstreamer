@@ -162,7 +162,8 @@ fn fourth_attempt_requires_the_single_rooted_predecessor() -> Result<()> {
         sha256: sha("sbpf"),
     };
     next.replay.readers.insert(EPOCH, pin.clone());
-    let verify = |from: &Config, to: &Config| scoped(&sbpf_reader(from, to, EPOCH, 3)?, to, EPOCH);
+    let verify =
+        |from: &Config, to: &Config| scoped(&Upgrade::Sbpf.reader(from, to, EPOCH, 3)?, to, EPOCH);
     next.replay.nodes.insert(
         EPOCH,
         replay::Bound {
@@ -172,7 +173,7 @@ fn fourth_attempt_requires_the_single_rooted_predecessor() -> Result<()> {
     );
     verify(&a3, &next)?;
     for (epoch, attempt) in [(999, 3), (1001, 3), (1000, 2), (1000, 4)] {
-        assert!(sbpf_reader(&a3, &next, epoch, attempt).is_err());
+        assert!(Upgrade::Sbpf.reader(&a3, &next, epoch, attempt).is_err());
     }
     let mut foreign = next.clone();
     foreign.replay.readers.insert(1001, pin.clone());
@@ -194,5 +195,62 @@ fn fourth_attempt_requires_the_single_rooted_predecessor() -> Result<()> {
     a3.replay.readers.insert(EPOCH, pin.clone());
     a3.replay.nodes.insert(EPOCH, pin);
     assert!(verify(&a3, &next).is_err());
+    Ok(())
+}
+
+#[test]
+fn vote_scope_requires_only_the_approved_a4_predecessor() -> Result<()> {
+    let old = json!({"path":"/old","sha256":sha("old")});
+    let a4: Config = serde_json::from_value(json!({
+        "destination":{"account":"1".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
+        "assigned":[1000],"rules":old,"ownership":old,"uploader":old,
+        "replay":{"node":old,"reader":old,"threads":2,"root":"/root","genesis":"/genesis",
+            "nodes":{"1000":{"path":"/a4","sha256":ROOTED_SBPF}},
+            "readers":{"1000":old},"manifests":{}}
+    }))?;
+    let mut next = a4.clone();
+    for (map, key) in [
+        (&mut next.replay.nodes, "vote-node"),
+        (&mut next.replay.readers, "vote-plan"),
+    ] {
+        map.insert(
+            EPOCH,
+            replay::Bound {
+                path: format!("/{key}").into(),
+                sha256: sha(key),
+            },
+        );
+    }
+    let verify =
+        |from: &Config, to: &Config| scoped(&Upgrade::Vote.reader(from, to, EPOCH, 4)?, to, EPOCH);
+    verify(&a4, &next)?;
+    for (epoch, attempt) in [(999, 4), (1001, 4), (1000, 3), (1000, 5)] {
+        assert!(Upgrade::Vote.reader(&a4, &next, epoch, attempt).is_err());
+    }
+    assert!(Upgrade::Sbpf.reader(&a4, &next, EPOCH, 4).is_err());
+    for prior in [INITIAL, ROOTED, ROOTED_SBPF, &a4.replay.node.sha256] {
+        let mut bad = next.clone();
+        bad.replay.nodes.get_mut(&EPOCH).unwrap().sha256 = prior.into();
+        assert!(verify(&a4, &bad).is_err());
+    }
+    for change in [
+        |c: &mut Config| c.repairs.enabled = true,
+        |c: &mut Config| {
+            c.assigned.insert(1001);
+        },
+        |c: &mut Config| {
+            c.replay.readers.clear();
+        },
+        |c: &mut Config| {
+            c.replay.nodes.clear();
+        },
+    ] {
+        let mut bad = a4.clone();
+        change(&mut bad);
+        assert!(verify(&bad, &next).is_err());
+        let mut bad = next.clone();
+        change(&mut bad);
+        assert!(verify(&a4, &bad).is_err());
+    }
     Ok(())
 }

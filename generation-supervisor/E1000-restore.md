@@ -211,3 +211,82 @@ authenticated readback, publication playback and the matching marker.
 After durable landing and retirement, the normal cleanup can retire the
 one approved dump under the storage fences. Verify physical cleanup and
 retain its compact digest. Never remove failed-attempt files by hand.
+
+## Review the fourth attempt Vote mismatch
+
+The E1000 warmup crossed slot 431984064 on attempt 4. It stopped at the
+first transaction of slot 431988464. Mainnet accepted the signed Vote
+authorization. The old program returned `InvalidInstructionData`.
+The last applied slot was 431988463. Preserve the four production
+assignments, both mismatch files, the diagnostic and all original
+operation and approval records. A consumed earlier decision cannot
+authorize this transition.
+
+1. Require independent operator authority and a fresh physical capacity
+   check before stopping the controller. Charge a full new acquisition.
+   The failed lane's resident bytes give no credit to a disjoint attempt.
+   On the original storage plan the simultaneous requirements in bytes
+   are 824633720832 floor, 32000000000 guard, 10000000000 staging,
+   108260267354 snapshot, 850000000000 cache, 11258356941 indexes
+   and 644245094400 output. This totals 2480397439527 bytes, before
+   concurrent growth or higher forecasts. Check available blocks as the
+   service user on the enrolled volume. A green stage forecast alone
+   cannot establish this capacity. Check RAM, topology, IO limits, the
+   watchdog and the remaining replay and delivery lease as well.
+2. Follow the [Vote qualification](../jetstreamer-node/snapshot-compat/vote/README.md)
+   on an isolated build volume. Independently check the signed transaction,
+   feature accounts and both Vote probe results. Repeat the loader checks
+   against the replacement. Verify the original fourth acquisition's
+   identity, header and complete digest. Leave the live capture hold intact.
+3. Use the [Vote provenance recipe](../tools/compare-tip/PROVENANCE.md)
+   and one new E1000 node override. Preserve every other reader and
+   boundary, including the successor. Renew ownership for the new revision
+   with no change in authority or reduction in validity. Leave automatic
+   repairs disabled and bootstrap handoffs absent.
+4. Check GCS enrollment and access, current boot, prior drains, qualified
+   limits, ticket budget, protected STATUS predecessor and conditional
+   destination before maintenance. With explicit authority, pause, settle
+   and cleanly stop the sole follower. Confirm controller registration,
+   physical owners and unsettled operations are absent. Keep the campaign
+   paused and prevent automatic restart during inspection and review.
+
+```sh
+(umask 077 && set -C && "$GS" --state "$STATE" inspect-vote-restore \
+  --config "$A4_CONFIG" --sha256 "$A4_CONFIG_SHA" \
+  --ticket E1000-A4-d00f437c-46cf-41a1-b368-a450832612fa \
+  --replacement "$NEXT_CONFIG" --replacement-sha256 "$NEXT_SHA" > "$OBSERVATION")
+```
+
+Review the exact [typed records](src/engine/diagnostic/approval/vote.rs).
+Confirm `retry_authorized` is false, the twelve claims are disjoint, the
+empty output and both dumps match, and the previous grants are spent.
+Do not preallocate attempt 5. Record the separate time of inspection.
+
+* For `generation-supervisor-vote-restore-qualification-v1`, supply the
+  common rooted fields from the actual replacement. Include distinct
+  `old_vote`, `new_vote`, `independent`, `header` and `transcript` file pins.
+  Require `old_error` equal to `InvalidInstructionData`, `new_vote_verified`
+  and `independent_agreement` true, `bls_activation_slot` 431568000,
+  `vote_v4_activation_slot` 409968000, `compute_units` 36600, and the
+  independently verified `transaction_sha256` and `instruction_sha256`.
+  Verify the delayed commission activation at 428112000 and Bank test
+  results. The header probe alone cannot certify Bank restoration.
+* Use `generation-supervisor-vote-restore-approval-v1` with the exact
+  observation, stopped generation, original and replacement config pins,
+  qualification and same review fields as above. Independently authenticate
+  its digest and limit validity to one hour.
+
+```sh
+"$GS" --state "$STATE" approve-vote-restore --review "$REVIEW" --sha256 "$REVIEW_SHA"
+```
+
+A committed decision stays paused. For an interrupted export, recheck
+the exact durable pending decision before using `--finish-binding` on
+that same review. A writer generation spent before commit requires a fresh
+inspection. Recheck binding, capacity, authentication, ownership and
+destination with one compatible paused follower before a separately
+authorized resume. Stop on any ambiguity. Check applied replay, Bank,
+boundaries, readback, public playback, marker, status retirement and durable
+landing. Verify physical retirement afterwards, including both distinct
+mismatch files and their retained digests. Never manually remove prior
+attempt files.

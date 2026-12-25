@@ -553,6 +553,29 @@ enum Cmd {
         #[arg(long)]
         finish_binding: bool,
     },
+    /// Inspect the E1000 fourth-attempt execution mismatch and a proposed Vote program correction. Read-only.
+    InspectVoteRestore {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long)]
+        replacement: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        replacement_sha256: String,
+    },
+    /// Apply a reviewed E1000 fourth-attempt Vote program handback offline. Remain paused.
+    ApproveVoteRestore {
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        /// Finish only the matching interrupted binding.
+        #[arg(long)]
+        finish_binding: bool,
+    },
     /// Apply one independently reviewed restore handback offline. Leaves the campaign paused.
     ApproveRestore {
         #[arg(long)]
@@ -1122,6 +1145,45 @@ fn main() -> Result<()> {
             finish_binding,
         } => {
             engine::approve_sbpf_restore(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: review,
+                    sha256,
+                },
+                finish_binding,
+            )?;
+            println!("Reviewed E1000 replacement bound. Campaign paused. Verify before resuming.");
+            Ok(())
+        }
+        Cmd::InspectVoteRestore {
+            config,
+            sha256,
+            ticket,
+            replacement,
+            replacement_sha256,
+        } => {
+            use generation_supervisor::r2::Bound;
+            let db = State::open(&dir, None, false)?;
+            let observation = engine::inspect_vote_restore(
+                &db,
+                &Bound {
+                    path: config,
+                    sha256,
+                },
+                &ticket,
+                &Bound {
+                    path: replacement,
+                    sha256: replacement_sha256,
+                },
+            )?;
+            print(&observation)
+        }
+        Cmd::ApproveVoteRestore {
+            review,
+            sha256,
+            finish_binding,
+        } => {
+            engine::approve_vote_restore(
                 &dir,
                 &generation_supervisor::r2::Bound {
                     path: review,
@@ -1925,6 +1987,50 @@ mod commands {
         assert!(matches!(
             Cli::try_parse_from(approve).unwrap().command,
             Cmd::ApproveSbpfRestore {
+                finish_binding: false,
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(approve.into_iter().chain(["--finish-binding"])).is_ok());
+        for args in [&command[..], &approve[..]] {
+            assert!(Cli::try_parse_from(&args[..args.len() - 1]).is_err());
+            assert!(Cli::try_parse_from(args.iter().copied().chain(["--resume"])).is_err());
+        }
+        assert!(Cli::try_parse_from(command.into_iter().chain(["--finish-binding"])).is_err());
+    }
+
+    #[test]
+    fn vote_inspection_never_binds_or_resumes() {
+        let hash = "a".repeat(64);
+        let command = [
+            "gs",
+            "inspect-vote-restore",
+            "--config",
+            "/config",
+            "--sha256",
+            &hash,
+            "--ticket",
+            "id",
+            "--replacement",
+            "/new",
+            "--replacement-sha256",
+            &hash,
+        ];
+        let approve = [
+            "gs",
+            "approve-vote-restore",
+            "--review",
+            "/review",
+            "--sha256",
+            &hash,
+        ];
+        assert!(matches!(
+            Cli::try_parse_from(command).unwrap().command,
+            Cmd::InspectVoteRestore { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(approve).unwrap().command,
+            Cmd::ApproveVoteRestore {
                 finish_binding: false,
                 ..
             }

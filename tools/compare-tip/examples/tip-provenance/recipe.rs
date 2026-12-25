@@ -42,6 +42,10 @@ enum Origin {
         slot: u64,
         snapshot_hash: String,
     },
+    CarRootedSbpfVote {
+        slot: u64,
+        snapshot_hash: String,
+    },
     CarRooted {
         slot: u64,
         snapshot_hash: String,
@@ -165,6 +169,20 @@ impl Approval {
             {
                 (
                     "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3",
+                    BootstrapStateKind::SnapshotArchive,
+                    ROOTED_SLOT,
+                    snapshot_hash,
+                )
+            }
+            Origin::CarRootedSbpfVote {
+                slot: ROOTED_SLOT,
+                snapshot_hash,
+            } if self.epoch == 1000
+                && snapshot_hash == ROOTED_ACCOUNTS_HASH
+                && hex(&self.build_revision, 40) =>
+            {
+                (
+                    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1",
                     BootstrapStateKind::SnapshotArchive,
                     ROOTED_SLOT,
                     snapshot_hash,

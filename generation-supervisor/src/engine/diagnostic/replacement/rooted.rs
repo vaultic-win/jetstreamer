@@ -108,31 +108,90 @@ pub(in crate::engine::diagnostic) fn check_rooted(
 
 // The original rooted remedy is deliberately unavailable after attempt 2.
 // Match the deployed third attempt before permitting a distinct VM and provenance.
-fn sbpf_reader(current: &Config, next: &Config, n: u64, attempt: u64) -> Result<Config> {
-    ensure!(
-        n == EPOCH
-            && attempt == 3
-            && current.assigned == BTreeSet::from([EPOCH])
-            && !current.repairs.enabled
-            && current
+const ROOTED: &str = "3cb082d777e5f9601df51aa4c21559defd3ae70b61f766ffec0925a88b5bda85";
+const ROOTED_SBPF: &str = "adfd6484de694851477f79b9800f46832a76e6dde76d9d159f9c1b93d42e4a7d";
+const INITIAL: &str = "31c34f689866ab6d6c16201836a536908d477e56d6ae945291be076900b4e74c";
+
+#[derive(Clone, Copy)]
+enum Upgrade {
+    Sbpf,
+    Vote,
+}
+
+impl Upgrade {
+    fn source(self) -> (u64, &'static str, &'static str) {
+        match self {
+            Self::Sbpf => (3, ROOTED, "95cf9e73f867d858f449cf39829cee60c767e999"),
+            Self::Vote => (4, ROOTED_SBPF, "ad4223bd8486068f6ab60d0a9680ac6a8af58493"),
+        }
+    }
+
+    fn reader(self, current: &Config, next: &Config, n: u64, attempt: u64) -> Result<Config> {
+        let (expected, node, _) = self.source();
+        ensure!(
+            n == EPOCH
+                && attempt == expected
+                && current.assigned == BTreeSet::from([EPOCH])
+                && !current.repairs.enabled
+                && current
+                    .replay
+                    .nodes
+                    .get(&n)
+                    .is_some_and(|b| b.sha256 == node)
+                && current.replay.readers.contains_key(&n)
+                && !current.replay.bootstrap_handoffs.contains_key(&n)
+                && !next.replay.bootstrap_handoffs.contains_key(&n),
+            "expected the approved E1000 GCS predecessor"
+        );
+        let mut allowed = current.clone();
+        let reader = next
+            .replay
+            .readers
+            .get(&n)
+            .context("missing E1000 replacement reader plan")?;
+        allowed.replay.readers.insert(n, reader.clone());
+        if matches!(self, Self::Vote) {
+            let fresh = next
                 .replay
                 .nodes
                 .get(&n)
-                .is_some_and(|b| b.sha256
-                    == "3cb082d777e5f9601df51aa4c21559defd3ae70b61f766ffec0925a88b5bda85")
-            && current.replay.readers.contains_key(&n)
-            && !current.replay.bootstrap_handoffs.contains_key(&n)
-            && !next.replay.bootstrap_handoffs.contains_key(&n),
-        "expected the third E1000 replay from the rooted GCS build"
-    );
-    let mut allowed = current.clone();
-    let reader = next
-        .replay
-        .readers
-        .get(&n)
-        .context("missing E1000 replacement reader plan")?;
-    allowed.replay.readers.insert(n, reader.clone());
-    Ok(allowed)
+                .context("missing E1000 vote runtime")?;
+            ensure!(
+                ![INITIAL, ROOTED, ROOTED_SBPF, &current.replay.node.sha256]
+                    .contains(&fresh.sha256.as_str()),
+                "previous E1000 image cannot be reused"
+            );
+        }
+        Ok(allowed)
+    }
+
+    fn validate(
+        self,
+        db: &State,
+        current: &Config,
+        proposed: &r2::Bound,
+        n: u64,
+        attempt: u64,
+        retained: &replay::FileProof,
+    ) -> Result<Value> {
+        let next: Config = serde_json::from_slice(&proposed.read()?)?;
+        let allowed = self.reader(current, &next, n, attempt)?;
+        let old: Release = serde_json::from_slice(&current.ownership.read()?)?;
+        ensure!(
+            old.source_revision == self.source().2
+                && get::<String>(&db.conn, "approved_runtime")?
+                    == Some(current.runtime_hash(&old)?),
+            "expected the approved predecessor runtime"
+        );
+        let doc = checked_reader(db, current, proposed, attempt, retained, allowed)?;
+        ensure!(
+            doc["attempt"] == attempt + 1
+                && doc["handoff"] == "gcs"
+                && doc["node_sha256"] != INITIAL,
+            "expected a fresh E1000 runtime"
+        );
+        Ok(doc)
+    }
 }
 
 pub(in crate::engine::diagnostic) fn check_sbpf(
@@ -143,23 +202,18 @@ pub(in crate::engine::diagnostic) fn check_sbpf(
     attempt: u64,
     retained: &replay::FileProof,
 ) -> Result<Value> {
-    let next: Config = serde_json::from_slice(&proposed.read()?)?;
-    let allowed = sbpf_reader(current, &next, n, attempt)?;
-    let old: Release = serde_json::from_slice(&current.ownership.read()?)?;
-    ensure!(
-        old.source_revision == "95cf9e73f867d858f449cf39829cee60c767e999"
-            && get::<String>(&db.conn, "approved_runtime")? == Some(current.runtime_hash(&old)?),
-        "expected the approved A3 runtime"
-    );
-    let doc = checked_reader(db, current, proposed, attempt, retained, allowed)?;
-    ensure!(
-        doc["attempt"] == 4
-            && doc["handoff"] == "gcs"
-            && doc["node_sha256"]
-                != "31c34f689866ab6d6c16201836a536908d477e56d6ae945291be076900b4e74c",
-        "expected a fresh fourth E1000 runtime"
-    );
-    Ok(doc)
+    Upgrade::Sbpf.validate(db, current, proposed, n, attempt, retained)
+}
+
+pub(in crate::engine::diagnostic) fn check_vote(
+    db: &State,
+    current: &Config,
+    proposed: &r2::Bound,
+    n: u64,
+    attempt: u64,
+    retained: &replay::FileProof,
+) -> Result<Value> {
+    Upgrade::Vote.validate(db, current, proposed, n, attempt, retained)
 }
 
 fn checked_reader(

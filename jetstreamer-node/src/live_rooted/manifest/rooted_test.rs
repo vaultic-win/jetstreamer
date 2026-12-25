@@ -324,3 +324,30 @@ fn sbpf_v3_requires_the_exact_mainnet_activation() {
     features.deactivate(&mainnet);
     assert!(!accepted(&features));
 }
+
+#[cfg(rooted_vote)]
+#[test]
+fn restored_vote_features_require_all_three_mainnet_accounts() {
+    use solana_runtime::serde_snapshot::rooted::e1000_vote_active as accepted;
+    let mut features = Default::default();
+    assert!(!accepted(&features));
+    let gates = [
+        ("Gx4XFcrVMt4HUvPzTpTSVkdDVgcDSjKhDN1RqRS6KDuZ", 409_968_000),
+        ("76dHtohc2s5dR3ahJyBxs7eJJVipFkaPdih9CLgTTb4B", 428_112_000),
+        ("AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo", 431_568_000),
+    ];
+    for (key, slot) in gates {
+        assert!(!accepted(&features));
+        features.activate(&key.parse().unwrap(), slot);
+    }
+    assert!(accepted(&features));
+    for (key, slot) in gates {
+        let id = key.parse().unwrap();
+        features.deactivate(&id);
+        assert!(!accepted(&features));
+        features.activate(&id, slot + 1);
+        assert!(!accepted(&features));
+        features.activate(&id, slot);
+    }
+    assert!(accepted(&features));
+}

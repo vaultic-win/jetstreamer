@@ -426,7 +426,9 @@ mod tests {
             assert_eq!(observed["bank_verified"], false);
             assert_eq!(observed["storage_slots"], 1);
             assert!(observed["generation_profile"].as_str().unwrap().contains(
-                if cfg!(rooted_sbpf) {
+                if cfg!(rooted_vote) {
+                    "-rooted-snapshot-v1-sbpf-v3-vote-v1@"
+                } else if cfg!(rooted_sbpf) {
                     "-rooted-snapshot-v1-sbpf-v3@"
                 } else {
                     "-rooted-snapshot-v1@"

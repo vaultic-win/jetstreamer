@@ -7170,6 +7170,8 @@ fn archive_generation_profile() -> String {
     let route = format!("{route}-rooted-snapshot-v1");
     #[cfg(rooted_sbpf)]
     let route = format!("{route}-sbpf-v3");
+    #[cfg(rooted_vote)]
+    let route = format!("{route}-vote-v1");
     format!(
         "jetstreamer-node/{}/{route}@{}",
         env!("CARGO_PKG_VERSION"),
@@ -9428,6 +9430,21 @@ fn load_bank_from_snapshot_archive(
     #[cfg(rooted_sbpf)]
     if rooted && !solana_runtime::serde_snapshot::rooted::e1000_sbpf_active(&bank.feature_set) {
         return Err("unexpected rooted sBPF feature activation".into());
+    }
+    #[cfg(rooted_vote)]
+    if rooted {
+        if !solana_runtime::serde_snapshot::rooted::e1000_vote_active(&bank.feature_set) {
+            return Err("unexpected E1000 vote feature activations".into());
+        }
+        // A new voter may legitimately be missing from a historical map.
+        // Losing a full map would silently change the commission for many voters.
+        for epoch in [999, 1000] {
+            if bank.epoch_vote_accounts(epoch).is_none_or(|v| v.is_empty()) {
+                return Err(format!(
+                    "missing E1000 historical vote accounts for {epoch}"
+                ));
+            }
+        }
     }
     let bank_hash = bank.get_snapshot_hash();
     let archive_hash = *full_snapshot.hash();

@@ -73,6 +73,16 @@ fn rooted_car_uses_the_historical_e1000_profile_only_when_requested() {
     );
     assert_eq!(
         sbpf,
+        sha(&encode_archive_provenance(&ArchiveProvenance::V1(sbpf_header.clone())).unwrap())
+    );
+    a["origin"]["kind"] = json!("car-rooted-sbpf-vote");
+    let vote = compute(&a).unwrap();
+    assert_ne!(vote, sbpf);
+    sbpf_header.generation_profile = format!(
+        "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1@{REVISION}"
+    );
+    assert_eq!(
+        vote,
         sha(&encode_archive_provenance(&ArchiveProvenance::V1(sbpf_header)).unwrap())
     );
     a["origin"]["kind"] = json!("car");
@@ -100,7 +110,7 @@ fn rooted_car_requires_the_pinned_bank_and_clean_release_revision() {
         ("/build_revision", json!("0".repeat(40))),
         ("/build_revision", json!("A".repeat(40))),
     ] {
-        for route in ["car-rooted", "car-rooted-sbpf"] {
+        for route in ["car-rooted", "car-rooted-sbpf", "car-rooted-sbpf-vote"] {
             let mut a = rooted_approval();
             a["origin"]["kind"] = json!(route);
             *a.pointer_mut(key).unwrap() = replacement.clone();

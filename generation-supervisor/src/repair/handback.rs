@@ -210,28 +210,34 @@ fn check_pending(c: &Connection, e: &Epoch, receipt: &str, scope: &str) -> Resul
     let g: Grant = serde_json::from_value(proof["grant"].clone())?;
     let failure = evidence(c, e.epoch, "repair_failure", &t.evidence)?;
     let prior: [Uuid; 3] = serde_json::from_value(failure["artifacts"].clone())?;
-    // The sBPF remedy must keep both earlier failed assignments separate
-    // even after a restart, in addition to the ordinary A3 custody check.
+    // The reviewed sBPF and Vote corrections also protect each older
+    // assignment, including after a restart with a pending dispatch.
     if t.epoch == 1000
-        && t.attempt == 3
+        && matches!(t.attempt, 3 | 4)
         && let Some(pin) = &g.operator_review
     {
         let reviewed = evidence(c, t.epoch, "restore_review", pin)?;
         let history = &reviewed["observation"]["history"];
         let first: [Uuid; 3] = serde_json::from_value(history["first_artifacts"].clone())?;
         let second: [Uuid; 3] = serde_json::from_value(history["second_artifacts"].clone())?;
+        let third: Option<[Uuid; 3]> = if t.attempt == 4 {
+            Some(serde_json::from_value(history["third_artifacts"].clone())?)
+        } else {
+            None
+        };
         ensure!(
             operator_subject(&t, &reviewed)
                 && reviewed["observation"]["artifacts"] == json!(prior)
                 && first
                     .iter()
                     .chain(&second)
+                    .chain(third.iter().flatten())
                     .chain(&prior)
                     .chain(&e.artifacts)
                     .collect::<std::collections::BTreeSet<_>>()
                     .len()
-                    == 9 + e.artifacts.len(),
-            "sBPF retry reuses a retained artifact"
+                    == 9 + 3 * usize::from(third.is_some()) + e.artifacts.len(),
+            "reviewed retry reuses a retained artifact"
         );
     }
     let bound = match t.failed_phase {
@@ -737,6 +743,26 @@ pub(crate) fn operator_restart(
 }
 
 fn operator_subject(t: &Ticket, doc: &Value) -> bool {
+    if doc["schema"] == "generation-supervisor-vote-restore-approval-v1" {
+        let o = &doc["observation"];
+        return t.epoch == 1000
+            && t.attempt == 4
+            && t.class == "unknown"
+            && t.failed_phase == Phase::Warmup
+            && doc["epoch"] == t.epoch
+            && doc["ticket"] == t.id
+            && doc["one_time_handback"] == true
+            && o["schema"] == "generation-supervisor-vote-restore-observation-v1"
+            && o["epoch"] == t.epoch
+            && o["attempt"] == 4
+            && o["ticket"] == t.id
+            && o["failure"] == t.evidence
+            && o["retry_authorized"] == false
+            && o["dump_sha256"]
+                == "e956f9676f242b0956faeccfe73758cbd7b7a899ca3db50cdbc6166c6ef3dd06"
+            && o["replacement"]["attempt"] == 5
+            && o["replacement"]["handoff"] == "gcs";
+    }
     if doc["schema"] == "generation-supervisor-sbpf-restore-approval-v1" {
         let o = &doc["observation"];
         return t.epoch == 1000
@@ -990,6 +1016,11 @@ pub(super) mod tests {
         operator_disposition(3)
     }
 
+    #[test]
+    fn vote_disposition_requires_the_next_disjoint_attempt() -> Result<()> {
+        operator_disposition(4)
+    }
+
     fn operator_disposition(attempt: u64) -> Result<()> {
         // Test the transaction after qualification with an inert synthetic
         // grant, independently of launch, storage and provider availability.
@@ -1036,7 +1067,8 @@ pub(super) mod tests {
         });
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
-        if attempt == 3 {
+        let third = Uuid::new_v4();
+        if matches!(attempt, 3 | 4) {
             assert!(!operator_subject(&t, &doc));
             doc["schema"] = json!("generation-supervisor-sbpf-restore-approval-v1");
             let o = &mut doc["observation"];
@@ -1048,15 +1080,32 @@ pub(super) mod tests {
             o["history"] = json!({"first_artifacts":[first,Uuid::new_v4(),Uuid::new_v4()],
                 "second_artifacts":[second,Uuid::new_v4(),Uuid::new_v4()]});
             o["artifacts"] = json!(e.artifacts);
+            if attempt == 4 {
+                assert!(!operator_subject(&t, &doc));
+                doc["schema"] = json!("generation-supervisor-vote-restore-approval-v1");
+                let o = &mut doc["observation"];
+                o["schema"] = json!("generation-supervisor-vote-restore-observation-v1");
+                o["dump_sha256"] =
+                    json!("e956f9676f242b0956faeccfe73758cbd7b7a899ca3db50cdbc6166c6ef3dd06");
+                o["history"]["third_artifacts"] = json!([third, Uuid::new_v4(), Uuid::new_v4()]);
+            }
             assert!(operator_subject(&t, &doc));
-            for older in [1, 2, 4] {
+            for older in (1..=5).filter(|i| *i != attempt) {
                 let mut foreign = t.clone();
                 foreign.attempt = older;
                 assert!(!operator_subject(&foreign, &doc));
             }
+            let mut foreign = t.clone();
+            foreign.failed_phase = Phase::Generate;
+            assert!(!operator_subject(&foreign, &doc));
+            foreign.failed_phase = t.failed_phase;
+            foreign.class = "capacity".into();
+            assert!(!operator_subject(&foreign, &doc));
             for (path, bad) in [
                 ("/epoch", json!(999)),
                 ("/one_time_handback", json!(false)),
+                ("/observation/schema", json!("foreign")),
+                ("/observation/attempt", json!(attempt + 1)),
                 ("/observation/failure", json!(sha("another"))),
                 ("/observation/dump_sha256", json!(sha("another"))),
                 ("/observation/retry_authorized", json!(true)),
@@ -1093,8 +1142,24 @@ pub(super) mod tests {
         e.attempt = attempt + 2;
         assert!(check_pending(c, &e, &receipt, &scope).is_err());
         e.attempt = attempt + 1;
-        if attempt == 3 {
-            for used in [first, second, e.artifacts[1]] {
+        if matches!(attempt, 3 | 4) {
+            let mut protected = vec![first, second, e.artifacts[1]];
+            if attempt == 4 {
+                protected.push(third);
+                for phase in [
+                    Phase::Planned,
+                    Phase::Preflight,
+                    Phase::Acquire,
+                    Phase::Warmup,
+                ] {
+                    e.phase = phase;
+                    check_pending(c, &e, &receipt, &scope)?;
+                }
+                e.phase = Phase::LocalChecks;
+                assert!(check_pending(c, &e, &receipt, &scope).is_err());
+                e.phase = Phase::Warmup;
+            }
+            for used in protected {
                 e.artifacts[0] = used;
                 assert!(check_pending(c, &e, &receipt, &scope).is_err());
             }
