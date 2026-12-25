@@ -1188,7 +1188,9 @@ pub(super) fn report(
         if let Some(observer) = &sender.return_data_worker {
             data["trace_sender"]["return_data_worker"] = json!({
                 "epoch": executor::TraceSender::RETURN_DATA_EPOCH,
-                "deployment_epoch": executor::TraceSender::RETURN_DATA_DEPLOY_EPOCH,
+                // Preserve the original single deployment field for older readers.
+                "deployment_epoch": executor::TraceSender::RETURN_DATA_DEPLOY_EPOCHS[0],
+                "deployment_epochs": executor::TraceSender::RETURN_DATA_DEPLOY_EPOCHS,
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
                 "base_worker_sha256":observer.base_worker_sha256
             });

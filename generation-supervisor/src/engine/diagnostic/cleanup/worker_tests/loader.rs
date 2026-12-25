@@ -102,7 +102,13 @@ pub(super) fn deployment_failure(r: &mut ResultFile, order: &Order, label: &str)
 
 #[test]
 fn only_a_bound_passive_deployment_can_select_the_return_data_observer() -> Result<()> {
-    let n = capture::RETURN_DATA_DEPLOY_EPOCH;
+    for n in [290, 298] {
+        check_passive_deployment(n)?;
+    }
+    Ok(())
+}
+
+fn check_passive_deployment(n: u64) -> Result<()> {
     let (_tmp, db, _, _, _, trace, mut result) = campaign_at(n)?;
     let old = with_loader(&db, &trace)?;
     deployment_failure(&mut result, &old, "sol_set_return_data")?;
@@ -139,6 +145,7 @@ fn only_a_bound_passive_deployment_can_select_the_return_data_observer() -> Resu
         ("/loader/elf/kind", json!("Other")),
         ("/loader/elf/file_offset", json!(1024)),
         ("/vm", json!({})),
+        ("/vote", json!({})),
         ("/program_id", json!(sha("other"))),
         ("/bank_slot", json!(1)),
         ("/account_count", json!(7)),
@@ -189,18 +196,30 @@ pub(super) fn pin_position(db: &State, old: &Order, view: &Value) -> Result<Stri
 #[test]
 fn loader_reopens_deployment_and_spends_once_even_on_lost_dispatch() -> Result<()> {
     for lost in [false, true] {
-        check_deployment_upgrade(Upgrade::Loader, lost)?;
-        check_deployment_upgrade(Upgrade::ReturnData, lost)?;
+        check_deployment_upgrade(None, lost)?;
+        check_deployment_upgrade(Some(290), lost)?;
     }
     Ok(())
 }
 
-fn check_deployment_upgrade(upgrade: Upgrade, lost: bool) -> Result<()> {
-    let experiment = upgrade == Upgrade::ReturnData;
-    let (_tmp, db, mut e, ticket, original, trace, mut r) = if experiment {
-        campaign_at(capture::RETURN_DATA_DEPLOY_EPOCH)?
+#[test]
+fn e298_requires_finalized_deployment_and_spends_one_return_data_comparison() -> Result<()> {
+    for lost in [false, true] {
+        check_deployment_upgrade(Some(298), lost)?;
+    }
+    Ok(())
+}
+
+fn check_deployment_upgrade(deployment: Option<u64>, lost: bool) -> Result<()> {
+    let experiment = deployment.is_some();
+    let upgrade = if experiment {
+        Upgrade::ReturnData
     } else {
-        campaign()?
+        Upgrade::Loader
+    };
+    let (_tmp, db, mut e, ticket, original, trace, mut r) = match deployment {
+        Some(n) => campaign_at(n)?,
+        None => campaign()?,
     };
     let (n, attempt) = (e.epoch, e.attempt);
     let old = if experiment {

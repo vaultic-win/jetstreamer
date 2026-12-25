@@ -65,7 +65,8 @@ pub(super) fn turbine_return_data_enrolled(order: &Order) -> bool {
 }
 
 pub(super) const RETURN_DATA_EPOCH: u64 = executor::TraceSender::RETURN_DATA_EPOCH;
-pub(super) const RETURN_DATA_DEPLOY_EPOCH: u64 = executor::TraceSender::RETURN_DATA_DEPLOY_EPOCH;
+pub(super) const RETURN_DATA_DEPLOY_EPOCHS: [u64; 2] =
+    executor::TraceSender::RETURN_DATA_DEPLOY_EPOCHS;
 
 pub(super) fn return_data_enrolled(order: &Order) -> bool {
     order
@@ -321,8 +322,9 @@ fn missing_return_data(order: &Order, detail: &Value) -> Option<Upgrade> {
         {
             &vm["elf"]
         }
-        RETURN_DATA_DEPLOY_EPOCH
-            if sender.loader_worker.as_ref() == Some(observer)
+        epoch
+            if RETURN_DATA_DEPLOY_EPOCHS.contains(&epoch)
+                && sender.loader_worker.as_ref() == Some(observer)
                 && worker["error"] == "InvalidAccountData"
                 && worker["program_id"] == executor::UPGRADEABLE_LOADER
                 && worker["account_count"].as_u64()? >= 8
@@ -714,7 +716,7 @@ impl Upgrade {
                 }
                 executor::TraceSender::return_data_epoch(old.plan.epoch)
                     && old.plan.epoch == next.plan.epoch
-                    && (old.plan.epoch != RETURN_DATA_DEPLOY_EPOCH
+                    && (!RETURN_DATA_DEPLOY_EPOCHS.contains(&old.plan.epoch)
                         || previous.loader_worker.is_some())
                     && previous.elf_worker.is_some()
                     && old.worker_trace().is_some()
