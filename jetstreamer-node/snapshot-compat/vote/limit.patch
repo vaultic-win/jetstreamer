@@ -1,0 +1,83 @@
+--- a/agave-feature-set/src/lib.rs
++++ b/agave-feature-set/src/lib.rs
+@@ -1166,6 +1166,10 @@
+     solana_pubkey::declare_id!("AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo");
+ }
+
++pub mod limit_instruction_accounts {
++    solana_pubkey::declare_id!("6aHuNsUmwSzCEMjrBzBCYaxHAyAcQBjVES92JigHBDuC");
++}
++
+ pub mod delay_commission_updates {
+     solana_pubkey::declare_id!("76dHtohc2s5dR3ahJyBxs7eJJVipFkaPdih9CLgTTb4B");
+ }
+@@ -2144,6 +2148,7 @@
+             bls_pubkey_management_in_vote_account::id(),
+             "SIMD-0387: BLS Pubkey Management in Vote Account",
+         ),
++        (limit_instruction_accounts::id(), "SIMD-0406: Limit instruction accounts"),
+         (delay_commission_updates::id(), "SIMD-0249: Delay Commission Updates"),
+         (vote_state_v4::id(), "SIMD-0185: Vote State v4"),
+         (
+--- a/solana-runtime/src/bank.rs
++++ b/solana-runtime/src/bank.rs
+@@ -2982,27 +2982,30 @@
+         &self,
+         txs: Vec<VersionedTransaction>,
+     ) -> Result<TransactionBatch<'_, '_, RuntimeTransaction<SanitizedTransaction>>> {
+-        let enable_static_instruction_limit = self
+-            .feature_set
+-            .is_active(&agave_feature_set::static_instruction_limit::id());
+         let sanitized_txs = txs
+             .into_iter()
+-            .map(|tx| {
+-                RuntimeTransaction::try_create(
+-                    tx,
+-                    MessageHash::Compute,
+-                    None,
+-                    self,
+-                    self.get_reserved_account_keys(),
+-                    enable_static_instruction_limit,
+-                )
+-            })
++            .map(|tx| self.sanitize_entry_transaction(tx))
+             .collect::<Result<Vec<_>>>()?;
+         Ok(TransactionBatch::new(
+             self.try_lock_accounts(&sanitized_txs),
+             self,
+             OwnedOrBorrowed::Owned(sanitized_txs),
+         ))
++    }
++
++    // SIMD-0406 counts references, including duplicates, per top-level
++    // instruction. The try_create flag in this runtime still controls SIMD-0160.
++    fn check_instruction_accounts(&self, tx: &VersionedTransaction) -> Result<()> {
++        if self
++            .feature_set
++            .is_active(&feature_set::limit_instruction_accounts::id())
++            && tx.message.instructions().iter().any(|ix| {
++                ix.accounts.len() > solana_transaction_context::MAX_ACCOUNTS_PER_INSTRUCTION
++            })
++        {
++            return Err(TransactionError::SanitizeFailure);
++        }
++        Ok(())
+     }
+
+     /// jetstreamer patch: sanitize a single entry transaction exactly as
+@@ -3015,6 +3018,7 @@
+         &self,
+         tx: VersionedTransaction,
+     ) -> Result<RuntimeTransaction<SanitizedTransaction>> {
++        self.check_instruction_accounts(&tx)?;
+         let enable_static_instruction_limit = self
+             .feature_set
+             .is_active(&agave_feature_set::static_instruction_limit::id());
+@@ -4749,6 +4753,7 @@
+         tx: VersionedTransaction,
+         verification_mode: TransactionVerificationMode,
+     ) -> Result<RuntimeTransaction<SanitizedTransaction>> {
++        self.check_instruction_accounts(&tx)?;
+         let enable_static_instruction_limit = self
+             .feature_set
+             .is_active(&agave_feature_set::static_instruction_limit::id());

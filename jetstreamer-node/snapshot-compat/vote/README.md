@@ -6,10 +6,12 @@ epoch 999. Entry 0, block transaction 0, instruction 0 returned
 09:53:15 UTC**. The same signed transaction succeeded for 36,600 compute
 units (CU) and a fee of 10,000 lamports.
 
-This private build adds two feature-gated changes to the
+This private build adds three feature-gated changes to the
 [rooted sBPF v3 producer](../sbpf/README.md). The first addresses the
 instruction failure. The second covers reward accounting at the epoch
-boundary. The restored Bank must report these exact mainnet activations.
+boundary. The third activates the instruction account limit from a
+pending feature account. The restored Bank must report these exact
+mainnet activations.
 [The restore check](active.rs) also requires the corresponding runtime
 flags. It never turns them on.
 
@@ -20,6 +22,26 @@ flags. It never turns them on.
 | SIMD-0387 BLS key management | `AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo` | 431568000 |
 
 The earlier sBPF v3 activation check at 428976000 remains mandatory.
+
+### Check the pending feature at the epoch boundary
+
+SIMD-0406 limits each top-level instruction to 255 account references,
+including repeats. Its feature account is
+`6aHuNsUmwSzCEMjrBzBCYaxHAyAcQBjVES92JigHBDuC`. Check the finalized
+activation request at slot 431633304, transaction 1220, signature
+`jn7WdnDhMvQpUPr522JRQaZEp9gnTPzuaN7Vi8T1x5n5NTK9hkReiTFqLtDt6HbFjXqz4aV9R3JPS2oHTK9Brde`.
+The signed 335-byte legacy transaction has SHA-256
+`cf05d7402fea05fe93106f120270993b5bf4108cbdf8e3d8b74ceff416f9de6b`.
+It funded the account, allocated nine bytes and assigned it to the
+feature program. Check both signatures and successful execution.
+
+The snapshot at 431981560 must contain the pending feature. Verify
+the first finalized E1000 block at 432000000 has parent 431999999.
+The replay checks the pending state again on that parent, then checks
+the activation slot and stored feature data on the actual child Bank.
+Missing this activation changes Bank state even when every instruction
+has fewer than 256 references. The reference count is independent of
+SIMD-0160's instruction count and the number of distinct account locks.
 
 ## Reconstruct the public input
 
@@ -84,7 +106,8 @@ done
 The [sBPF preparer](../sbpf/prepare.rs) builds the prior rooted profile for
 `before`. Its [Vote extension](prepare.rs) checks five additional packages
 for `after` and applies [cost](cost.patch), [authorization](author.patch),
-[rewards](rewards.patch) and [lockfile](lock.patch) changes to private
+[rewards](rewards.patch), [instruction limit](limit.patch) and
+[lockfile](lock.patch) changes to private
 copies only. It keeps the 3.1.12 runtime and 4.0.4 Vote interface, with
 BLS 3.3.0 for the Vote program alongside existing 1.0.0 users. The final
 private lockfile SHA-256 must be
@@ -144,6 +167,9 @@ def link(mode, source, output, names, test=False):
 for mode in ("before", "after"):
     link(mode, "probe.rs", "probe-" + mode, probe)
 link("after", "rewards_tests.rs", "rewards-tests", bank, test=True)
+boundary = """agave_feature_set solana_runtime solana_account solana_pubkey
+solana_message solana_transaction solana_transaction_error""".split()
+link("after", "boundary_tests.rs", "boundary-tests", boundary, test=True)
 PY
 
 fixtures="$PWD/generation-supervisor/src/engine/diagnostic/approval/vote"
@@ -153,6 +179,7 @@ for mode in before after; do
 done
 sha256sum "$BUILD/before.json" "$BUILD/after.json"
 "$BUILD/rewards-tests" --test-threads=1 > "$BUILD/rewards.log"
+"$BUILD/boundary-tests" --test-threads=1 > "$BUILD/boundary.log"
 ```
 
 Keep the actual stdout bytes including their final LF. The comparison
@@ -188,6 +215,15 @@ sysvar after a live change, traces, voting and staking records and balances.
 It never restores the mainnet Bank. Historical reward rows enter Horizon
 from Old Faithful, so those rows alone cannot verify the replayed credits.
 The separate basis-point feature activated at slot 433296000, after E1000.
+
+[The five boundary tests](boundary_tests.rs) exercise the actual Bank
+builder with synthetic state, including a transition at the mainnet
+slot numbers. Check pending and missing accounts, early or late
+transitions, the nine-byte activation write and the next Bank. For
+legacy and v0 messages the entry, retry and verification paths must
+count repeated indices per instruction and retain the independent
+64-instruction cap. A synthetic transition cannot certify the contents
+of the retained snapshot.
 
 ## Production limits
 

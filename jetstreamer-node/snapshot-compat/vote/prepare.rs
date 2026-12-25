@@ -56,6 +56,7 @@ pub(super) fn extend(dir: &Path, cache: &Path, bls: &Path, config: &mut String) 
         include_bytes!("cost.patch").as_slice(),
         include_bytes!("author.patch"),
         include_bytes!("rewards.patch"),
+        include_bytes!("limit.patch"),
         include_bytes!("lock.patch"),
     ] {
         run(

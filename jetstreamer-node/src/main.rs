@@ -1155,7 +1155,20 @@ impl BankReplay {
                 .slot_leader_at(slot, Some(&parent))
                 .unwrap_or_else(|| *parent.collector_id());
             self.cursor.update_inflight_stage("new_from_parent");
+            #[cfg(rooted_vote)]
+            if !solana_runtime::serde_snapshot::rooted::e1000_limit_parent(&parent, slot) {
+                let message = format!("unexpected SIMD-0406 parent at slot {slot}");
+                // A plain Bank lookup error skips this group of ready entries.
+                self.failure.record(message.clone());
+                return Err(message);
+            }
             let mut next_bank = Bank::new_from_parent(parent, &collector_id, slot);
+            #[cfg(rooted_vote)]
+            if !solana_runtime::serde_snapshot::rooted::e1000_limit_child(&next_bank) {
+                let message = format!("unexpected SIMD-0406 activation at slot {slot}");
+                self.failure.record(message.clone());
+                return Err(message);
+            }
             next_bank.set_check_program_modification_slot(true);
             self.cursor.update_inflight_stage("set_alpenglow_ticks");
             set_alpenglow_ticks(&next_bank);
@@ -9435,6 +9448,9 @@ fn load_bank_from_snapshot_archive(
     if rooted {
         if !solana_runtime::serde_snapshot::rooted::e1000_vote_active(&bank.feature_set) {
             return Err("unexpected E1000 vote feature activations".into());
+        }
+        if !solana_runtime::serde_snapshot::rooted::e1000_limit_pending(&bank) {
+            return Err("expected pending SIMD-0406 activation at the E1000 boundary".into());
         }
         // A new voter may legitimately be missing from a historical map.
         // Losing a full map would silently change the commission for many voters.
