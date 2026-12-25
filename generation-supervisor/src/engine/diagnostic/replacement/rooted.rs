@@ -103,6 +103,74 @@ pub(in crate::engine::diagnostic) fn check_rooted(
     // Give the ordinary replacement check exactly one extra permitted field.
     // Its config, expanded plan, release and executable checks still apply.
     let allowed = with_reader(current, &next, n, attempt)?;
+    checked_reader(db, current, proposed, attempt, retained, allowed)
+}
+
+// The original rooted remedy is deliberately unavailable after attempt 2.
+// Match the deployed third attempt before permitting a distinct VM and provenance.
+fn sbpf_reader(current: &Config, next: &Config, n: u64, attempt: u64) -> Result<Config> {
+    ensure!(
+        n == EPOCH
+            && attempt == 3
+            && current.assigned == BTreeSet::from([EPOCH])
+            && !current.repairs.enabled
+            && current
+                .replay
+                .nodes
+                .get(&n)
+                .is_some_and(|b| b.sha256
+                    == "3cb082d777e5f9601df51aa4c21559defd3ae70b61f766ffec0925a88b5bda85")
+            && current.replay.readers.contains_key(&n)
+            && !current.replay.bootstrap_handoffs.contains_key(&n)
+            && !next.replay.bootstrap_handoffs.contains_key(&n),
+        "expected the third E1000 replay from the rooted GCS build"
+    );
+    let mut allowed = current.clone();
+    let reader = next
+        .replay
+        .readers
+        .get(&n)
+        .context("missing E1000 replacement reader plan")?;
+    allowed.replay.readers.insert(n, reader.clone());
+    Ok(allowed)
+}
+
+pub(in crate::engine::diagnostic) fn check_sbpf(
+    db: &State,
+    current: &Config,
+    proposed: &r2::Bound,
+    n: u64,
+    attempt: u64,
+    retained: &replay::FileProof,
+) -> Result<Value> {
+    let next: Config = serde_json::from_slice(&proposed.read()?)?;
+    let allowed = sbpf_reader(current, &next, n, attempt)?;
+    let old: Release = serde_json::from_slice(&current.ownership.read()?)?;
+    ensure!(
+        old.source_revision == "95cf9e73f867d858f449cf39829cee60c767e999"
+            && get::<String>(&db.conn, "approved_runtime")? == Some(current.runtime_hash(&old)?),
+        "expected the approved A3 runtime"
+    );
+    let doc = checked_reader(db, current, proposed, attempt, retained, allowed)?;
+    ensure!(
+        doc["attempt"] == 4
+            && doc["handoff"] == "gcs"
+            && doc["node_sha256"]
+                != "31c34f689866ab6d6c16201836a536908d477e56d6ae945291be076900b4e74c",
+        "expected a fresh fourth E1000 runtime"
+    );
+    Ok(doc)
+}
+
+fn checked_reader(
+    db: &State,
+    current: &Config,
+    proposed: &r2::Bound,
+    attempt: u64,
+    retained: &replay::FileProof,
+    allowed: Config,
+) -> Result<Value> {
+    let n = EPOCH;
     let mut replacement = check(db, &allowed, proposed, n, attempt, retained)?;
     let old = current.plan(n)?;
     old.verify_enrollment()?;

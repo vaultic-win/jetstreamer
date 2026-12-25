@@ -7168,6 +7168,8 @@ fn archive_generation_profile() -> String {
     let route = "old-faithful-to-horizon-v2";
     #[cfg(rooted_snapshot)]
     let route = format!("{route}-rooted-snapshot-v1");
+    #[cfg(rooted_sbpf)]
+    let route = format!("{route}-sbpf-v3");
     format!(
         "jetstreamer-node/{}/{route}@{}",
         env!("CARGO_PKG_VERSION"),
@@ -9165,6 +9167,9 @@ fn load_bank_from_snapshot_archive(
         enforce_hash,
     )
     .map_err(|err| format!("snapshot compatibility: {err:#}"))?;
+    if cfg!(rooted_sbpf) && full_snapshot.slot() == 431_981_560 && !rooted {
+        return Err("expected the E1000 rooted snapshot".into());
+    }
     if rooted {
         validate_mainnet_genesis_hash(genesis_config.hash())?;
     }
@@ -9420,6 +9425,10 @@ fn load_bank_from_snapshot_archive(
     }
     .map_err(|err| format!("failed to build bank from snapshot archive: {err}"))?;
 
+    #[cfg(rooted_sbpf)]
+    if rooted && !solana_runtime::serde_snapshot::rooted::e1000_sbpf_active(&bank.feature_set) {
+        return Err("unexpected rooted sBPF feature activation".into());
+    }
     let bank_hash = bank.get_snapshot_hash();
     let archive_hash = *full_snapshot.hash();
     if bank_hash != archive_hash {
@@ -12824,6 +12833,15 @@ async fn run_geyser_replay(
                     let replay_scratch_for_load = replay_scratch_dir.to_path_buf();
                     let snapshot_archive = snapshot_archive.to_path_buf();
                     let use_dir_loader = env_truthy("JETSTREAMER_LOAD_FROM_DIR");
+                    #[cfg(rooted_sbpf)]
+                    if use_dir_loader
+                        || FullSnapshotArchiveInfo::new_from_path(snapshot_archive.clone())
+                            .map_err(|e| format!("expected E1000 full archive: {e}"))?
+                            .slot()
+                            != 431_981_560
+                    {
+                        return Err("sBPF replay requires the pinned E1000 full archive".into());
+                    }
                     let bank = tokio::task::spawn_blocking(move || {
                         if use_dir_loader {
                             load_bank_from_snapshot(&ledger_dir_for_load, accounts_update_notifier)
@@ -20211,6 +20229,11 @@ async fn main() {
     // Protect the supervisor's private descriptor before spawning any children.
     let trace = replay_trace::ReplayTrace::inherited();
     let probe_args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(rooted_sbpf)]
+    if !live_rooted::manifest::historical_invocation(&probe_args) {
+        eprintln!("the rooted sBPF build only accepts the E1000 replay or its offline probes");
+        exit(2);
+    }
     if probe_args
         .first()
         .is_some_and(|arg| arg == "--probe-live-snapshot")

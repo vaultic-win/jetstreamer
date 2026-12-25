@@ -1,7 +1,7 @@
 //! Compare a prospective replacement without binding it or reserving an attempt.
 use super::*;
 mod rooted;
-pub(super) use rooted::check_rooted;
+pub(super) use rooted::{check_rooted, check_sbpf};
 
 fn renewal(mut old: Release, next: &Release) -> Result<()> {
     ensure!(

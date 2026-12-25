@@ -360,6 +360,20 @@ fn main() {
         assert_eq!(mode, "1", "unexpected snapshot compatibility build mode");
         println!("cargo:rustc-cfg=rooted_snapshot");
     }
+    println!("cargo:rustc-check-cfg=cfg(rooted_sbpf)");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_ROOTED_SBPF");
+    if let Some(mode) = env::var_os("JETSTREAMER_ROOTED_SBPF") {
+        assert_eq!(mode, "1", "unexpected sBPF compatibility build mode");
+        assert!(env::var_os("JETSTREAMER_ROOTED_SNAPSHOT").is_some());
+        assert!(
+            env::vars_os().all(|(name, _)| {
+                let name = name.to_string_lossy();
+                !name.starts_with("CARGO_FEATURE_") || name == "CARGO_FEATURE_DEFAULT"
+            }),
+            "the E1000 VM requires an isolated build"
+        );
+        println!("cargo:rustc-cfg=rooted_sbpf");
+    }
     println!("cargo:rerun-if-env-changed=RUSTC");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../Cargo.lock");

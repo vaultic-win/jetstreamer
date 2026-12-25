@@ -62,6 +62,19 @@ fn rooted_car_uses_the_historical_e1000_profile_only_when_requested() {
     });
     let rooted = compute(&a).unwrap();
     assert_eq!(rooted, sha(&encode_archive_provenance(&expected).unwrap()));
+    a["origin"]["kind"] = json!("car-rooted-sbpf");
+    let sbpf = compute(&a).unwrap();
+    assert_ne!(sbpf, rooted);
+    let ArchiveProvenance::V1(mut sbpf_header) = expected else {
+        panic!("expected V1 header")
+    };
+    sbpf_header.generation_profile = format!(
+        "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3@{REVISION}"
+    );
+    assert_eq!(
+        sbpf,
+        sha(&encode_archive_provenance(&ArchiveProvenance::V1(sbpf_header)).unwrap())
+    );
     a["origin"]["kind"] = json!("car");
     assert_ne!(compute(&a).unwrap(), rooted);
     a["origin"]["kind"] = json!("live-snapshot");
@@ -87,9 +100,12 @@ fn rooted_car_requires_the_pinned_bank_and_clean_release_revision() {
         ("/build_revision", json!("0".repeat(40))),
         ("/build_revision", json!("A".repeat(40))),
     ] {
-        let mut a = rooted_approval();
-        *a.pointer_mut(key).unwrap() = replacement;
-        assert!(compute(&a).is_err(), "{key}");
+        for route in ["car-rooted", "car-rooted-sbpf"] {
+            let mut a = rooted_approval();
+            a["origin"]["kind"] = json!(route);
+            *a.pointer_mut(key).unwrap() = replacement.clone();
+            assert!(compute(&a).is_err(), "{key}");
+        }
     }
     let mut a = rooted_approval();
     a["origin"]["first_epoch"] = json!(1000);

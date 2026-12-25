@@ -530,6 +530,29 @@ enum Cmd {
         #[arg(long)]
         finish_binding: bool,
     },
+    /// Inspect the E1000 third-attempt execution mismatch and a proposed SBPF v3 correction. Read-only.
+    InspectSbpfRestore {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long)]
+        replacement: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        replacement_sha256: String,
+    },
+    /// Apply a reviewed E1000 third-attempt SBPF handback offline. Remain paused.
+    ApproveSbpfRestore {
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        /// Finish only the matching interrupted binding.
+        #[arg(long)]
+        finish_binding: bool,
+    },
     /// Apply one independently reviewed restore handback offline. Leaves the campaign paused.
     ApproveRestore {
         #[arg(long)]
@@ -1060,6 +1083,45 @@ fn main() -> Result<()> {
             finish_binding,
         } => {
             engine::approve_rooted_restore(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: review,
+                    sha256,
+                },
+                finish_binding,
+            )?;
+            println!("Reviewed E1000 replacement bound. Campaign paused. Verify before resuming.");
+            Ok(())
+        }
+        Cmd::InspectSbpfRestore {
+            config,
+            sha256,
+            ticket,
+            replacement,
+            replacement_sha256,
+        } => {
+            use generation_supervisor::r2::Bound;
+            let db = State::open(&dir, None, false)?;
+            let observation = engine::inspect_sbpf_restore(
+                &db,
+                &Bound {
+                    path: config,
+                    sha256,
+                },
+                &ticket,
+                &Bound {
+                    path: replacement,
+                    sha256: replacement_sha256,
+                },
+            )?;
+            print(&observation)
+        }
+        Cmd::ApproveSbpfRestore {
+            review,
+            sha256,
+            finish_binding,
+        } => {
+            engine::approve_sbpf_restore(
                 &dir,
                 &generation_supervisor::r2::Bound {
                     path: review,
@@ -1829,6 +1891,50 @@ mod commands {
             invalid[index][1] = "not-a-sha256";
             assert!(parse(&invalid).is_err(), "invalid {}", chain[index][0]);
         }
+    }
+
+    #[test]
+    fn sbpf_inspection_never_binds_or_resumes() {
+        let hash = "a".repeat(64);
+        let command = [
+            "gs",
+            "inspect-sbpf-restore",
+            "--config",
+            "/config",
+            "--sha256",
+            &hash,
+            "--ticket",
+            "id",
+            "--replacement",
+            "/new",
+            "--replacement-sha256",
+            &hash,
+        ];
+        let approve = [
+            "gs",
+            "approve-sbpf-restore",
+            "--review",
+            "/review",
+            "--sha256",
+            &hash,
+        ];
+        assert!(matches!(
+            Cli::try_parse_from(command).unwrap().command,
+            Cmd::InspectSbpfRestore { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(approve).unwrap().command,
+            Cmd::ApproveSbpfRestore {
+                finish_binding: false,
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(approve.into_iter().chain(["--finish-binding"])).is_ok());
+        for args in [&command[..], &approve[..]] {
+            assert!(Cli::try_parse_from(&args[..args.len() - 1]).is_err());
+            assert!(Cli::try_parse_from(args.iter().copied().chain(["--resume"])).is_err());
+        }
+        assert!(Cli::try_parse_from(command.into_iter().chain(["--finish-binding"])).is_err());
     }
 
     #[test]

@@ -136,3 +136,76 @@ accounts and Bank verification, rooted sysvars, feature and checkpoint checks,
 and all independent replay and playback checks. Keep conditional publication
 and authenticated readback. Confirm the matching marker, retired status and
 durable landing before auditing the actual [post-delivery cleanup](README-storage.md#after-a-verified-landing).
+
+## Review the third attempt warmup mismatch
+
+This is a separate procedure for the authenticated E1000 attempt 3 failure
+in entry 45 of slot 431984064. The earlier handoff, migration and rooted
+review have been consumed. Never repeat them. Keep the diagnostic, all nine
+production artifact claims, operation records and the single mismatch dump
+intact. Reserve a fresh GCS acquisition plus replay, delivery and guards.
+Verify the current boot, sole owner, generation, prior physical drains,
+personal GCS access, incident count, disk, watchdog and remaining authority
+before maintenance. The old release and replacement must both validate.
+
+1. Follow the [sBPF qualification](../jetstreamer-node/snapshot-compat/sbpf/README.md).
+   Verify the committed source and independently built release on the target.
+   Run `--probe-rooted-snapshot` with that image as the owner of the original
+   **third attempt** archive. Check the acquired inode and exact observation.
+   A different copy with the same SHA-256 is insufficient.
+2. Use the [car-rooted-sbpf recipe](../tools/compare-tip/PROVENANCE.md)
+   to derive the new E1000 provenance. Retain every reader, boundary and
+   successor proof. Change only the E1000 reader expectation's provenance
+   and references to that new file and plan. Set the E1000 node override
+   to the new executable and bind a fresh ownership document for its exact
+   revision with the same authority and no shorter validity. Keep the sole
+   assignment, disabled automatic repairs and all unrelated fields unchanged.
+   Leave bootstrap handoffs absent.
+3. With operator authority pause, settle and cleanly stop the sole controller.
+   Prevent automatic restart during this work. Confirm registration and
+   physical owners are absent, all effects and status writes are settled
+   and the ticket can be dispatched. Inspect under the original account.
+
+```sh
+(umask 077 && set -C && "$GS" --state "$STATE" inspect-sbpf-restore \
+  --config "$A3_CONFIG" --sha256 "$A3_CONFIG_SHA" \
+  --ticket E1000-A3-93746613-563d-4633-95aa-bb6be8eaf41d \
+  --replacement "$NEXT_CONFIG" --replacement-sha256 "$NEXT_SHA" > "$OBSERVATION")
+```
+
+Review the full observation, including `retry_authorized` false, three
+disjoint assignments, the protected dump, replay failure and STATUS
+predecessor with the matching drain. Its `observed_at` is the failure exit
+time. Record the actual inspection time separately. Use the exact
+[typed documents](src/engine/diagnostic/approval/sbpf.rs) with new file pins.
+
+* Use `generation-supervisor-sbpf-restore-qualification-v1` for the
+  qualification. Populate the common fields from the rooted qualification
+  above using the new build, actual header, tests, limits and fresh transcript.
+  Add distinct pins for `old_loader`, `new_loader` and `independent`. The
+  latter records the independent chain and feature checks. Require
+  `old_error` equal to `UnsupportedSBPFVersion`, `new_loader_verified`
+  and `independent_agreement` true, `sbpf_version` 3, `activation_slot`
+  428976000, `deployment_slot` 431362169 and both `program_sha256` and
+  `transaction_sha256` from the independent reconstruction.
+* Use `generation-supervisor-sbpf-restore-approval-v1` with the same review
+  field names as above, the exact new observation and the stopped generation.
+  Authenticate this one-time decision separately. Issue only after review,
+  for at most one hour. Require an independently approved review digest.
+
+```sh
+"$GS" --state "$STATE" approve-sbpf-restore --review "$REVIEW" --sha256 "$REVIEW_SHA"
+```
+
+The writer rechecks custody and commits a single attempt 4 disposition.
+The campaign remains paused. If the binding was interrupted after commit,
+verify that exact pending decision before adding `--finish-binding` to the
+same command. Never rerun the decision. A generation change before commit
+requires a new inspection and approval. Verify the binding and start only
+one compatible paused follower on the same campaign before considering
+resume. Preserve the live capture hold. Require fresh download, full Bank
+and accounts checks, exact transaction outcomes, both boundary checks,
+authenticated readback, publication playback and the matching marker.
+After durable landing and retirement, the normal cleanup can retire the
+one approved dump under the storage fences. Verify physical cleanup and
+retain its compact digest. Never remove failed-attempt files by hand.

@@ -82,6 +82,16 @@ SHA-256 `23be3d211dfda484fd8b0649f589516edcefb010bdfc881e1de28b0a2b8c64fc`.
 These three custody checks are outside the V1 envelope. The selected origin
 determines the profile even if another producer uses the same snapshot.
 
+### E1000 with the historical sBPF v3 loader
+
+For the [isolated sBPF producer](../../jetstreamer-node/snapshot-compat/sbpf/README.md),
+use the same rooted CAR slot and accounts hash, changing the origin kind
+to `"car-rooted-sbpf"`. Use the exact new producer revision and toolchain.
+Verify both build settings and the private lockfile against the approved
+release. The profile is `old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3`.
+This recipe is limited to E1000. The default and earlier rooted profiles
+remain distinct, even when the input archive is identical.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

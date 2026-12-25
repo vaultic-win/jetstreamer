@@ -301,3 +301,26 @@ fn directory_loader_child() -> Result<()> {
     std::fs::write(dir.join("verified"), bank.hash().as_ref())?;
     Ok(())
 }
+
+#[cfg(rooted_sbpf)]
+#[test]
+fn sbpf_v3_requires_the_exact_mainnet_activation() {
+    use solana_runtime::serde_snapshot::rooted::e1000_sbpf_active as accepted;
+
+    let mut features = Default::default();
+    assert!(!accepted(&features));
+    let old = "BUwGLeF3Lxyfv1J1wY8biFHBB2hrk2QhbNftQf3VV3cC"
+        .parse()
+        .unwrap();
+    features.activate(&old, 428_976_000);
+    assert!(!accepted(&features));
+    let mainnet = "5cC3foj77CWun58pC51ebHFUWavHWKarWyR5UUik7dnC"
+        .parse()
+        .unwrap();
+    features.activate(&mainnet, 428_976_001);
+    assert!(!accepted(&features));
+    features.activate(&mainnet, 428_976_000);
+    assert!(accepted(&features));
+    features.deactivate(&mainnet);
+    assert!(!accepted(&features));
+}

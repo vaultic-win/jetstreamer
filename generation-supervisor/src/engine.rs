@@ -38,6 +38,7 @@ pub(crate) mod local_playback;
 pub(crate) mod public_playback;
 pub(crate) mod relief;
 mod routes;
+pub(crate) mod sbpf_dump;
 mod sizes;
 mod staged;
 use staged::regenerate;
@@ -49,8 +50,9 @@ pub use diagnostic::follow::{
     prepare_diagnostic_handoff,
 };
 pub use diagnostic::{
-    approve_restore, approve_rooted_restore, check_diagnostic_ticket, check_restore_request,
-    inspect_restore, inspect_rooted_restore, plan_restore,
+    approve_restore, approve_rooted_restore, approve_sbpf_restore, check_diagnostic_ticket,
+    check_restore_request, inspect_restore, inspect_rooted_restore, inspect_sbpf_restore,
+    plan_restore,
 };
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;

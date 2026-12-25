@@ -1,0 +1,269 @@
+//! Isolated E1000 build inputs. Run at the repository root. Does not fetch
+//! dependencies, install binaries or modify the shared Cargo tree.
+use std::{
+    env, fs,
+    io::Write,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+const VENDOR: [(&str, &str, &str); 3] = [
+    (
+        "solana-runtime",
+        "solana-runtime-3.1.12",
+        "73d43b9fbab0d737d780ce7d7d8dec6688f5084c",
+    ),
+    (
+        "solana-svm",
+        "solana-svm",
+        "bcea46fdc5ca3721587ba0268372eb90d9545d90",
+    ),
+    (
+        "solana-program-runtime",
+        "solana-program-runtime",
+        "6b4b0a858e480b9a917f4d1ab6dfd245edfb7980",
+    ),
+];
+const CRATES: [(&str, &str); 6] = [
+    (
+        "agave-feature-set",
+        "6200f3b8cfbe5992fde00d443f60e62a79d2d8f6a658af1ffb7c4f0baa3c7028",
+    ),
+    (
+        "agave-syscalls",
+        "5212f0b24fc37d4c844ae25b563d0cf5587d092912820c40f88d4b9b301148f8",
+    ),
+    (
+        "solana-bpf-loader-program",
+        "044a6c5327755992853454ea5ec495edd987dab53a6f9029e695bf0d43ab55dc",
+    ),
+    (
+        "solana-loader-v4-program",
+        "1e88b98ba6b408fe6fcf180784fc378d07ae63100c7dd413ff97474b6de30c5d",
+    ),
+    (
+        "solana-transaction-context",
+        "077ee5d6af12af9747cb14255a92ab79e830c5dabf9baaa8f4196299f476dfa0",
+    ),
+    (
+        "solana-sbpf",
+        "b15b079e08471a9dbfe1e48b2c7439c85aa2a055cbd54eddd8bd257b0a7dbb29",
+    ),
+];
+const VM: &str = "733b3657a0fab205102b799dbe17f85d3972cf984232c1b0b108fa6ba438e382";
+const BASE: &str = "3ea6eaa2020b2f1962a77ca77eb10f96772f66e5a15923fbda095eb75d9516b0";
+const LOCK: &str = "196cb0a8512b09952903b978f362be486d3f68af4dc3a187fe1ac283c50428ad";
+
+fn run(c: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let written = child.stdin.take().unwrap().write_all(input);
+    let output = child.wait_with_output()?;
+    written?;
+    if !output.status.success() {
+        return Err(format!("failed {}", c.get_program().to_string_lossy()).into());
+    }
+    Ok(output.stdout)
+}
+fn check(bytes: &[u8], expected: &str) -> Result<()> {
+    let hash = run(&mut Command::new("/usr/bin/sha256sum"), bytes)?;
+    if hash != format!("{expected}  -\n").as_bytes() {
+        return Err("unexpected build input digest".into());
+    }
+    Ok(())
+}
+
+fn lockfile(mut text: String) -> Result<String> {
+    check(text.as_bytes(), BASE)?;
+    for (name, hash) in CRATES {
+        let vm = name == "solana-sbpf";
+        let previous = if vm { "0.13.1" } else { "3.1.12" };
+        let version = if vm { "0.14.4" } else { previous };
+        let before = format!(
+            "name = \"{name}\"\nversion = \"{previous}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{hash}\"\n"
+        );
+        text = text.replace(
+            &before,
+            &format!("name = \"{name}\"\nversion = \"{version}\"\n"),
+        );
+    }
+    check(text.as_bytes(), LOCK)?;
+    Ok(text)
+}
+
+fn edit(p: PathBuf, old: &str, new: &str, count: usize) -> Result<()> {
+    let text = fs::read_to_string(&p)?;
+    if text.matches(old).count() != count {
+        return Err(format!("unexpected edit count for {old}").into());
+    }
+    fs::write(p, text.replace(old, new))?;
+    Ok(())
+}
+
+fn adapt(dir: &Path) -> Result<()> {
+    for name in [
+        "solana-program-runtime",
+        "solana-svm",
+        "agave-syscalls",
+        "solana-bpf-loader-program",
+        "solana-loader-v4-program",
+        "solana-transaction-context",
+    ] {
+        edit(
+            dir.join(name).join("Cargo.toml"),
+            "version = \"=0.13.1\"",
+            "version = \"=0.14.4\"",
+            1,
+        )?;
+    }
+    let features = dir.join("agave-feature-set/src/lib.rs");
+    edit(
+        features.clone(),
+        "BUwGLeF3Lxyfv1J1wY8biFHBB2hrk2QhbNftQf3VV3cC",
+        "5cC3foj77CWun58pC51ebHFUWavHWKarWyR5UUik7dnC",
+        1,
+    )?;
+    edit(
+        features,
+        "SIMD-0178, SIMD-0179 and SIMD-0189",
+        "SIMD-0178, SIMD-0189 and SIMD-0377",
+        1,
+    )?;
+    for (path, ty, count) in [
+        ("solana-program-runtime/src/cpi.rs", "MemoryMapping<'_>", 9),
+        ("agave-syscalls/src/cpi.rs", "MemoryMapping<'_>", 2),
+        (
+            "solana-bpf-loader-program/src/lib.rs",
+            "MemoryMapping<'a>",
+            1,
+        ),
+    ] {
+        edit(dir.join(path), ty, "MemoryMapping", count)?;
+    }
+    edit(
+        dir.join("solana-bpf-loader-program/src/lib.rs"),
+        "!sbpf_version.dynamic_stack_frames()",
+        "sbpf_version.stack_frame_gaps()",
+        1,
+    )?;
+    let syscalls = dir.join("agave-syscalls/src/lib.rs");
+    for (mapping, zero) in [
+        (
+            "!feature_set.stricter_abi_and_runtime_constraints",
+            "feature_set.enable_sbpf_v3_deployment_and_execution",
+        ),
+        ("true", "true"),
+    ] {
+        let line = format!("aligned_memory_mapping: {mapping},");
+        edit(
+            syscalls.clone(),
+            &line,
+            &format!("{line}\n        allow_memory_region_zero: {zero},"),
+            1,
+        )?;
+    }
+    // The crates.io dependency was lint-capped. Preserve its original BN254
+    // calls when built as a path dependency with the upstream -Dwarnings.
+    edit(
+        syscalls,
+        "#![cfg_attr(",
+        "#![allow(deprecated)]\n#![cfg_attr(",
+        1,
+    )?;
+    let runtime = dir.join("solana-runtime");
+    run(
+        Command::new("/usr/bin/git")
+            .current_dir(&runtime)
+            .args(["apply", "-"]),
+        include_bytes!("../runtime.patch"),
+    )?;
+    let rooted = runtime.join("src/serde_snapshot/rooted.rs");
+    fs::write(&rooted, include_bytes!("../rooted.rs"))?;
+    run(
+        Command::new("/usr/bin/sha256sum")
+            .current_dir(&runtime)
+            .arg("--check"),
+        include_bytes!("../runtime.sha256"),
+    )?;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(rooted)?
+        .write_all(include_bytes!("active.rs"))?;
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    let [out, cache, vm] = args.as_slice() else {
+        return Err(
+            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE".into(),
+        );
+    };
+    let dir = Path::new(out);
+    let parent = dir.parent().ok_or("missing parent")?;
+    if !dir.is_absolute()
+        || !out
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_/.-".contains(&c))
+        || parent.canonicalize()?.as_os_str() != parent.as_os_str()
+        || parent.metadata()?.mode() & 0o077 != 0
+        || dir.starts_with(env::current_dir()?)
+    {
+        return Err("need a private canonical parent outside the checkout".into());
+    }
+    let lock = lockfile(fs::read_to_string("Cargo.lock")?)?;
+    fs::DirBuilder::new().mode(0o700).create(dir)?;
+    let mut config = format!(
+        "[resolver]\nlockfile-path = \"{out}/Cargo.lock\"\n[env]\nJETSTREAMER_ROOTED_SNAPSHOT = \"1\"\nJETSTREAMER_ROOTED_SBPF = \"1\"\n[patch.crates-io]\n"
+    );
+    for (name, source, expected) in VENDOR {
+        let tree = format!("HEAD:vendor/{source}");
+        if run(Command::new("/usr/bin/git").args(["rev-parse", &tree]), &[])?
+            != format!("{expected}\n").as_bytes()
+        {
+            return Err("unexpected vendor revision".into());
+        }
+        let tar = run(
+            Command::new("/usr/bin/git").args(["archive", expected]),
+            &[],
+        )?;
+        let path = dir.join(name);
+        fs::create_dir(&path)?;
+        run(
+            Command::new("/usr/bin/tar")
+                .current_dir(path)
+                .args(["-xf", "-"]),
+            &tar,
+        )?;
+        config += &format!("{name} = {{ path = \"{out}/{name}\" }}\n");
+    }
+    for (name, original) in CRATES {
+        let (file, hash) = if name == "solana-sbpf" {
+            (PathBuf::from(vm), VM)
+        } else {
+            (
+                Path::new(cache).join(format!("{name}-3.1.12.crate")),
+                original,
+            )
+        };
+        let bytes = fs::read(file)?;
+        check(&bytes, hash)?;
+        let path = dir.join(name);
+        fs::create_dir(&path)?;
+        run(
+            Command::new("/usr/bin/tar").current_dir(path).args([
+                "--strip-components=1",
+                "-xzf",
+                "-",
+            ]),
+            &bytes,
+        )?;
+        config += &format!("{name} = {{ path = \"{out}/{name}\" }}\n");
+    }
+    adapt(dir)?;
+    fs::write(dir.join("Cargo.lock"), lock)?;
+    // Publish the configuration last. Never reuse an incomplete build directory.
+    fs::write(dir.join("overlay.toml"), config)?;
+    Ok(())
+}

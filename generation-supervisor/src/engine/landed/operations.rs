@@ -8,6 +8,25 @@ use std::io::Read;
 
 type Census<'a> = dyn Fn(&Path, &Manifest, bool) -> Result<()> + 'a;
 
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Guardian(&'a Order, &'a str),
+    EmptyAttempt,
+    ReviewedMismatch,
+}
+
+// Compact removes operation archives. Keep only this digest afterwards.
+// Its first insert and the archive intent must commit together.
+const MISMATCH_DIGEST: &str = "sbpf-mismatch-digest:1000:3";
+
+fn mismatch_marker(c: &Connection, archived: bool) -> Result<()> {
+    ensure!(
+        get::<String>(c, MISMATCH_DIGEST)?.as_deref() == archived.then_some(sbpf_dump::DUMP),
+        "conflicting A3 mismatch digest"
+    );
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Archive {
@@ -43,7 +62,12 @@ fn allowed(name: &str) -> bool {
 }
 
 impl Archive {
-    fn layout(m: &Manifest, order: Option<&Order>) -> Result<()> {
+    fn layout(m: &Manifest, target: Target<'_>) -> Result<()> {
+        let order = match target {
+            Target::Guardian(order, _) => Some(order),
+            Target::EmptyAttempt => None,
+            Target::ReviewedMismatch => return sbpf_dump::layout(m),
+        };
         let Some((root, entries)) = m.0.split_first() else {
             bail!("empty operation manifest");
         };
@@ -75,8 +99,8 @@ impl Archive {
         Ok(())
     }
 
-    fn capture(parent: &File, path: &Path, name: &str, order: Option<&Order>) -> Result<Self> {
-        let manifest = local::portable_snapshot(parent, name, |m| Self::layout(m, order))?;
+    fn capture(parent: &File, path: &Path, name: &str, target: Target<'_>) -> Result<Self> {
+        let manifest = local::portable_snapshot(parent, name, |m| Self::layout(m, target))?;
         let dir = local::open_dir(parent, name)?;
         let mut files = BTreeMap::new();
         for f in interrupted::documents(&manifest) {
@@ -129,6 +153,14 @@ impl Archive {
         };
         let digest = sha(drain);
         let proof: Value = serde_json::from_str(drain)?;
+        if r.spec_sha256 == sbpf_dump::ORDER {
+            ensure!(
+                digest == sbpf_dump::DRAIN
+                    && sha(raw) == sbpf_dump::RESULT
+                    && sha(self.document("replay-failure.json")?) == sbpf_dump::FAILURE,
+                "changed A3 guardian evidence"
+            );
+        }
         ensure!(
             retirement::has_proof(c, n, kind, &digest, drain)?
                 && proof["epoch"] == n
@@ -291,7 +323,7 @@ pub(in crate::engine) fn prepare_agave_cache(
         "unproven Agave replay"
     );
     let ops = local::open_dir(&local::private_root(&db.dir)?, "ops")?;
-    let receipts = Archive::capture(&ops, &order.dir, &id, Some(&order))?;
+    let receipts = Archive::capture(&ops, &order.dir, &id, Target::Guardian(&order, &raw))?;
     receipts.verify(c, &order, &raw, true)?;
     let archive: replay::Archive = serde_json::from_value(result.result)?;
     let saved = receipts.document("archive-batch.json")?;
@@ -359,13 +391,7 @@ struct Cleanup<'a> {
 }
 
 impl Cleanup<'_> {
-    fn remove(
-        &self,
-        parent: &str,
-        name: &str,
-        key: String,
-        job: Option<(&Order, &str)>,
-    ) -> Result<()> {
+    fn remove(&self, parent: &str, name: &str, key: String, target: Target<'_>) -> Result<()> {
         (self.fence)()?;
         let db = self.db;
         let path = db.dir.join(parent).join(name);
@@ -383,7 +409,17 @@ impl Cleanup<'_> {
             "conflicting operation disposition"
         );
         let prior = pending.as_ref().or(done.as_ref());
-        let order = job.map(|(order, _)| order);
+        let mismatch = matches!(target, Target::ReviewedMismatch);
+        if mismatch {
+            ensure!(
+                self.n == 1000
+                    && parent == "attempts"
+                    && name == "1000-3"
+                    && key == "attempt_retired:1000:3",
+                "foreign mismatch disposition"
+            );
+            mismatch_marker(&db.conn, prior.is_some())?;
+        }
         let archive = if let Some(hash) = prior {
             let body: String = db.conn.query_row(
                 "SELECT data FROM evidence WHERE epoch=? AND kind='operation_archive' AND sha=?",
@@ -392,10 +428,10 @@ impl Cleanup<'_> {
             )?;
             ensure!(sha(&body) == *hash, "operation archive changed");
             let a = serde_json::from_str::<Archive>(&body)?;
-            Archive::layout(&a.manifest, order)?;
+            Archive::layout(&a.manifest, target)?;
             a
         } else {
-            Archive::capture(&dir, &path, name, order)?
+            Archive::capture(&dir, &path, name, target)?
         };
         let mut documents = interrupted::documents(&archive.manifest);
         ensure!(
@@ -408,9 +444,15 @@ impl Cleanup<'_> {
                     .is_some_and(|body| body.len() as u64 == f.size && sha(body) == f.hash)),
             "wrong operation archive"
         );
-        if let Some((order, raw)) = job {
-            archive.verify(&db.conn, order, raw, prior.is_none())?;
-            interrupted::verify(&db.conn, self.n, &archive)?;
+        match target {
+            Target::Guardian(order, raw) => {
+                archive.verify(&db.conn, order, raw, prior.is_none())?;
+                interrupted::verify(&db.conn, self.n, &archive)?;
+            }
+            Target::ReviewedMismatch => {
+                sbpf_dump::document(&archive.manifest, archive.document(sbpf_dump::PATH)?)?;
+            }
+            Target::EmptyAttempt => {}
         }
         if done.is_some() {
             ensure!(
@@ -435,6 +477,13 @@ impl Cleanup<'_> {
                     )?,
                     "operation archive conflict"
                 );
+                if mismatch {
+                    c.execute(
+                        "INSERT INTO settings(k,v) VALUES(?,?)",
+                        params![MISMATCH_DIGEST, serde_json::to_string(sbpf_dump::DUMP)?],
+                    )?;
+                    mismatch_marker(c, true)?;
+                }
                 put(c, &intent, &hash)?;
                 Ok(hash)
             })?
@@ -449,7 +498,9 @@ impl Cleanup<'_> {
             pending.is_some(),
             |absent| {
                 (self.census)(&path, &archive.manifest, absent)?;
-                if job.is_some() && !absent {
+                if let Target::Guardian(order, _) = target
+                    && !absent
+                {
                     let op = local::open_dir(&dir, name)?;
                     let mut take_lock = |dir: &File, name: &str| -> Result<()> {
                         if local::present(dir, name)? {
@@ -461,7 +512,7 @@ impl Cleanup<'_> {
                         Ok(())
                     };
                     take_lock(&op, "run.lock")?;
-                    if order.is_some_and(|o| matches!(o.action, Action::Deliver { .. }))
+                    if matches!(order.action, Action::Deliver { .. })
                         && local::present(&op, "delivery")?
                     {
                         take_lock(&local::open_dir(&op, "delivery")?, "status-commit.lock")?;
@@ -480,6 +531,9 @@ impl Cleanup<'_> {
                     && get::<String>(c, &intent)?.as_ref() == Some(&hash),
                 "operation retirement incomplete"
             );
+            if mismatch {
+                mismatch_marker(c, true)?;
+            }
             put(c, &key, &hash)?;
             c.execute("DELETE FROM settings WHERE k=?", [&intent])?;
             Ok(())
@@ -529,13 +583,15 @@ impl Cleanup<'_> {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut attempts = BTreeSet::new();
+        let mut reviewed_mismatch = false;
         for (id, kind, generation, started, spec, raw) in rows {
             let order: Order = serde_json::from_str(&spec)?;
+            let digest = sha(&spec);
             let diagnostic = matches!(order.action, Action::DiagnosticReplay { .. });
             ensure!(
                 id == order.id.to_string()
                     && !order.id.is_nil()
-                    && sha(spec) == order.digest()?
+                    && digest == order.digest()?
                     && order.node == db.config.node
                     && generation == order.generation
                     && generation <= db.generation
@@ -570,6 +626,23 @@ impl Cleanup<'_> {
                 );
                 attempts.insert(order.attempt);
             }
+            if digest == sbpf_dump::ORDER {
+                ensure!(
+                    !reviewed_mismatch
+                        && n == 1000
+                        && order.attempt == 3
+                        && matches!(order.action, Action::Replay)
+                        && epoch.phase == Phase::Landed
+                        && epoch.attempt >= 4
+                        && !epoch.held
+                        && !epoch.imported
+                        && !receipt.path.starts_with(&order.plan.root)
+                        && !pins.iter().any(|p| p.path.starts_with(&order.plan.root)),
+                    "A3 mismatch still referenced or not superseded"
+                );
+                sbpf_dump::committed(db, &order)?;
+                reviewed_mismatch = true;
+            }
             ensure!(
                 !pins.iter().any(|b| b.path.starts_with(&order.dir))
                     && (current == Some(order.id) || !receipt.path.starts_with(&order.dir)),
@@ -579,7 +652,7 @@ impl Cleanup<'_> {
                 "ops",
                 &id,
                 format!("operation_retired:{id}"),
-                Some((&order, &raw)),
+                Target::Guardian(&order, &raw),
             )?;
         }
         for attempt in attempts {
@@ -587,7 +660,11 @@ impl Cleanup<'_> {
                 "attempts",
                 &format!("{n}-{attempt}"),
                 format!("attempt_retired:{n}:{attempt}"),
-                None,
+                if reviewed_mismatch && attempt == 3 {
+                    Target::ReviewedMismatch
+                } else {
+                    Target::EmptyAttempt
+                },
             )?;
         }
         Ok(())
@@ -1111,6 +1188,34 @@ mod tests {
         publish(&old, b"evidence")?;
         assert!(sweep(&db).is_err());
         assert_eq!(fs::read(old)?, b"evidence");
+        Ok(())
+    }
+
+    #[test]
+    fn mismatch_is_not_a_general_guardian_or_attempt_exception() -> Result<()> {
+        let (_tmp, db, order, _) = setup(false)?;
+        let dump = order.plan.root.join(sbpf_dump::PATH);
+        private(dump.parent().unwrap())?;
+        publish(&dump, b"retained")?;
+        assert!(!allowed(sbpf_dump::PATH));
+        assert!(sweep(&db).is_err());
+        assert_eq!(fs::read(dump)?, b"retained");
+        assert!(get::<String>(&db.conn, MISMATCH_DIGEST)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn mismatch_digest_can_only_resume_with_its_archive() -> Result<()> {
+        let c = Connection::open_in_memory()?;
+        c.execute("CREATE TABLE settings(k PRIMARY KEY,v)", [])?;
+        mismatch_marker(&c, false)?;
+        assert!(mismatch_marker(&c, true).is_err());
+        put(&c, MISMATCH_DIGEST, &sbpf_dump::DUMP)?;
+        mismatch_marker(&c, true)?;
+        assert!(mismatch_marker(&c, false).is_err());
+        put(&c, MISMATCH_DIGEST, &sha("another dump"))?;
+        assert!(mismatch_marker(&c, true).is_err());
+        assert!(mismatch_marker(&c, false).is_err());
         Ok(())
     }
 

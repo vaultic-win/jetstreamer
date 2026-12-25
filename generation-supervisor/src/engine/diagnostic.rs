@@ -5,7 +5,10 @@ use super::*;
 use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
 mod approval;
-pub use approval::{approve_restore, approve_rooted_restore, inspect_rooted_restore};
+pub use approval::{
+    approve_restore, approve_rooted_restore, approve_sbpf_restore, inspect_rooted_restore,
+    inspect_sbpf_restore,
+};
 mod capture;
 pub(crate) mod cleanup;
 pub(super) mod follow;

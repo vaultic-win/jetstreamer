@@ -210,6 +210,30 @@ fn check_pending(c: &Connection, e: &Epoch, receipt: &str, scope: &str) -> Resul
     let g: Grant = serde_json::from_value(proof["grant"].clone())?;
     let failure = evidence(c, e.epoch, "repair_failure", &t.evidence)?;
     let prior: [Uuid; 3] = serde_json::from_value(failure["artifacts"].clone())?;
+    // The sBPF remedy must keep both earlier failed assignments separate
+    // even after a restart, in addition to the ordinary A3 custody check.
+    if t.epoch == 1000
+        && t.attempt == 3
+        && let Some(pin) = &g.operator_review
+    {
+        let reviewed = evidence(c, t.epoch, "restore_review", pin)?;
+        let history = &reviewed["observation"]["history"];
+        let first: [Uuid; 3] = serde_json::from_value(history["first_artifacts"].clone())?;
+        let second: [Uuid; 3] = serde_json::from_value(history["second_artifacts"].clone())?;
+        ensure!(
+            operator_subject(&t, &reviewed)
+                && reviewed["observation"]["artifacts"] == json!(prior)
+                && first
+                    .iter()
+                    .chain(&second)
+                    .chain(&prior)
+                    .chain(&e.artifacts)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    == 9 + e.artifacts.len(),
+            "sBPF retry reuses a retained artifact"
+        );
+    }
     let bound = match t.failed_phase {
         Phase::Warmup | Phase::Generate if e.artifacts.is_empty() => {
             matches!(e.phase, Phase::Reconcile | Phase::Planned) && e.attempt == t.attempt
@@ -713,6 +737,26 @@ pub(crate) fn operator_restart(
 }
 
 fn operator_subject(t: &Ticket, doc: &Value) -> bool {
+    if doc["schema"] == "generation-supervisor-sbpf-restore-approval-v1" {
+        let o = &doc["observation"];
+        return t.epoch == 1000
+            && t.attempt == 3
+            && t.class == "unknown"
+            && t.failed_phase == Phase::Warmup
+            && doc["epoch"] == t.epoch
+            && doc["ticket"] == t.id
+            && doc["one_time_handback"] == true
+            && o["schema"] == "generation-supervisor-sbpf-restore-observation-v1"
+            && o["epoch"] == t.epoch
+            && o["attempt"] == 3
+            && o["ticket"] == t.id
+            && o["failure"] == t.evidence
+            && o["retry_authorized"] == false
+            && o["dump_sha256"]
+                == "598f5ee83489134984651e8dd98f3b9bdccd6a96e2fb7f89e9b072c8744ec1ac"
+            && o["replacement"]["attempt"] == 4
+            && o["replacement"]["handoff"] == "gcs";
+    }
     if doc["schema"] != "generation-supervisor-rooted-restore-approval-v1" {
         return t.attempt == 1 && t.class == "unknown";
     }
@@ -938,6 +982,15 @@ pub(super) mod tests {
 
     #[test]
     fn rooted_operator_disposition_requires_the_next_disjoint_attempt() -> Result<()> {
+        operator_disposition(2)
+    }
+
+    #[test]
+    fn sbpf_disposition_requires_the_next_disjoint_attempt() -> Result<()> {
+        operator_disposition(3)
+    }
+
+    fn operator_disposition(attempt: u64) -> Result<()> {
         // Test the transaction after qualification with an inert synthetic
         // grant, independently of launch, storage and provider availability.
         let tmp = tempfile::tempdir()?;
@@ -945,7 +998,7 @@ pub(super) mod tests {
         let db = State::open(&tmp.path().join("state"), Some(campaign), true)?;
         let mut e = db.epoch(1000)?;
         e.transition(Phase::Repair, "stopped warmup")?;
-        e.attempt = 2;
+        e.attempt = attempt;
         e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
         let id = db.transaction(|c| {
             put(c, "pause", &true)?;
@@ -975,17 +1028,47 @@ pub(super) mod tests {
             &json!(["replay", "release", sha("different")]),
             "qualified",
         )?;
-        let review = state::evidence(
-            c,
-            1000,
-            "restore_review",
-            &json!({
-                "schema":"generation-supervisor-rooted-restore-approval-v1",
-                "epoch":1000,"ticket":id,"one_time_handback":true,
-                "observation":{"attempt":2,"ticket":id,"failure":t.evidence,
-                    "replacement":{"attempt":3,"handoff":"gcs"}}
-            }),
-        )?;
+        let mut doc = json!({
+            "schema":"generation-supervisor-rooted-restore-approval-v1",
+            "epoch":1000,"ticket":id,"one_time_handback":true,
+            "observation":{"attempt":attempt,"ticket":id,"failure":t.evidence,
+                "replacement":{"attempt":attempt+1,"handoff":"gcs"}}
+        });
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        if attempt == 3 {
+            assert!(!operator_subject(&t, &doc));
+            doc["schema"] = json!("generation-supervisor-sbpf-restore-approval-v1");
+            let o = &mut doc["observation"];
+            o["schema"] = json!("generation-supervisor-sbpf-restore-observation-v1");
+            o["epoch"] = json!(1000);
+            o["retry_authorized"] = json!(false);
+            o["dump_sha256"] =
+                json!("598f5ee83489134984651e8dd98f3b9bdccd6a96e2fb7f89e9b072c8744ec1ac");
+            o["history"] = json!({"first_artifacts":[first,Uuid::new_v4(),Uuid::new_v4()],
+                "second_artifacts":[second,Uuid::new_v4(),Uuid::new_v4()]});
+            o["artifacts"] = json!(e.artifacts);
+            assert!(operator_subject(&t, &doc));
+            for older in [1, 2, 4] {
+                let mut foreign = t.clone();
+                foreign.attempt = older;
+                assert!(!operator_subject(&foreign, &doc));
+            }
+            for (path, bad) in [
+                ("/epoch", json!(999)),
+                ("/one_time_handback", json!(false)),
+                ("/observation/failure", json!(sha("another"))),
+                ("/observation/dump_sha256", json!(sha("another"))),
+                ("/observation/retry_authorized", json!(true)),
+                ("/observation/replacement/attempt", json!(3)),
+                ("/observation/replacement/handoff", json!("staged")),
+            ] {
+                let mut changed = doc.clone();
+                *changed.pointer_mut(path).unwrap() = bad;
+                assert!(!operator_subject(&t, &changed), "{path}");
+            }
+        }
+        let review = state::evidence(c, 1000, "restore_review", &doc)?;
         let accept = || commit_review(&db, &cfg, 1000, &id, &review, g.clone());
         assert!(!cfg.repairs.enabled);
         let receipt = db.transaction(|c| {
@@ -1004,12 +1087,18 @@ pub(super) mod tests {
         e.phase = Phase::Warmup;
         e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
         assert!(check_pending(c, &e, &receipt, &scope).is_err());
-        e.attempt = 3;
+        e.attempt = attempt + 1;
         check_pending(c, &e, &receipt, &scope)?;
         assert!(check_pending(c, &e, &receipt, &sha("changed")).is_err());
-        e.attempt = 4;
+        e.attempt = attempt + 2;
         assert!(check_pending(c, &e, &receipt, &scope).is_err());
-        e.attempt = 3;
+        e.attempt = attempt + 1;
+        if attempt == 3 {
+            for used in [first, second, e.artifacts[1]] {
+                e.artifacts[0] = used;
+                assert!(check_pending(c, &e, &receipt, &scope).is_err());
+            }
+        }
         e.artifacts[0] = prior[0];
         assert!(check_pending(c, &e, &receipt, &scope).is_err());
         Ok(())

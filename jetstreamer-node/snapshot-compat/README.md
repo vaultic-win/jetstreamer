@@ -94,3 +94,10 @@ feature changes around the epoch boundary. Bind the fresh archive provenance
 and independent boundaries in the approved reader plan. Require matching full
 playback, remote readback and conditional publication before claiming delivery.
 This code grants no retry, cleanup or runtime transition.
+
+## E1000 loader compatibility
+
+A successful snapshot restore alone does not qualify the execution environment.
+For the third attempt's warmup mismatch at slot 431984064, see the
+[isolated sBPF v3 producer and loader checks](sbpf/README.md). Its build profile
+and release review are separate from those of the first rooted build.

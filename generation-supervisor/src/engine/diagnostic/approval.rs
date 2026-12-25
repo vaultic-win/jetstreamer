@@ -4,8 +4,10 @@
 use super::*;
 mod document;
 mod rooted;
+mod sbpf;
 use document::Document;
 pub use rooted::{approve_rooted_restore, inspect_rooted_restore};
+pub use sbpf::{approve_sbpf_restore, inspect_sbpf_restore};
 
 pub(super) fn quiet(db: &State) -> Result<()> {
     let c = &db.conn;
@@ -110,7 +112,7 @@ fn commit(db: &State, pin: &r2::Bound, doc: &Document, cfg: &Config) -> Result<(
     })
 }
 
-// Both reviews consume the exact original ticket through the same atomic
+// Operator reviews consume the exact original ticket through the same atomic
 // disposition. Neither may allocate, release artifacts or resume execution.
 fn disposition(
     db: &State,

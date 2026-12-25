@@ -145,3 +145,54 @@ fn only_attempt_three_can_use_a_scoped_reader_override() -> Result<()> {
     assert!(verify(&changed).is_err());
     Ok(())
 }
+
+#[test]
+fn fourth_attempt_requires_the_single_rooted_predecessor() -> Result<()> {
+    let old = json!({"path":"/old","sha256":sha("old")});
+    let mut a3: Config = serde_json::from_value(json!({
+        "destination":{"account":"1".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
+        "assigned":[1000],"rules":old,"ownership":old,"uploader":old,
+        "replay":{"node":old,"reader":old,"threads":2,"root":"/root","genesis":"/genesis",
+            "nodes":{"1000":{"path":"/a3","sha256":"3cb082d777e5f9601df51aa4c21559defd3ae70b61f766ffec0925a88b5bda85"}},
+            "readers":{"1000":old},"manifests":{}}
+    }))?;
+    let mut next = a3.clone();
+    let pin = replay::Bound {
+        path: "/new-plan".into(),
+        sha256: sha("sbpf"),
+    };
+    next.replay.readers.insert(EPOCH, pin.clone());
+    let verify = |from: &Config, to: &Config| scoped(&sbpf_reader(from, to, EPOCH, 3)?, to, EPOCH);
+    next.replay.nodes.insert(
+        EPOCH,
+        replay::Bound {
+            path: "/new-node".into(),
+            sha256: sha("new node"),
+        },
+    );
+    verify(&a3, &next)?;
+    for (epoch, attempt) in [(999, 3), (1001, 3), (1000, 2), (1000, 4)] {
+        assert!(sbpf_reader(&a3, &next, epoch, attempt).is_err());
+    }
+    let mut foreign = next.clone();
+    foreign.replay.readers.insert(1001, pin.clone());
+    assert!(verify(&a3, &foreign).is_err());
+    foreign = next.clone();
+    foreign.replay.reader = Some(pin.clone());
+    assert!(verify(&a3, &foreign).is_err());
+    foreign = next.clone();
+    foreign.replay.readers.clear();
+    assert!(verify(&a3, &foreign).is_err());
+    a3.assigned.insert(1001);
+    assert!(verify(&a3, &next).is_err());
+    a3.assigned.remove(&1001);
+    a3.repairs.enabled = true;
+    assert!(verify(&a3, &next).is_err());
+    a3.repairs.enabled = false;
+    a3.replay.readers.clear();
+    assert!(verify(&a3, &next).is_err());
+    a3.replay.readers.insert(EPOCH, pin.clone());
+    a3.replay.nodes.insert(EPOCH, pin);
+    assert!(verify(&a3, &next).is_err());
+    Ok(())
+}

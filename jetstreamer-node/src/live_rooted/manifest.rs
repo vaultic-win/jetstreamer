@@ -425,12 +425,13 @@ mod tests {
             assert_eq!(observed["scheduled_epoch"], 999);
             assert_eq!(observed["bank_verified"], false);
             assert_eq!(observed["storage_slots"], 1);
-            assert!(
-                observed["generation_profile"]
-                    .as_str()
-                    .unwrap()
-                    .contains("-rooted-snapshot-v1@")
-            );
+            assert!(observed["generation_profile"].as_str().unwrap().contains(
+                if cfg!(rooted_sbpf) {
+                    "-rooted-snapshot-v1-sbpf-v3@"
+                } else {
+                    "-rooted-snapshot-v1@"
+                }
+            ));
         } else {
             assert!(probe_file(file.path()).is_err());
         }
@@ -571,3 +572,70 @@ mod tests {
 
 #[cfg(all(test, rooted_snapshot))]
 mod rooted_test;
+
+// Keep the private VM off live routes and out of other epochs. The normal
+// argument, receipt, snapshot and Bank validation all run after this check.
+#[cfg(any(test, rooted_sbpf))]
+pub(crate) fn historical_invocation(args: &[String]) -> bool {
+    match args {
+        [probe] => probe == "--probe-replay-trace",
+        [probe, _] => probe == "--probe-rooted-snapshot",
+        [
+            epoch,
+            destination,
+            verify,
+            snapshot,
+            hashes,
+            scratch,
+            receipt,
+        ] => {
+            epoch == "1000"
+                && !destination.starts_with('-')
+                && verify == "--verify"
+                && snapshot.starts_with("--snapshot-archive=")
+                && hashes.starts_with("--epoch-hashes=")
+                && scratch.starts_with("--replay-scratch=")
+                && receipt.starts_with("--agave-receipt=")
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn sbpf_launch_is_limited_to_the_verified_e1000_job() {
+    let job = [
+        "1000",
+        "/out",
+        "--verify",
+        "--snapshot-archive=/snap",
+        "--epoch-hashes=/hashes",
+        "--replay-scratch=/scratch",
+        "--agave-receipt=pin",
+    ]
+    .map(String::from);
+    assert!(historical_invocation(&job));
+    for (index, bad) in [
+        (0, "999"),
+        (0, "1001"),
+        (2, "--no-verify"),
+        (3, "--live-rooted"),
+        (6, "--range-info"),
+    ] {
+        let mut changed = job.clone();
+        changed[index] = bad.into();
+        assert!(!historical_invocation(&changed));
+    }
+    assert!(historical_invocation(&["--probe-replay-trace".into()]));
+    assert!(historical_invocation(&[
+        "--probe-rooted-snapshot".into(),
+        "/snap".into()
+    ]));
+    assert!(!historical_invocation(&[
+        "--probe-live-snapshot".into(),
+        "/snap".into()
+    ]));
+    assert!(!historical_invocation(&[
+        "--live-rooted".into(),
+        "/plan".into()
+    ]));
+}
