@@ -223,12 +223,14 @@ fn running_renewal(
     } else if active.trace_sender != release.trace_sender {
         // Accept only additive enrollment. Each diagnostic observer has
         // a separate probe. Existing parent and worker pins stay immutable.
+        let ed281 = executor::TraceSender::ED25519_281_EPOCH;
         let ed_only_epoch = executor::TraceSender::ED25519_ONLY_EPOCH;
         let turbine_epoch = executor::TraceSender::TURBINE_EPOCH;
         let addition = match (&active.trace_sender, &release.trace_sender) {
             // These experiments each extend an already pinned baseline.
             (None, Some(new)) => {
                 !new.opening_273
+                    && !new.ed25519_281
                     && new.ed25519_worker.is_none()
                     && new.ed25519_only_worker.is_none()
                     && new.turbine_loader_worker.is_none()
@@ -393,6 +395,20 @@ fn running_renewal(
                 let mut prior = new.clone();
                 prior.opening_273 = false;
                 &prior == old
+            }
+            (Some(prior), Some(new))
+                if !prior.ed25519_281
+                    && new.ed25519_281
+                    && prior.return_data_worker.is_some()
+                    && prior.ed25519_worker.is_some()
+                    && active.exclusive.contains(&ed281)
+                    && old.assigned.contains(&ed281)
+                    && !old.replay.private_tails.contains_key(&ed281) =>
+            {
+                prior.validate(&old.replay)?;
+                let mut baseline = new.clone();
+                baseline.ed25519_281 = false;
+                &baseline == prior
             }
             _ => false,
         };
@@ -692,6 +708,22 @@ fn refill_queues(
         }
     }
     Ok((candidates, replacements))
+}
+
+fn ed25519_route(sender: &executor::TraceSender) -> Option<Value> {
+    let observer = sender.ed25519_worker.as_ref()?;
+    let mut route = json!({
+        "epoch": executor::TraceSender::ED25519_EPOCH,
+        "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+        "base_worker_sha256":observer.base_worker_sha256
+    });
+    if sender.opening_273 {
+        route["opening_epoch"] = json!(executor::TraceSender::OPENING_EPOCH);
+    }
+    if sender.ed25519_281 {
+        route["deployment_epoch"] = json!(executor::TraceSender::ED25519_281_EPOCH);
+    }
+    Some(route)
 }
 
 pub(super) fn report(
@@ -1059,12 +1091,8 @@ pub(super) fn report(
                 "base_worker_sha256":observer.base_worker_sha256
             });
         }
-        if let Some(observer) = &sender.ed25519_worker {
-            data["trace_sender"]["ed25519_worker"] = json!({
-                "epoch": executor::TraceSender::ED25519_EPOCH,
-                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
-                "base_worker_sha256":observer.base_worker_sha256
-            });
+        if let Some(route) = ed25519_route(sender) {
+            data["trace_sender"]["ed25519_worker"] = route;
         }
         if let Some(observer) = &sender.ed25519_only_worker {
             data["trace_sender"]["ed25519_only_worker"] = json!({
@@ -1072,10 +1100,6 @@ pub(super) fn report(
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
                 "base_worker_sha256":observer.base_worker_sha256
             });
-        }
-        if sender.opening_273 {
-            data["trace_sender"]["ed25519_worker"]["opening_epoch"] =
-                json!(executor::TraceSender::OPENING_EPOCH);
         }
         if let Some(observer) = sender.default_observers().next_back() {
             data["trace_sender"]["diagnostic_worker"] = json!({
@@ -1561,6 +1585,7 @@ mod tests {
             ed25519_only_worker: None,
             turbine_ed25519_worker: None,
             opening_273: false,
+            ed25519_281: false,
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),
@@ -2071,6 +2096,141 @@ mod tests {
         assert!(running_renewal(&db, &next, &extended, &next, &frozen).is_err());
         assert!(running_renewal(&db, &next, &frozen, &next, &elf).is_err());
         assert!(running_renewal(&db, &next, &elf, &next, &turbine).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ed25519_281_renews_only_the_permission_and_reports_it_separately() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let db = State::open(
+            &dir.join("state"),
+            Some(Campaign::new(node()?, 233, 295, dir.join("data"))?),
+            true,
+        )?;
+        let (mut cfg, _) = extension(dir)?;
+        cfg.assigned.extend([273, 281, 282, 294, 295]);
+        let runtime = replay::runtime(281)?;
+        cfg.replay.workers.insert(
+            runtime.into(),
+            replay::Bound {
+                path: dir.join("base"),
+                sha256: sha("base"),
+            },
+        );
+        let observer = |name: &str| {
+            json!({
+                "worker":{"path":dir.join(name),"sha256":sha(name)},
+                "source_revision":"a".repeat(40),"base_worker_sha256":sha("base")
+            })
+        };
+        let sender = json!({
+            "node":{"path":dir.join("trace"),"sha256":sha("trace")},
+            "base_node_sha256":cfg.replay.node.sha256,"source_revision":"2".repeat(40),
+            "workers":{"solana-v1.7.15":cfg.replay.workers["solana-v1.7.15"].sha256,(runtime):sha("base")},
+            "worker_trace":observer("first"),"boundary_worker":observer("boundary"),
+            "freeze_worker":observer("freeze"),"elf_worker":observer("elf"),
+            "loader_worker":observer("loader"),"return_data_worker":observer("return"),
+            "ed25519_worker":observer("combined"),"opening_273":true,
+            "ed25519_only_worker":observer("only"),"turbine_worker":observer("turbine"),
+            "turbine_loader_worker":observer("turbine-loader"),
+            "turbine_return_data_worker":observer("turbine-return"),
+            "turbine_ed25519_worker":observer("turbine-combined")
+        });
+        let prior: Release = serde_json::from_value(json!({
+            "schema":"generation-supervisor-owner-v1","campaign":db.config.id,"node":db.config.node,
+            "boot":boot()?,"destination":cfg.destination,"exclusive":cfg.assigned,
+            "rules_sha256":cfg.rules.sha256,"uploader_sha256":cfg.uploader.sha256,
+            "source_revision":"1".repeat(40),"transfers":{},"prior_writer_drained":true,
+            "conditional_writes_verified":true,"valid_until":now()+86400,"trace_sender":sender
+        }))?;
+        let original = prior.trace_sender.as_ref().unwrap();
+        original.validate(&cfg.replay)?;
+        assert!(!original.ed25519_281);
+        let mut expected = serde_json::to_value(&prior)?;
+        assert!(expected["trace_sender"].get("ed25519_281").is_none());
+        let mut route = ed25519_route(original).unwrap();
+        assert_eq!(route["epoch"], 295);
+        assert_eq!(route["opening_epoch"], 273);
+        assert!(route.get("deployment_epoch").is_none());
+
+        let mut added = prior.clone();
+        added.trace_sender.as_mut().unwrap().ed25519_281 = true;
+        let current = added.trace_sender.as_ref().unwrap();
+        current.validate(&cfg.replay)?;
+        expected["trace_sender"]["ed25519_281"] = json!(true);
+        assert_eq!(serde_json::to_value(&added)?, expected);
+        route["deployment_epoch"] = json!(281);
+        assert_eq!(ed25519_route(current), Some(route));
+        let mut next = cfg.clone();
+        next.ownership.sha256 = sha(serde_json::to_vec(&added)?);
+        let renew = |a: &Release, b: &Release| running_renewal(&db, &cfg, a, &next, b);
+        renew(&prior, &added)?;
+        assert_ne!(cfg.runtime_hash(&prior)?, next.runtime_hash(&added)?);
+        assert!(renew(&added, &prior).is_err());
+
+        let mut unassigned = cfg.clone();
+        unassigned.assigned.remove(&281);
+        assert!(running_renewal(&db, &unassigned, &prior, &unassigned, &added).is_err());
+        let mut tail = cfg.clone();
+        tail.replay.private_tails.insert(
+            281,
+            replay::PrivateTail {
+                through: 282,
+                index_and_log_bytes: 1 << 30,
+            },
+        );
+        assert!(running_renewal(&db, &tail, &prior, &tail, &added).is_err());
+        let mut absent = prior.clone();
+        absent.trace_sender = None;
+        assert!(renew(&absent, &added).is_err());
+        let mut no_right = prior.clone();
+        no_right.exclusive.remove(&281);
+        let mut denied = added.clone();
+        denied.exclusive.remove(&281);
+        assert!(renew(&no_right, &denied).is_err());
+
+        for corrupt in [
+            |s: &mut executor::TraceSender| s.return_data_worker = None,
+            |s: &mut executor::TraceSender| s.ed25519_worker = None,
+            |s: &mut executor::TraceSender| s.ed25519_worker = s.return_data_worker.clone(),
+            |s: &mut executor::TraceSender| s.loader_worker = None,
+        ] {
+            let mut missing = prior.clone();
+            corrupt(missing.trace_sender.as_mut().unwrap());
+            let mut invalid = added.clone();
+            corrupt(invalid.trace_sender.as_mut().unwrap());
+            assert!(
+                invalid
+                    .trace_sender
+                    .as_ref()
+                    .unwrap()
+                    .validate(&cfg.replay)
+                    .is_err()
+            );
+            assert!(renew(&missing, &invalid).is_err());
+            assert!(renew(&missing, &added).is_err());
+        }
+        for edit in [
+            |s: &mut executor::TraceSender| s.opening_273 = false,
+            |s: &mut executor::TraceSender| s.ed25519_only_worker = None,
+            |s: &mut executor::TraceSender| s.turbine_ed25519_worker = None,
+            |s: &mut executor::TraceSender| {
+                s.ed25519_worker.as_mut().unwrap().worker.sha256 = sha("other")
+            },
+            |s: &mut executor::TraceSender| {
+                s.return_data_worker.as_mut().unwrap().worker.sha256 = sha("other")
+            },
+        ] {
+            let mut changed = added.clone();
+            edit(changed.trace_sender.as_mut().unwrap());
+            assert!(renew(&prior, &changed).is_err());
+        }
+        let mut longer = added.clone();
+        longer.valid_until += 1;
+        assert!(renew(&prior, &longer).is_err());
+        put(&db.conn, "lane-retry-pending:281", &sha("missing grant"))?;
+        assert!(renew(&prior, &added).is_err());
         Ok(())
     }
 

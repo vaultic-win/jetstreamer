@@ -33,13 +33,16 @@ pub struct TraceSender {
     /// Mainnet return-data account comparison for qualified VM and deployment diagnostics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub return_data_worker: Option<WorkerObserver>,
-    /// The combined worker normally extends only E295. E273 needs its own explicit permission.
+    /// E295's combined worker. E273 and E281 each require a separate permission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ed25519_worker: Option<WorkerObserver>,
     /// Compare both account mappings at the E273 opening. Omit this from
     /// earlier orders so their digests and permission scope stay unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opening_273: bool,
+    /// Compare Ed25519 lookup against the E281 attempt 1 return-data control.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ed25519_281: bool,
     /// E294 only. Preserve the turbine control when adding passive loader evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turbine_loader_worker: Option<WorkerObserver>,
@@ -149,6 +152,7 @@ impl TraceSender {
             return_data_worker: None,
             ed25519_worker: None,
             opening_273: false,
+            ed25519_281: false,
             turbine_loader_worker: None,
             turbine_return_data_worker: None,
             ed25519_only_worker: None,
@@ -451,7 +455,16 @@ impl TraceSender {
         Ok(self)
     }
 
+    pub fn with_ed25519_281(mut self, template: &replay::ReplayTemplate) -> Result<Self> {
+        ensure!(!self.ed25519_281, "epoch 281 comparison already enrolled");
+        self.ed25519_281 = true;
+        self.validate(template)?;
+        self.probe()?;
+        Ok(self)
+    }
+
     pub(crate) const OPENING_EPOCH: u64 = 273;
+    pub(crate) const ED25519_281_EPOCH: u64 = 281;
     pub(crate) const TURBINE_EPOCH: u64 = 294;
     pub(crate) const RETURN_DATA_EPOCH: u64 = 295;
     pub(crate) const RETURN_DATA_DEPLOY_EPOCHS: [u64; 3] = [290, 298, 281];
@@ -600,6 +613,10 @@ impl TraceSender {
             !self.opening_273 || self.ed25519_worker.is_some(),
             "epoch 273 comparison requires the combined Ed25519 and return-data observer"
         );
+        ensure!(
+            !self.ed25519_281 || self.ed25519_worker.is_some(),
+            "epoch 281 comparison requires the combined Ed25519 and return-data observer"
+        );
         for (i, observer) in self.observers().enumerate() {
             observer.validate(self)?;
             ensure!(
@@ -677,6 +694,22 @@ impl Order {
         let Some(sender) = &self.trace_sender else {
             return Ok(None);
         };
+        if sender.ed25519_281 {
+            // Check the flag before any sibling can select a different worker.
+            // verify_plan requires the combined worker and its return-data control.
+            sender.verify_plan(&self.plan)?;
+            ensure!(
+                self.plan.epoch == TraceSender::ED25519_281_EPOCH
+                    && self.attempt == 1
+                    && self.plan.private_tail.is_none()
+                    && replay::runtime(self.plan.epoch)? == OBSERVED_RUNTIME
+                    && !sender.opening_273
+                    && sender.ed25519_only_worker.is_none()
+                    && sender.turbine_worker.is_none(),
+                "epoch 281 Ed25519 comparison requires an isolated attempt 1 diagnostic"
+            );
+            return Ok(sender.ed25519_worker.as_ref());
+        }
         if let Some(observer) = &sender.ed25519_only_worker {
             // Verify the entire chain even for callers that only read worker_trace.
             // Excluding both sibling branches also excludes their descendants.
@@ -869,6 +902,7 @@ mod tests {
             return_data_worker: None,
             ed25519_worker: None,
             opening_273: false,
+            ed25519_281: false,
             turbine_loader_worker: None,
             turbine_return_data_worker: None,
             ed25519_only_worker: None,
@@ -1168,6 +1202,7 @@ mod tests {
             return_data_worker: None,
             ed25519_worker: None,
             opening_273: false,
+            ed25519_281: false,
             turbine_loader_worker: None,
             turbine_return_data_worker: None,
             ed25519_only_worker: None,
@@ -1272,6 +1307,7 @@ mod tests {
             return_data_worker: None,
             ed25519_worker: None,
             opening_273: false,
+            ed25519_281: false,
             turbine_loader_worker: None,
             turbine_return_data_worker: None,
             ed25519_only_worker: None,
@@ -1775,6 +1811,130 @@ mod tests {
     }
 
     #[test]
+    fn ed25519_281_requires_an_explicit_attempt_one_order_and_retains_the_control() -> Result<()> {
+        let (tmp, mut order, template) = loader_diagnostic()?;
+        order.plan.epoch = 281;
+        order.attempt = 1;
+        let base = order.plan.worker.clone();
+        let control = observer_pin(tmp.path(), &base, "return-data");
+        let observer = observer_pin(tmp.path(), &base, "ed25519");
+        let mut grant = order.trace_sender.clone().unwrap();
+        grant.return_data_worker = Some(control.clone());
+        assert!(grant.clone().with_ed25519_281(&template).is_err());
+        order.trace_sender = Some(grant.clone());
+        let raw = serde_json::to_string(&order)?;
+        assert!(!raw.contains("ed25519_281"));
+        let prior: Order = serde_json::from_str(&raw)?;
+        assert_eq!(prior.digest()?, sha(&raw));
+        assert_eq!(prior.execution_plan()?.worker, control.worker);
+
+        let reject = |invalid: &Order| {
+            assert!(invalid.worker_trace().is_none());
+            assert!(invalid.execution_plan().is_err());
+        };
+        grant.ed25519_worker = Some(observer.clone());
+        order.trace_sender = Some(grant.clone());
+        reject(&order);
+        grant.ed25519_281 = true;
+        grant.validate(&template)?;
+        assert!(grant.clone().with_ed25519_281(&template).is_err());
+        order.trace_sender = Some(grant);
+        assert_eq!(order.plan, prior.plan);
+        assert_ne!(order.digest()?, prior.digest()?);
+        assert_eq!(order.worker_trace(), Some(&observer));
+        assert_eq!(order.execution_plan()?.worker, observer.worker);
+        let mut restored = order.clone();
+        let sender = restored.trace_sender.as_mut().unwrap();
+        sender.ed25519_281 = false;
+        sender.ed25519_worker = None;
+        assert_eq!(serde_json::to_string(&restored)?, raw);
+
+        for epoch in [273, 280, 282, 290, 294, 295, 298] {
+            let mut wrong = order.clone();
+            wrong.plan.epoch = epoch;
+            reject(&wrong);
+        }
+        for attempt in [0, 2] {
+            let mut wrong = order.clone();
+            wrong.attempt = attempt;
+            reject(&wrong);
+        }
+        let mut tail = order.clone();
+        tail.plan.private_tail = Some(282);
+        reject(&tail);
+        for edit in [
+            |s: &mut TraceSender| s.ed25519_worker = None,
+            |s: &mut TraceSender| s.return_data_worker = None,
+            |s: &mut TraceSender| s.loader_worker = None,
+            |s: &mut TraceSender| s.elf_worker = None,
+            |s: &mut TraceSender| s.worker_trace = None,
+            |s: &mut TraceSender| {
+                s.ed25519_worker.as_mut().unwrap().base_worker_sha256 = sha("other")
+            },
+            |s: &mut TraceSender| {
+                s.return_data_worker.as_mut().unwrap().source_revision = "X".repeat(40)
+            },
+        ] {
+            let mut invalid = order.clone();
+            let broken = invalid.trace_sender.as_mut().unwrap();
+            edit(broken);
+            assert!(broken.validate(&template).is_err());
+            reject(&invalid);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ed25519_281_shares_a_release_but_never_selects_a_sibling_or_production_worker() -> Result<()>
+    {
+        let (tmp, mut order, template) = loader_diagnostic()?;
+        order.plan.epoch = 281;
+        order.attempt = 1;
+        let base = order.plan.worker.clone();
+        let pin = |name: &str| observer_pin(tmp.path(), &base, name);
+        let mut grant = order.trace_sender.take().unwrap();
+        grant.return_data_worker = Some(pin("return-data"));
+        grant.ed25519_worker = Some(pin("combined"));
+        grant.ed25519_281 = true;
+        let reject = |sender: &TraceSender| -> Result<()> {
+            sender.validate(&template)?;
+            let mut mixed = order.clone();
+            mixed.trace_sender = Some(sender.clone());
+            assert!(mixed.worker_trace().is_none());
+            assert!(mixed.execution_plan().is_err());
+            Ok(())
+        };
+        grant.opening_273 = true;
+        reject(&grant)?;
+        grant.opening_273 = false;
+        grant.ed25519_only_worker = Some(pin("ed25519-only"));
+        reject(&grant)?;
+        grant.ed25519_only_worker = None;
+        grant.turbine_worker = Some(pin("turbine"));
+        reject(&grant)?;
+        grant.turbine_loader_worker = Some(pin("turbine-loader"));
+        grant.turbine_return_data_worker = Some(pin("turbine-return-data"));
+        grant.turbine_ed25519_worker = Some(pin("turbine-ed25519"));
+        grant.ed25519_only_worker = Some(pin("ed25519-only"));
+        grant.opening_273 = true;
+        reject(&grant)?;
+
+        order.action = Action::Replay;
+        order.trace_sender = Some(grant);
+        let raw = serde_json::to_string(&order)?;
+        assert!(order.worker_trace().is_none());
+        assert_eq!(order.execution_plan()?.worker, base);
+        assert_eq!(serde_json::to_string(&order)?, raw);
+        let mut previous = order.clone();
+        previous.trace_sender.as_mut().unwrap().ed25519_281 = false;
+        let old = serde_json::to_string(&previous)?;
+        assert!(!old.contains("ed25519_281"));
+        assert_eq!(serde_json::from_str::<Order>(&old)?.digest()?, sha(&old));
+        assert_ne!(order.digest()?, previous.digest()?);
+        Ok(())
+    }
+
+    #[test]
     fn ed25519_extends_only_the_isolated_e295_return_data_order() -> Result<()> {
         let (tmp, mut order, template) = loader_diagnostic()?;
         let base = order.plan.worker.clone();
@@ -2024,6 +2184,7 @@ mod tests {
             return_data_worker: None,
             ed25519_worker: None,
             opening_273: false,
+            ed25519_281: false,
             turbine_loader_worker: None,
             turbine_return_data_worker: None,
             ed25519_only_worker: None,

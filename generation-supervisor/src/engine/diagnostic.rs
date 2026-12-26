@@ -240,6 +240,9 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         if capture::return_data_enrolled(&order) || capture::turbine_return_data_enrolled(&order) {
             view["return_data_observer"] = json!(true);
         }
+        if order.trace_sender.as_ref().is_some_and(|s| s.ed25519_281) {
+            view["ed25519_281"] = json!(true);
+        }
         if capture::opening_enrolled(&order) {
             view["opening_273"] = json!(true);
         }
@@ -773,6 +776,27 @@ fn queue_for(
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.loader') IS NULL AND
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.vm') IS NULL AND
                      json_extract(d.result,'$.replay_failure.worker_execution.matched.vote') IS NULL)
+              WHEN d.epoch=?14 AND json_extract(d.spec,'$.trace_sender.return_data_worker') IS NOT NULL THEN
+                NOT (?24 AND json_extract(d.spec,'$.attempt') IS 1 AND
+                     json_extract(d.spec,'$.plan.private_tail') IS NULL AND
+                     json_extract(d.spec,'$.trace_sender.loader_worker') IS NOT NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.parent_slot') IS ?25-1 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.offset') IS 0 AND
+                     json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.phase') IS 'generate' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.slot') IS ?25 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.entry') IS ?26 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.transaction') IS ?27 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.instruction_index') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.error') IS 'UnsupportedProgramId' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?10 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'UnsupportedProgramId' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.instruction_index') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.account_count') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.loader') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote') IS NULL)
               WHEN json_extract(d.spec,'$.trace_sender.return_data_worker') IS NOT NULL THEN
                 NOT (d.epoch=?6 AND json_extract(d.result,'$.exit') IS 1 AND
                      json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
@@ -916,6 +940,10 @@ fn queue_for(
             capture::TURBINE_ED25519_SLOT,
             capture::TURBINE_ED25519_ENTRY,
             capture::TURBINE_ED25519_TX,
+            grant.is_some_and(|s| s.ed25519_281 && s.ed25519_worker.is_some()),
+            capture::ED25519_281_SLOT,
+            capture::ED25519_281_ENTRY,
+            capture::ED25519_281_TX,
         ],
         |r| {
             Ok((

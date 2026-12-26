@@ -121,6 +121,9 @@ struct QualifyTraceArgs {
     /// Explicitly allow the combined observer in a single checked epoch 273 diagnostic.
     #[arg(long = "opening-273", requires = "ed25519_worker")]
     opening_273: bool,
+    /// Allow the combined observer in an isolated E281 attempt 1 diagnostic.
+    #[arg(long = "ed25519-281", requires = "ed25519_worker")]
+    ed25519_281: bool,
     /// Isolated E294 return-data experiment retaining the turbine loader control.
     #[arg(long, requires_all = ["turbine_loader_worker", "turbine_return_data_worker_sha256", "turbine_return_data_worker_revision"])]
     turbine_return_data_worker: Option<PathBuf>,
@@ -655,6 +658,7 @@ fn main() -> Result<()> {
                 ed25519_worker_sha256,
                 ed25519_worker_revision,
                 opening_273,
+                ed25519_281,
                 turbine_return_data_worker,
                 turbine_return_data_worker_sha256,
                 turbine_return_data_worker_revision,
@@ -785,6 +789,9 @@ fn main() -> Result<()> {
             }
             if opening_273 {
                 sender = sender.with_opening_273(&cfg.replay)?;
+            }
+            if ed25519_281 {
+                sender = sender.with_ed25519_281(&cfg.replay)?;
             }
             if let (Some(path), Some(sha256), Some(revision)) = (
                 ed25519_only_worker,
@@ -1328,26 +1335,39 @@ mod commands {
                 ["--ed25519-worker-revision", &revision],
             ]);
         }
-        assert!(parse(&chain).is_ok());
-        let opening = base
-            .into_iter()
-            .chain(chain.iter().flatten().copied())
-            .chain(["--opening-273"]);
-        assert_eq!(Cli::try_parse_from(opening).is_ok(), ed25519);
-        // E282 needs the passive control. It can be enrolled with or without
-        // every sibling, and cannot itself grant the E273 comparison.
+        // Each comparison requires the combined worker. Both permissions
+        // may share a release, independently of the E282 and turbine pins.
+        let comparisons = |pins: &[[&str; 2]], valid_pins: bool| {
+            for flags in [
+                &[][..],
+                &["--opening-273"][..],
+                &["--ed25519-281"][..],
+                &["--opening-273", "--ed25519-281"][..],
+            ] {
+                let cli = Cli::try_parse_from(
+                    base.into_iter()
+                        .chain(pins.iter().flatten().copied())
+                        .chain(flags.iter().copied()),
+                );
+                if !valid_pins || (!flags.is_empty() && !ed25519) {
+                    assert!(cli.is_err(), "incomplete pins with {flags:?}");
+                    continue;
+                }
+                let Cmd::QualifyTrace(args) = cli.unwrap().command else {
+                    panic!("expected qualify-trace");
+                };
+                assert_eq!(args.opening_273, flags.contains(&"--opening-273"));
+                assert_eq!(args.ed25519_281, flags.contains(&"--ed25519-281"));
+            }
+        };
+        comparisons(&chain, true);
         let mut only = chain.clone();
         only.extend([
             ["--ed25519-only-worker", "/ed-only"],
             ["--ed25519-only-worker-sha256", &digest],
             ["--ed25519-only-worker-revision", &revision],
         ]);
-        assert_eq!(parse(&only).is_ok(), loader);
-        let opening = base
-            .into_iter()
-            .chain(only.iter().flatten().copied())
-            .chain(["--opening-273"]);
-        assert_eq!(Cli::try_parse_from(opening).is_ok(), loader && ed25519);
+        comparisons(&only, loader);
         for i in chain.len()..only.len() {
             let mut partial = only.clone();
             partial.remove(i);

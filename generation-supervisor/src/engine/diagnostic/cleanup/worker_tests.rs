@@ -3,6 +3,7 @@ use super::*;
 use capture::Upgrade;
 use flat_tests::traced;
 mod boundary;
+mod ed25519_281;
 mod ed25519_only;
 mod elf;
 mod loader;

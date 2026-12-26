@@ -707,6 +707,7 @@ pub(super) mod tests {
             ed25519_only_worker: None,
             turbine_ed25519_worker: None,
             opening_273: false,
+            ed25519_281: false,
             worker_trace: None,
             node: replay::Bound {
                 path: "/test/instrumented".into(),
@@ -996,6 +997,7 @@ pub(super) mod tests {
             |s: &mut TraceSender| s.source_revision = "e".repeat(40),
             |s: &mut TraceSender| s.base_node_sha256 = sha("other"),
             |s: &mut TraceSender| s.workers.clear(),
+            |s: &mut TraceSender| s.ed25519_281 = true,
         ] {
             let mut other = sender.clone();
             edit(&mut other);

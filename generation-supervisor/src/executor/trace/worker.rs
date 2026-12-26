@@ -261,6 +261,7 @@ mod tests {
             return_data_worker: None,
             ed25519_worker: None,
             opening_273: false,
+            ed25519_281: false,
             turbine_loader_worker: None,
             turbine_return_data_worker: None,
             ed25519_only_worker: None,
@@ -586,6 +587,11 @@ mod tests {
     }
 
     #[test]
+    fn ed25519_281_evidence_requires_the_authorized_first_attempt() -> Result<()> {
+        check_loader_and_elf_evidence(Experiment::Combined281)
+    }
+
+    #[test]
     fn ed25519_only_inherits_correlated_loader_and_elf_evidence_only_for_e282() -> Result<()> {
         check_loader_and_elf_evidence(Experiment::Ed25519Only)
     }
@@ -593,6 +599,7 @@ mod tests {
     enum Experiment {
         ReturnData,
         Combined,
+        Combined281,
         Ed25519Only,
     }
 
@@ -610,13 +617,20 @@ mod tests {
             order.trace_sender.as_mut().unwrap().ed25519_only_worker = Some(observer.clone());
             assert_eq!(order.worker_trace(), Some(&observer));
         } else {
-            order.plan.epoch = TraceSender::RETURN_DATA_EPOCH;
+            order.plan.epoch = if matches!(experiment, Experiment::Combined281) {
+                order.attempt = 1;
+                TraceSender::ED25519_281_EPOCH
+            } else {
+                TraceSender::RETURN_DATA_EPOCH
+            };
             let observer = pin(&order, "return-data");
             order.trace_sender.as_mut().unwrap().return_data_worker = Some(observer.clone());
             assert_eq!(order.worker_trace(), Some(&observer));
-            if matches!(experiment, Experiment::Combined) {
+            if matches!(experiment, Experiment::Combined | Experiment::Combined281) {
                 let observer = pin(&order, "ed25519");
-                order.trace_sender.as_mut().unwrap().ed25519_worker = Some(observer.clone());
+                let sender = order.trace_sender.as_mut().unwrap();
+                sender.ed25519_worker = Some(observer.clone());
+                sender.ed25519_281 = matches!(experiment, Experiment::Combined281);
                 assert_eq!(order.worker_trace(), Some(&observer));
             }
         }
@@ -671,11 +685,23 @@ mod tests {
                 retry.attempt = 2;
                 assert!(!saved.valid(&retry, Some(&mismatch), trace.as_ref()));
             }
-            if matches!(experiment, Experiment::Combined) {
+            if matches!(experiment, Experiment::Combined281) {
+                let mut unauthorized = order.clone();
+                unauthorized.trace_sender.as_mut().unwrap().ed25519_281 = false;
+                assert!(!saved.valid(&unauthorized, Some(&mismatch), trace.as_ref()));
+                let mut retry = order.clone();
+                retry.attempt = 2;
+                assert!(!saved.valid(&retry, Some(&mismatch), trace.as_ref()));
+            }
+            if matches!(experiment, Experiment::Combined | Experiment::Combined281) {
                 let mut incomplete = order.clone();
                 incomplete.trace_sender.as_mut().unwrap().return_data_worker = None;
                 assert!(!saved.valid(&incomplete, Some(&mismatch), trace.as_ref()));
-                for epoch in TraceSender::RETURN_DATA_DEPLOY_EPOCHS {
+                for epoch in TraceSender::RETURN_DATA_DEPLOY_EPOCHS
+                    .into_iter()
+                    .chain([TraceSender::ED25519_EPOCH])
+                    .filter(|epoch| *epoch != order.plan.epoch)
+                {
                     let mut deployment = order.clone();
                     deployment.plan.epoch = epoch;
                     assert!(!saved.valid(&deployment, Some(&mismatch), trace.as_ref()));
