@@ -261,7 +261,10 @@ pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>
         if capture::opening_enrolled(&order) {
             view["opening_273"] = json!(true);
         }
-        if capture::ed25519_enrolled(&order) {
+        if capture::turbine_ed25519_enrolled(&order) {
+            view["turbine_ed25519_observer"] = json!(true);
+        }
+        if capture::ed25519_enrolled(&order) || capture::turbine_ed25519_enrolled(&order) {
             view["ed25519_observer"] = json!(true);
         }
         if capture::ed25519_only_enrolled(&order) {
@@ -782,10 +785,31 @@ fn queue_for(
          WHERE t.result IS NULL AND j.result IS NOT NULL AND json_extract(e.data,'$.phase')='repair'
          AND NOT EXISTS(SELECT 1 FROM effects d WHERE d.epoch=t.epoch AND d.kind='diagnostic'
          AND json_extract(d.spec,'$.attempt')=json_extract(t.request,'$.attempt')
-         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.turbine_return_data_worker') IS NOT NULL OR
+         AND (d.result IS NULL OR json_extract(d.spec,'$.trace_sender.turbine_ed25519_worker') IS NOT NULL OR
               json_extract(d.spec,'$.trace_sender.ed25519_worker') IS NOT NULL OR
               json_extract(d.spec,'$.trace_sender.ed25519_only_worker') IS NOT NULL OR
-              CASE WHEN json_extract(d.spec,'$.trace_sender.turbine_loader_worker') IS NOT NULL THEN
+              CASE WHEN json_extract(d.spec,'$.trace_sender.turbine_return_data_worker') IS NOT NULL THEN
+                NOT (?20 AND d.epoch=?3 AND json_extract(d.spec,'$.attempt') IS 1 AND
+                     json_extract(d.spec,'$.plan.private_tail') IS NULL AND
+                     json_extract(d.spec,'$.trace_sender.turbine_worker') IS NOT NULL AND
+                     json_extract(d.spec,'$.trace_sender.turbine_loader_worker') IS NOT NULL AND
+                     json_extract(d.spec,'$.trace_sender.loader_worker') IS NULL AND
+                     json_extract(d.result,'$.exit') IS 1 AND
+                     json_extract(d.result,'$.replay_failure.phase') IS 'generate' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.slot') IS ?21 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.entry') IS ?22 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.transaction') IS ?23 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.expected') IS 'Success' AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.instruction_index') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.execution_mismatch.actual.Error.InstructionError.error') IS 'UnsupportedProgramId' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.program_id') IS ?10 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.error') IS 'UnsupportedProgramId' AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.instruction_index') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.account_count') IS 0 AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.loader') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vm') IS NULL AND
+                     json_extract(d.result,'$.replay_failure.worker_execution.matched.vote') IS NULL)
+              WHEN json_extract(d.spec,'$.trace_sender.turbine_loader_worker') IS NOT NULL THEN
                 NOT (d.epoch=?3 AND json_extract(d.spec,'$.trace_sender.turbine_worker') IS NOT NULL AND
                       json_extract(d.spec,'$.trace_sender.loader_worker') IS NULL AND
                      json_extract(d.result,'$.exit') IS 1 AND
@@ -957,6 +981,10 @@ fn queue_for(
             capture::ED25519_ONLY_ENTRY,
             capture::ED25519_ONLY_TX,
             grant.is_some_and(|s| s.ed25519_only_worker.is_some()),
+            grant.is_some_and(|s| s.turbine_ed25519_worker.is_some()),
+            capture::TURBINE_ED25519_SLOT,
+            capture::TURBINE_ED25519_ENTRY,
+            capture::TURBINE_ED25519_TX,
         ],
         |r| {
             Ok((

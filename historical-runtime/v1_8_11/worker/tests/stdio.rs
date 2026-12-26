@@ -106,6 +106,7 @@ fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
     let loader = "--probe-worker-loader-v1";
     let turbine_loader = "--probe-worker-turbine-loader-v1";
     let turbine_return_data = "--probe-worker-turbine-return-data-v1";
+    let turbine_ed25519 = "--probe-worker-turbine-ed25519-v1";
     let return_data = "--probe-worker-return-data-v1";
     let ed25519 = "--probe-worker-ed25519-v1";
     let ed25519_only = "--probe-worker-ed25519-only-v1";
@@ -113,6 +114,8 @@ fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
         turbine_loader
     } else if cfg!(feature = "turbine-return-data-observer") {
         turbine_return_data
+    } else if cfg!(feature = "turbine-ed25519-observer") {
+        turbine_ed25519
     } else if cfg!(feature = "ed25519-observer") {
         ed25519
     } else if cfg!(feature = "ed25519-only-observer") {
@@ -123,10 +126,13 @@ fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
         loader
     };
     let packet = probe(selected)?;
+    assert!(probe("--probe-worker-boundary-v1")?["vote"]["boundary"].is_object());
+    assert!(probe("--probe-worker-freeze-v1")?["vote"]["boundary"]["freeze"].is_object());
     for &other in &[
         loader,
         turbine_loader,
         turbine_return_data,
+        turbine_ed25519,
         return_data,
         ed25519,
         ed25519_only,
@@ -177,6 +183,7 @@ fn turbine_probe_reuses_the_freeze_packet() -> io::Result<()> {
     rejected_probe("--probe-worker-loader-v1", true)?;
     rejected_probe("--probe-worker-turbine-loader-v1", true)?;
     rejected_probe("--probe-worker-turbine-return-data-v1", true)?;
+    rejected_probe("--probe-worker-turbine-ed25519-v1", true)?;
     rejected_probe("--probe-worker-return-data-v1", true)?;
     rejected_probe("--probe-worker-ed25519-v1", true)?;
     rejected_probe("--probe-worker-ed25519-only-v1", true)?;

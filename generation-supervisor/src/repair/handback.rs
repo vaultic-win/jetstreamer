@@ -910,6 +910,7 @@ pub(super) mod tests {
             return_data_worker: None,
             ed25519_worker: None,
             ed25519_only_worker: None,
+            turbine_ed25519_worker: None,
             opening_273: false,
             worker_trace: None,
             node: replay::Bound {

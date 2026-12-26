@@ -18,6 +18,7 @@ pub(super) enum Upgrade {
     Ed25519,
     Opening273,
     Ed25519Only,
+    TurbineEd25519,
 }
 
 impl Upgrade {
@@ -36,6 +37,7 @@ impl Upgrade {
             Self::Ed25519 => "legacy_ed25519_account",
             Self::Opening273 => "legacy_opening_273_accounts",
             Self::Ed25519Only => "legacy_ed25519_only_account",
+            Self::TurbineEd25519 => "turbine_ed25519",
         }
     }
 }
@@ -64,6 +66,13 @@ pub(super) fn turbine_return_data_enrolled(order: &Order) -> bool {
         .trace_sender
         .as_ref()
         .is_some_and(|s| s.turbine_return_data_worker.is_some())
+}
+
+pub(super) fn turbine_ed25519_enrolled(order: &Order) -> bool {
+    order
+        .trace_sender
+        .as_ref()
+        .is_some_and(|s| s.turbine_ed25519_worker.is_some())
 }
 
 pub(super) const RETURN_DATA_EPOCH: u64 = executor::TraceSender::RETURN_DATA_EPOCH;
@@ -100,6 +109,7 @@ pub(super) fn feature_experiment(order: &Order) -> bool {
         || turbine_enrolled(order)
         || turbine_loader_enrolled(order)
         || turbine_return_data_enrolled(order)
+        || turbine_ed25519_enrolled(order)
         || return_data_enrolled(order)
         || ed25519_enrolled(order)
         || ed25519_only_enrolled(order)
@@ -115,7 +125,12 @@ pub(super) fn sender_for(
     let mut sender = grant.clone();
     // The turbine loader extends the exact turbine experiment. The separate
     // passive loader remains available only on the ordinary loader route.
-    let turbine_return_data = epoch == TURBINE_EPOCH && upgrade == Some(Upgrade::TurbineReturnData);
+    let turbine_ed25519 = epoch == TURBINE_EPOCH && upgrade == Some(Upgrade::TurbineEd25519);
+    if !turbine_ed25519 {
+        sender.turbine_ed25519_worker = None;
+    }
+    let turbine_return_data =
+        turbine_ed25519 || (epoch == TURBINE_EPOCH && upgrade == Some(Upgrade::TurbineReturnData));
     if !turbine_return_data {
         sender.turbine_return_data_worker = None;
     }
@@ -437,21 +452,45 @@ pub(super) const ED25519_ONLY_SLOT: u64 = 121_898_426;
 pub(super) const ED25519_ONLY_ENTRY: u64 = 898;
 pub(super) const ED25519_ONLY_TX: u64 = 3_227;
 
-// This comparison starts directly from the passive loader. The E295
-// return-data control would introduce an unrelated feature change here.
-fn missing_ed25519_only(order: &Order, detail: &Value) -> Option<Upgrade> {
+pub(super) const TURBINE_ED25519_SLOT: u64 = 127_265_982;
+pub(super) const TURBINE_ED25519_ENTRY: u64 = 130;
+pub(super) const TURBINE_ED25519_TX: u64 = 781;
+
+// These signed sites have the same dispatch failure, but different controls.
+// E282 starts at the passive loader. E294 must retain both earlier feature changes.
+fn missing_ed25519_at_site(order: &Order, detail: &Value) -> Option<Upgrade> {
     let m = &detail["execution_mismatch"];
     let ix = &m["actual"]["Error"]["InstructionError"];
     let w = &detail["worker_execution"]["matched"];
-    (order.plan.epoch == ED25519_ONLY_EPOCH
-        && order.attempt == 1
+    let sender = order.trace_sender.as_ref()?;
+    let (step, control, slot, entry, tx) = match order.plan.epoch {
+        ED25519_ONLY_EPOCH if !feature_experiment(order) => (
+            Upgrade::Ed25519Only,
+            sender.loader_worker.as_ref()?,
+            ED25519_ONLY_SLOT,
+            ED25519_ONLY_ENTRY,
+            ED25519_ONLY_TX,
+        ),
+        TURBINE_EPOCH
+            if !turbine_ed25519_enrolled(order) && w["parent_slot"] == TURBINE_ED25519_SLOT - 1 =>
+        {
+            (
+                Upgrade::TurbineEd25519,
+                sender.turbine_return_data_worker.as_ref()?,
+                TURBINE_ED25519_SLOT,
+                TURBINE_ED25519_ENTRY,
+                TURBINE_ED25519_TX,
+            )
+        }
+        _ => return None,
+    };
+    (order.attempt == 1
         && order.plan.private_tail.is_none()
-        && order.trace_sender.as_ref()?.loader_worker.as_ref()? == order.worker_trace()?
-        && !feature_experiment(order)
+        && control == order.worker_trace()?
         && detail["phase"] == "generate"
-        && m["slot"] == ED25519_ONLY_SLOT
-        && m["entry"] == ED25519_ONLY_ENTRY
-        && m["transaction"] == ED25519_ONLY_TX
+        && m["slot"] == slot
+        && m["entry"] == entry
+        && m["transaction"] == tx
         && ix["instruction_index"] == 0
         && ix["error"] == "UnsupportedProgramId"
         && w["bank_slot"] == m["slot"]
@@ -467,7 +506,7 @@ fn missing_ed25519_only(order: &Order, detail: &Value) -> Option<Upgrade> {
         && w["loader"].is_null()
         && w["vm"].is_null()
         && w["vote"].is_null())
-    .then_some(Upgrade::Ed25519Only)
+    .then_some(step)
 }
 
 fn missing_ed25519(order: &Order, detail: &Value) -> Option<Upgrade> {
@@ -525,10 +564,10 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
         {
             return None;
         }
-        if turbine_enrolled(order)
-            || turbine_loader_enrolled(order)
-            || turbine_return_data_enrolled(order)
-        {
+        if turbine_return_data_enrolled(order) {
+            return missing_ed25519_at_site(order, detail);
+        }
+        if turbine_enrolled(order) || turbine_loader_enrolled(order) {
             return turbine_deployment(order, detail);
         }
         if feature_experiment(order) {
@@ -538,7 +577,7 @@ pub(super) fn missing(order: &Order, result: &ResultFile, detail: &Value) -> Opt
             return missing_elf_detail(order, detail)
                 .or_else(|| missing_return_data(order, detail))
                 .or_else(|| missing_loader_detail(order, detail))
-                .or_else(|| missing_ed25519_only(order, detail))
+                .or_else(|| missing_ed25519_at_site(order, detail))
                 .or_else(|| missing_vote_observation(order, detail));
         }
         return Some(Upgrade::Worker);
@@ -615,7 +654,10 @@ impl Upgrade {
             || (feature_experiment(old)
                 && !matches!(
                     self,
-                    Self::Ed25519 | Self::TurbineLoader | Self::TurbineReturnData
+                    Self::Ed25519
+                        | Self::TurbineLoader
+                        | Self::TurbineReturnData
+                        | Self::TurbineEd25519
                 ))
             || opening_enrolled(next) != (self == Self::Opening273)
             || ed25519_only_enrolled(next) != (self == Self::Ed25519Only)
@@ -625,11 +667,19 @@ impl Upgrade {
             || turbine_enrolled(next)
                 != matches!(
                     self,
-                    Self::Turbine | Self::TurbineLoader | Self::TurbineReturnData
+                    Self::Turbine
+                        | Self::TurbineLoader
+                        | Self::TurbineReturnData
+                        | Self::TurbineEd25519
                 )
             || turbine_loader_enrolled(next)
-                != matches!(self, Self::TurbineLoader | Self::TurbineReturnData)
-            || turbine_return_data_enrolled(next) != (self == Self::TurbineReturnData)
+                != matches!(
+                    self,
+                    Self::TurbineLoader | Self::TurbineReturnData | Self::TurbineEd25519
+                )
+            || turbine_return_data_enrolled(next)
+                != matches!(self, Self::TurbineReturnData | Self::TurbineEd25519)
+            || turbine_ed25519_enrolled(next) != (self == Self::TurbineEd25519)
         {
             return false;
         }
@@ -652,11 +702,19 @@ impl Upgrade {
                     && next.worker_trace() == Some(&observer)
                     && old.trace_sender.as_ref() == Some(&sender)
             }
-            Self::TurbineLoader | Self::TurbineReturnData => {
+            Self::TurbineLoader | Self::TurbineReturnData | Self::TurbineEd25519 => {
                 // Removing just the new pin must recover the complete prior
                 // enrollment, including the exact turbine binary and parent.
                 sender.elf_worker = elf;
-                let (prior, observer) = if self == Self::TurbineReturnData {
+                let (prior, observer) = if self == Self::TurbineEd25519 {
+                    if old.attempt != 1 || next.attempt != 1 {
+                        return false;
+                    }
+                    (
+                        sender.turbine_return_data_worker.as_ref(),
+                        sender.turbine_ed25519_worker.take(),
+                    )
+                } else if self == Self::TurbineReturnData {
                     (
                         sender.turbine_loader_worker.as_ref(),
                         sender.turbine_return_data_worker.take(),
@@ -907,6 +965,7 @@ fn checked_detail(db: &State, prior: &Run, order: &Order) -> Result<Option<(Upgr
                 | Upgrade::Ed25519
                 | Upgrade::Opening273
                 | Upgrade::Ed25519Only
+                | Upgrade::TurbineEd25519
         )
     ) {
         // Use the closed predecessor, even during retirement when the
@@ -918,7 +977,10 @@ fn checked_detail(db: &State, prior: &Run, order: &Order) -> Result<Option<(Upgr
         });
         let confirmed = if upgrade == Some(Upgrade::Opening273) {
             crate::recovery::lane::opening273_activations(&db.conn, &view)?
-        } else if matches!(upgrade, Some(Upgrade::Ed25519 | Upgrade::Ed25519Only)) {
+        } else if matches!(
+            upgrade,
+            Some(Upgrade::Ed25519 | Upgrade::Ed25519Only | Upgrade::TurbineEd25519)
+        ) {
             crate::recovery::lane::confirmed_ed25519(&db.conn, &view)?
         } else if upgrade == Some(Upgrade::ReturnData) && order.plan.epoch == RETURN_DATA_EPOCH {
             crate::recovery::lane::confirmed_vm_call(&db.conn, &view)?
@@ -1022,7 +1084,7 @@ fn history(
     let mut q = db.conn.prepare(
         "SELECT id FROM effects WHERE epoch=? AND
          (result IS NULL OR (kind='diagnostic' AND json_extract(spec,'$.attempt')=?))
-         ORDER BY rowid DESC LIMIT 10",
+         ORDER BY rowid DESC LIMIT 11",
     )?;
     let ids = q
         .query_map(params![e.epoch, e.attempt], |r| r.get::<_, String>(0))?
@@ -1030,16 +1092,16 @@ fn history(
     let [latest, previous @ ..] = ids.as_slice() else {
         return Ok(false);
     };
-    // Allow one additional predecessor only for the final turbine experiment.
-    // Read one extra row to detect a longer history, including a retired timeout.
-    if latest != &order.id.to_string()
-        || previous.len() > 7 + usize::from(upgrade == Upgrade::TurbineReturnData)
-    {
-        return Ok(false);
-    }
-    if (upgrade == Upgrade::TurbineLoader && previous.is_empty())
-        || (upgrade == Upgrade::TurbineReturnData && previous.len() < 2)
-    {
+    // Include an overflow row. Each new turbine comparison needs its
+    // complete control history, including the opening vote experiment.
+    let required: usize = match upgrade {
+        Upgrade::TurbineLoader => 1,
+        Upgrade::TurbineReturnData => 2,
+        Upgrade::TurbineEd25519 => 3,
+        _ => 0,
+    };
+    let maximum = 7 + required.saturating_sub(1);
+    if latest != &order.id.to_string() || !(required..=maximum).contains(&previous.len()) {
         return Ok(false);
     }
     // A spent opportunity stays spent even if someone restores an old run
@@ -1057,6 +1119,9 @@ fn history(
 
     let mut next = order.clone();
     let mut expected_before = upgrade;
+    // A later Ed25519 failure has different instruction data. Compare the
+    // two adjacent deployment observations to each other as we walk back.
+    let mut following_detail = None;
     for (i, id) in previous.iter().enumerate() {
         // Refuse competing or dangling successor records.
         let hash: Option<String> = db.conn.query_row(
@@ -1099,15 +1164,22 @@ fn history(
         let Some((step, before)) = checked_detail(db, &run, &old)? else {
             return Ok(false);
         };
+        let after = following_detail.as_ref().unwrap_or(detail);
         if step >= expected_before
+            || (expected_before == Upgrade::TurbineEd25519
+                && (step != Upgrade::TurbineReturnData
+                    || before["execution_mismatch"]["slot"]
+                        .as_u64()
+                        .is_none_or(|slot| slot >= TURBINE_ED25519_SLOT)))
             || (expected_before == Upgrade::TurbineReturnData
-                && (step != Upgrade::TurbineLoader || !same_deployment(&before, detail)))
+                && (step != Upgrade::TurbineLoader || !same_deployment(&before, after)))
             || (expected_before == Upgrade::TurbineLoader && step != Upgrade::Turbine)
             || link["reason"] != step.reason()
             || !step.same_inputs(&old, &next)
         {
             return Ok(false);
         }
+        following_detail = Some(before);
         expected_before = step;
         next = old;
     }

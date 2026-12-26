@@ -130,6 +130,13 @@ struct QualifyTraceArgs {
     turbine_return_data_worker_sha256: Option<String>,
     #[arg(long, requires = "turbine_return_data_worker", value_parser=parse_trace_revision)]
     turbine_return_data_worker_revision: Option<String>,
+    /// E294 attempt 1 Ed25519 comparison retaining the turbine return-data control.
+    #[arg(long, requires_all = ["turbine_return_data_worker", "turbine_ed25519_worker_sha256", "turbine_ed25519_worker_revision"])]
+    turbine_ed25519_worker: Option<PathBuf>,
+    #[arg(long, requires = "turbine_ed25519_worker", value_parser=parse_review)]
+    turbine_ed25519_worker_sha256: Option<String>,
+    #[arg(long, requires = "turbine_ed25519_worker", value_parser=parse_trace_revision)]
+    turbine_ed25519_worker_revision: Option<String>,
     /// Isolated E282 Ed25519 diagnostic with the passive loader control.
     #[arg(long, requires_all = ["loader_worker", "ed25519_only_worker_sha256", "ed25519_only_worker_revision"])]
     ed25519_only_worker: Option<PathBuf>,
@@ -919,6 +926,9 @@ fn main() -> Result<()> {
                 turbine_return_data_worker,
                 turbine_return_data_worker_sha256,
                 turbine_return_data_worker_revision,
+                turbine_ed25519_worker,
+                turbine_ed25519_worker_sha256,
+                turbine_ed25519_worker_revision,
                 ed25519_only_worker,
                 ed25519_only_worker_sha256,
                 ed25519_only_worker_revision,
@@ -1025,6 +1035,17 @@ fn main() -> Result<()> {
                 turbine_return_data_worker_revision,
             ) {
                 sender = sender.with_turbine_return_data_worker(
+                    &cfg.replay,
+                    replay::Bound { path, sha256 },
+                    revision,
+                )?;
+            }
+            if let (Some(path), Some(sha256), Some(revision)) = (
+                turbine_ed25519_worker,
+                turbine_ed25519_worker_sha256,
+                turbine_ed25519_worker_revision,
+            ) {
+                sender = sender.with_turbine_ed25519_worker(
                     &cfg.replay,
                     replay::Bound { path, sha256 },
                     revision,
@@ -1857,6 +1878,14 @@ mod commands {
     }
 
     #[test]
+    fn turbine_ed25519_qualification_requires_all_three_turbine_controls() {
+        check_observer_pins(8, false, false, false);
+        check_observer_pins(8, true, false, false);
+        check_observer_pins(8, true, true, false);
+        check_observer_pins(8, true, true, true);
+    }
+
+    #[test]
     fn loader_qualification_requires_elf_and_allows_a_separate_turbine_pin() {
         check_observer_pins(4, true, false, false);
         check_observer_pins(5, true, false, false);
@@ -1891,7 +1920,7 @@ mod commands {
             "--revision",
             &revision,
         ];
-        let pins: [[&str; 2]; 21] = [
+        let pins: [[&str; 2]; 24] = [
             ["--worker", "/worker"],
             ["--worker-sha256", &digest],
             ["--worker-revision", &revision],
@@ -1913,6 +1942,9 @@ mod commands {
             ["--turbine-return-data-worker", "/turbine-return-data"],
             ["--turbine-return-data-worker-sha256", &digest],
             ["--turbine-return-data-worker-revision", &revision],
+            ["--turbine-ed25519-worker", "/turbine-ed25519"],
+            ["--turbine-ed25519-worker-sha256", &digest],
+            ["--turbine-ed25519-worker-revision", &revision],
         ];
         let parse = |args: &[[&str; 2]]| {
             Cli::try_parse_from(base.into_iter().chain(args.iter().flatten().copied()))

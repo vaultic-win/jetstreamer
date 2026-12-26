@@ -190,6 +190,7 @@ const ED25519_PROBE: &str = "--probe-worker-ed25519-v1";
 const ED25519_ONLY_PROBE: &str = "--probe-worker-ed25519-only-v1";
 const TURBINE_LOADER_PROBE: &str = "--probe-worker-turbine-loader-v1";
 const TURBINE_RETURN_DATA_PROBE: &str = "--probe-worker-turbine-return-data-v1";
+const TURBINE_ED25519_PROBE: &str = "--probe-worker-turbine-ed25519-v1";
 
 pub(crate) fn check_turbine_worker(worker: &Bound) -> Result<()> {
     check_elf_worker(worker)?;
@@ -208,10 +209,18 @@ pub(crate) fn check_turbine_return_data_worker(worker: &Bound) -> Result<()> {
     check_turbine_loader_packet(worker, TURBINE_RETURN_DATA_PROBE)
 }
 
+pub(crate) fn check_turbine_ed25519_worker(worker: &Bound) -> Result<()> {
+    exclude_turbine_loader_worker(worker)?;
+    exclude_turbine_return_data_worker(worker)?;
+    exclude_ed25519_worker(worker)?;
+    exclude_ed25519_only_worker(worker)?;
+    check_turbine_loader_packet(worker, TURBINE_ED25519_PROBE)
+}
+
 fn check_turbine_loader_packet(worker: &Bound, probe: &str) -> Result<()> {
     check_elf_worker(worker)?;
-    // The two E294 experiments have distinct self-checks and the same wire
-    // envelope. Neither may answer for the independent controls.
+    // The E294 experiments have distinct self-checks and the same wire
+    // envelope. None may answer for the independent controls.
     for flag in [TURBINE_PROBE, LOADER_PROBE, RETURN_DATA_PROBE] {
         exclude_probe(worker, flag)?;
     }
@@ -265,6 +274,10 @@ pub(crate) fn exclude_turbine_loader_worker(worker: &Bound) -> Result<()> {
 
 pub(crate) fn exclude_turbine_return_data_worker(worker: &Bound) -> Result<()> {
     exclude_probe(worker, TURBINE_RETURN_DATA_PROBE)
+}
+
+pub(crate) fn exclude_turbine_ed25519_worker(worker: &Bound) -> Result<()> {
+    exclude_probe(worker, TURBINE_ED25519_PROBE)
 }
 
 fn exclude_probe(worker: &Bound, flag: &str) -> Result<()> {
@@ -464,6 +477,12 @@ mod tests {
     #[test]
     fn turbine_return_data_probe_must_be_silent_for_every_prior_worker() -> Result<()> {
         check_silent_probe(TURBINE_RETURN_DATA_PROBE)
+    }
+
+    #[test]
+    fn turbine_ed25519_probe_must_be_silent_for_every_other_worker() -> Result<()> {
+        assert_eq!(TURBINE_ED25519_PROBE, "--probe-worker-turbine-ed25519-v1");
+        check_silent_probe(TURBINE_ED25519_PROBE)
     }
 
     fn check_silent_probe(flag: &str) -> Result<()> {

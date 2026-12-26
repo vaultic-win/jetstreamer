@@ -2,6 +2,8 @@ use super::*;
 use boundary::{add_boundary, add_freeze, start, vote_failure, with_freeze};
 use capture::{TURBINE_EPOCH, TURBINE_SLOT};
 
+mod ed25519;
+
 fn with_turbine(db: &State, prior: &Order) -> Result<Order> {
     let mut next = elf::with_elf(db, prior)?;
     next.trace_sender.as_mut().unwrap().turbine_worker = Some(executor::WorkerObserver {
@@ -629,8 +631,11 @@ fn turbine_return_data_requires_a_matched_from_elf_rejection() -> Result<()> {
 // Use the incident's slot, transaction and instruction in a synthetic
 // campaign. Both controls independently bind the signed deployment.
 fn deployment_site(r: &mut ResultFile) {
+    deployment_at(r, 127_178_511);
+}
+
+fn deployment_at(r: &mut ResultFile, slot: u64) {
     let f = r.replay_failure.as_mut().unwrap();
-    let slot = 127_178_511_u64;
     f["slot"] = json!(slot - 1);
     f["stderr_excerpt"] = json!(format!(
         "error: historical execution mismatch at slot {slot} entry 0 transaction 163 signature [redacted] expected [redacted] got [redacted] error: [redacted]"
