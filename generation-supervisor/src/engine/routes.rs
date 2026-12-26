@@ -224,6 +224,7 @@ fn running_renewal(
         // Accept only additive enrollment. Each diagnostic observer has
         // a separate probe. Existing parent and worker pins stay immutable.
         let ed_only_epoch = executor::TraceSender::ED25519_ONLY_EPOCH;
+        let turbine_epoch = executor::TraceSender::TURBINE_EPOCH;
         let addition = match (&active.trace_sender, &release.trace_sender) {
             // These experiments each extend an already pinned baseline.
             (None, Some(new)) => {
@@ -232,6 +233,7 @@ fn running_renewal(
                     && new.ed25519_only_worker.is_none()
                     && new.turbine_loader_worker.is_none()
                     && new.turbine_return_data_worker.is_none()
+                    && new.turbine_ed25519_worker.is_none()
             }
             (Some(old), Some(new)) if old.worker_trace.is_none() && new.worker_trace.is_some() => {
                 let mut parent = new.clone();
@@ -306,6 +308,24 @@ fn running_renewal(
                 let mut prior = new.clone();
                 prior.turbine_return_data_worker = None;
                 &prior == old
+            }
+            (Some(prior), Some(new))
+                if prior.worker_trace.is_some()
+                    && prior.boundary_worker.is_some()
+                    && prior.freeze_worker.is_some()
+                    && prior.elf_worker.is_some()
+                    && prior.turbine_worker.is_some()
+                    && prior.turbine_loader_worker.is_some()
+                    && prior.turbine_return_data_worker.is_some()
+                    && prior.turbine_ed25519_worker.is_none()
+                    && new.turbine_ed25519_worker.is_some()
+                    && active.exclusive.contains(&turbine_epoch)
+                    && old.assigned.contains(&turbine_epoch)
+                    && !old.replay.private_tails.contains_key(&turbine_epoch) =>
+            {
+                let mut baseline = new.clone();
+                baseline.turbine_ed25519_worker = None;
+                &baseline == prior
             }
             (Some(old), Some(new))
                 if old.worker_trace.is_some()
@@ -1016,6 +1036,13 @@ pub(super) fn report(
                 "base_worker_sha256":observer.base_worker_sha256
             });
         }
+        if let Some(observer) = &sender.turbine_ed25519_worker {
+            data["trace_sender"]["turbine_ed25519_worker"] = json!({
+                "epoch": executor::TraceSender::TURBINE_EPOCH,
+                "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
+                "base_worker_sha256":observer.base_worker_sha256
+            });
+        }
         if let Some(observer) = &sender.loader_worker {
             data["trace_sender"]["loader_worker"] = json!({
                 "source_revision":observer.source_revision, "sha256":observer.worker.sha256,
@@ -1532,6 +1559,7 @@ mod tests {
             return_data_worker: None,
             ed25519_worker: None,
             ed25519_only_worker: None,
+            turbine_ed25519_worker: None,
             opening_273: false,
             worker_trace: None,
             node: replay::Bound {
@@ -1706,7 +1734,7 @@ mod tests {
         assert!(running_renewal(&db, &assigned, &baseline, &assigned, &drift).is_err());
         // E282 can extend the passive loader alone or coexist with the
         // E273/E295 experiment. Neither grants the other comparison.
-        let isolated = executor::WorkerObserver {
+        let isolated282 = executor::WorkerObserver {
             worker: replay::Bound {
                 path: tmp.path().join("ed25519-only-observer"),
                 sha256: sha("ed25519-only"),
@@ -1718,7 +1746,7 @@ mod tests {
         assigned282.assigned.insert(282);
         for mut prior in [loader.clone(), opening.clone()] {
             let mut added = prior.clone();
-            added.trace_sender.as_mut().unwrap().ed25519_only_worker = Some(isolated.clone());
+            added.trace_sender.as_mut().unwrap().ed25519_only_worker = Some(isolated282.clone());
             assert!(running_renewal(&db, &assigned, &prior, &assigned, &added).is_err());
             prior.exclusive = assigned282.assigned.clone();
             added.exclusive = prior.exclusive.clone();
@@ -1797,6 +1825,73 @@ mod tests {
         running_renewal(&db, &next, &full, &next, &experiment)?;
         running_renewal(&db, &next, &minimal, &next, &isolated)?;
         assert_ne!(next.runtime_hash(&experiment)?, next.runtime_hash(&full)?);
+        // The E294 comparison must add just one worker. Keep separate
+        // E282, E295 and E273 permissions unchanged when present.
+        let mut assigned294 = assigned282.clone();
+        assigned294.assigned.extend([294, 295]);
+        let mut siblings = experiment.clone();
+        let sender = siblings.trace_sender.as_mut().unwrap();
+        sender.opening_273 = true;
+        sender.ed25519_only_worker = Some(isolated282);
+        for mut prior in [isolated.clone(), siblings] {
+            let mut added = prior.clone();
+            added.trace_sender.as_mut().unwrap().turbine_ed25519_worker =
+                Some(executor::WorkerObserver {
+                    worker: replay::Bound {
+                        path: tmp.path().join("turbine-ed25519-observer"),
+                        sha256: sha("turbine-ed25519"),
+                    },
+                    source_revision: "e".repeat(40),
+                    base_worker_sha256: sha("worker"),
+                });
+            let renew =
+                |a: &Release, b: &Release| running_renewal(&db, &assigned294, a, &assigned294, b);
+            assert!(running_renewal(&db, &assigned294, &prior, &assigned294, &added).is_err());
+            prior.exclusive = assigned294.assigned.clone();
+            added.exclusive = prior.exclusive.clone();
+            assert!(running_renewal(&db, &next, &prior, &next, &added).is_err());
+            let mut tail = assigned294.clone();
+            tail.replay.private_tails.insert(
+                294,
+                replay::PrivateTail {
+                    through: 295,
+                    index_and_log_bytes: 1 << 30,
+                },
+            );
+            assert!(running_renewal(&db, &tail, &prior, &tail, &added).is_err());
+            renew(&prior, &added)?;
+            assert_ne!(
+                assigned294.runtime_hash(&prior)?,
+                assigned294.runtime_hash(&added)?
+            );
+            assert!(renew(&added, &prior).is_err());
+            let mut changed = added.clone();
+            let sender = changed.trace_sender.as_mut().unwrap();
+            sender
+                .turbine_return_data_worker
+                .as_mut()
+                .unwrap()
+                .worker
+                .sha256 = sha("replacement");
+            assert!(renew(&prior, &changed).is_err());
+            let mut bundled = prior.clone();
+            bundled
+                .trace_sender
+                .as_mut()
+                .unwrap()
+                .turbine_return_data_worker = None;
+            assert!(renew(&bundled, &added).is_err());
+            let mut missing = added.clone();
+            missing
+                .trace_sender
+                .as_mut()
+                .unwrap()
+                .turbine_return_data_worker = None;
+            assert!(renew(&bundled, &missing).is_err());
+            let mut blank = prior.clone();
+            blank.trace_sender = None;
+            assert!(renew(&blank, &added).is_err());
+        }
         let mut swapped = experiment.clone();
         let sender = swapped.trace_sender.as_mut().unwrap();
         sender

@@ -13,6 +13,7 @@ edition = "2018"
 passive-loader-observer = []
 turbine-loader-observer = ["passive-loader-observer"]
 turbine-return-data-observer = ["passive-loader-observer"]
+turbine-ed25519-observer = ["passive-loader-observer"]
 return-data-observer = ["passive-loader-observer"]
 ed25519-observer = ["return-data-observer"]
 ed25519-only-observer = ["passive-loader-observer"]

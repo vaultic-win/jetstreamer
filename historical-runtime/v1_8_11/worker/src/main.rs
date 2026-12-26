@@ -18,11 +18,16 @@ use std::{io, mem};
 #[cfg(all(feature = "turbine-return-data-observer", feature = "poh-force-soft"))]
 compile_error!("turbine-return-data-observer requires ordinary PoH dispatch");
 
+#[cfg(all(feature = "turbine-ed25519-observer", feature = "poh-force-soft"))]
+compile_error!("turbine-ed25519-observer requires ordinary PoH dispatch");
+
 #[cfg(all(feature = "ed25519-only-observer", feature = "poh-force-soft"))]
 compile_error!("ed25519-only-observer requires ordinary PoH dispatch");
 
 const _: [(); 1] = [(); (cfg!(feature = "turbine-return-data-observer")
     == solana_runtime::bank::TURBINE_RETURN_DATA_OBSERVER) as usize];
+const _: [(); 1] = [(); (cfg!(feature = "turbine-ed25519-observer")
+    == solana_runtime::bank::TURBINE_ED25519_OBSERVER) as usize];
 const _: [(); 1] = [(); (cfg!(feature = "ed25519-only-observer")
     == solana_runtime::bank::ED25519_ONLY_OBSERVER) as usize];
 
@@ -266,6 +271,7 @@ fn main() -> io::Result<()> {
             if arg == "--probe-worker-loader-v1"
                 || arg == "--probe-worker-turbine-loader-v1"
                 || arg == "--probe-worker-turbine-return-data-v1"
+                || arg == "--probe-worker-turbine-ed25519-v1"
                 || arg == "--probe-worker-return-data-v1"
                 || arg == "--probe-worker-ed25519-v1"
                 || arg == "--probe-worker-ed25519-only-v1" =>
@@ -280,22 +286,24 @@ fn main() -> io::Result<()> {
 
             let turbine_loader = arg == "--probe-worker-turbine-loader-v1";
             let turbine_return_data = arg == "--probe-worker-turbine-return-data-v1";
-            let keep_turbine = turbine_loader || turbine_return_data;
+            let turbine_ed25519 = arg == "--probe-worker-turbine-ed25519-v1";
+            let keep_turbine = turbine_loader || turbine_return_data || turbine_ed25519;
             let combined = arg == "--probe-worker-ed25519-v1";
             let ed25519_only = arg == "--probe-worker-ed25519-only-v1";
-            let ed25519 = combined || ed25519_only;
+            let ed25519 = combined || ed25519_only || turbine_ed25519;
             let return_data = combined || arg == "--probe-worker-return-data-v1";
-            let alias = return_data || turbine_return_data;
+            let alias = return_data || turbine_return_data || turbine_ed25519;
             let legacy = return_data_syscall_enabled::id();
             let account = feature_account_id(Some(ClusterType::MainnetBeta), &legacy);
             let ed_key = ed25519_program_enabled::id();
             let ed_account = feature_account_id(Some(ClusterType::MainnetBeta), &ed_key);
             let mut features = FeatureSet::default();
             turbine::register(ClusterType::MainnetBeta, &mut features);
-            // Each observer has one identifying probe. Both E294 builds keep
-            // turbine pending. Only the follow-up maps the return-data key.
+            // Each observer has one identifying probe. Check the actual Bank
+            // lookups and the pending turbine feature before answering it.
             if turbine_loader != cfg!(feature = "turbine-loader-observer")
                 || turbine_return_data != cfg!(feature = "turbine-return-data-observer")
+                || turbine_ed25519 != cfg!(feature = "turbine-ed25519-observer")
                 || turbine::id().to_string() != TURBINE_FEATURE
                 || feature_account_id(Some(ClusterType::MainnetBeta), &turbine::id())
                     != turbine::id()
@@ -570,7 +578,8 @@ mod tests {
         let mainnet = Some(ClusterType::MainnetBeta);
         let expected = if cfg!(any(
             feature = "return-data-observer",
-            feature = "turbine-return-data-observer"
+            feature = "turbine-return-data-observer",
+            feature = "turbine-ed25519-observer"
         )) {
             canonical
         } else {
@@ -611,7 +620,8 @@ mod tests {
         let mainnet = Some(ClusterType::MainnetBeta);
         let expected = if cfg!(any(
             feature = "ed25519-observer",
-            feature = "ed25519-only-observer"
+            feature = "ed25519-only-observer",
+            feature = "turbine-ed25519-observer"
         )) {
             canonical
         } else {
@@ -629,6 +639,35 @@ mod tests {
         }
     }
 
+    // One self-contained signature using the SDK's 14-byte offset record.
+    pub(super) fn signed_ed25519_instruction(
+        payer: &solana_sdk::signature::Keypair,
+    ) -> solana_sdk::instruction::Instruction {
+        use solana_sdk::signature::Signer;
+
+        let message = b"ed25519 dispatch";
+        let mut data = vec![1, 0];
+        for &field in &[
+            48,
+            u16::MAX,
+            16,
+            u16::MAX,
+            112,
+            message.len() as u16,
+            u16::MAX,
+        ] {
+            data.extend_from_slice(&field.to_le_bytes());
+        }
+        data.extend_from_slice(payer.pubkey().as_ref());
+        data.extend_from_slice(payer.sign_message(message).as_ref());
+        data.extend_from_slice(message);
+        solana_sdk::instruction::Instruction {
+            program_id: solana_sdk::ed25519_program::id(),
+            accounts: vec![],
+            data,
+        }
+    }
+
     #[test]
     fn ed25519_restored_feature_controls_builtin_dispatch() {
         use solana_runtime::bank::Bank;
@@ -637,7 +676,7 @@ mod tests {
             feature::{self, Feature},
             feature_set::{ed25519_program_enabled, remove_native_loader},
             genesis_config::{create_genesis_config, ClusterType},
-            instruction::{Instruction, InstructionError},
+            instruction::InstructionError,
             native_loader,
             signature::Signer,
             transaction::{Transaction, TransactionError},
@@ -664,7 +703,8 @@ mod tests {
         let bank = Bank::new(&genesis);
         let enabled = cfg!(any(
             feature = "ed25519-observer",
-            feature = "ed25519-only-observer"
+            feature = "ed25519-only-observer",
+            feature = "turbine-ed25519-observer"
         ));
         let legacy = ed25519_program_enabled::id();
         assert!(bank.feature_set.is_active(&remove_native_loader::id()));
@@ -674,30 +714,8 @@ mod tests {
         assert_eq!(bank.get_account(&program), Some(executable));
         assert!(bank.get_account(&legacy).is_none());
 
-        // One self-contained signature using the SDK's 14-byte offset record.
-        let message = b"ed25519 dispatch";
-        let mut data = vec![1, 0];
-        for &field in &[
-            48,
-            u16::MAX,
-            16,
-            u16::MAX,
-            112,
-            message.len() as u16,
-            u16::MAX,
-        ] {
-            data.extend_from_slice(&field.to_le_bytes());
-        }
-        data.extend_from_slice(payer.pubkey().as_ref());
-        data.extend_from_slice(payer.sign_message(message).as_ref());
-        data.extend_from_slice(message);
-        let ix = Instruction {
-            program_id: program,
-            accounts: vec![],
-            data,
-        };
         let mut tx = Transaction::new_signed_with_payer(
-            &[ix],
+            &[signed_ed25519_instruction(&payer)],
             Some(&payer.pubkey()),
             &[&payer],
             bank.last_blockhash(),
@@ -719,7 +737,10 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "ed25519-only-observer")]
+    #[cfg(any(
+        feature = "ed25519-only-observer",
+        feature = "turbine-ed25519-observer"
+    ))]
     #[test]
     fn ed25519_only_requires_the_mainnet_account_and_its_activation_slot() {
         use solana_runtime::bank::{mainnet_turbine_peers_shuffle_feature, Bank};
@@ -771,10 +792,15 @@ mod tests {
             let expected = if *activates { Some(slot) } else { None };
             assert_eq!(child.feature_set.activated_slot(&ed), expected);
             assert!(!child.feature_set.is_active(&canonical));
-            assert!(!child
-                .feature_set
-                .is_active(&return_data_syscall_enabled::id()));
-            assert!(!child.feature_set.is_active(&turbine));
+            let retained = if cfg!(feature = "turbine-ed25519-observer") {
+                Some(0)
+            } else {
+                None
+            };
+            for id in &[return_data_syscall_enabled::id(), turbine] {
+                assert_eq!(parent.feature_set.activated_slot(id), retained);
+                assert_eq!(child.feature_set.activated_slot(id), retained);
+            }
             let (_, writes) = child
                 .accounts()
                 .accounts_db
@@ -821,7 +847,8 @@ mod tests {
         let child = Bank::new_from_parent(&parent, &Pubkey::default(), slot);
         let enabled = cfg!(any(
             feature = "return-data-observer",
-            feature = "turbine-return-data-observer"
+            feature = "turbine-return-data-observer",
+            feature = "turbine-ed25519-observer"
         ));
         let activation = if enabled { Some(slot) } else { None };
         assert_eq!(child.feature_set.activated_slot(&legacy), activation);
@@ -915,7 +942,8 @@ mod tests {
         let enabled = cfg!(any(
             not(feature = "passive-loader-observer"),
             feature = "turbine-loader-observer",
-            feature = "turbine-return-data-observer"
+            feature = "turbine-return-data-observer",
+            feature = "turbine-ed25519-observer"
         ));
         assert_eq!(parent.feature_set.inactive.contains(&id), enabled);
         assert_eq!(parent.get_account(&id).unwrap(), pending);

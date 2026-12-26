@@ -295,6 +295,13 @@ impl Config {
                         && !self.replay.private_tails.contains_key(&epoch)),
                 "Ed25519-only observer requires an independent epoch 282 assignment"
             );
+            let epoch = executor::TraceSender::TURBINE_EPOCH;
+            ensure!(
+                sender.turbine_ed25519_worker.is_none()
+                    || (self.assigned.contains(&epoch)
+                        && !self.replay.private_tails.contains_key(&epoch)),
+                "turbine Ed25519 observer requires an independent epoch 294 assignment"
+            );
             sender.validate(&self.replay)?;
             sender.node.executable()?;
             for observer in sender.observers() {

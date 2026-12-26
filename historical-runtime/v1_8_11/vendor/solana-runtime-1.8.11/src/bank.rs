@@ -180,6 +180,19 @@ compile_error!("turbine-loader-observer cannot enable return-data-observer or ed
 compile_error!("turbine-return-data-observer requires a separate E294 diagnostic build");
 
 #[cfg(all(
+    feature = "turbine-ed25519-observer",
+    any(
+        feature = "turbine-loader-observer",
+        feature = "turbine-return-data-observer",
+        feature = "return-data-observer",
+        feature = "ed25519-observer",
+        feature = "ed25519-only-observer",
+        feature = "epoch271-boundary-trace"
+    )
+))]
+compile_error!("turbine-ed25519-observer requires a separate E294 diagnostic build");
+
+#[cfg(all(
     feature = "ed25519-only-observer",
     any(
         feature = "turbine-loader-observer",
@@ -193,14 +206,23 @@ compile_error!("ed25519-only-observer requires a separate E282 diagnostic build"
 
 /// Keep the worker and Bank in agreement even under Cargo feature unification.
 pub const TURBINE_RETURN_DATA_OBSERVER: bool = cfg!(feature = "turbine-return-data-observer");
+pub const TURBINE_ED25519_OBSERVER: bool = cfg!(feature = "turbine-ed25519-observer");
 pub const ED25519_ONLY_OBSERVER: bool = cfg!(feature = "ed25519-only-observer");
 
-#[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
+#[cfg(any(
+    feature = "return-data-observer",
+    feature = "turbine-return-data-observer",
+    feature = "turbine-ed25519-observer"
+))]
 mod mainnet_return_data_feature {
     solana_sdk::declare_id!("DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB");
 }
 
-#[cfg(any(feature = "ed25519-observer", feature = "ed25519-only-observer"))]
+#[cfg(any(
+    feature = "ed25519-observer",
+    feature = "ed25519-only-observer",
+    feature = "turbine-ed25519-observer"
+))]
 mod mainnet_ed25519_feature {
     // ed25519_program_enabled in agave-feature-set 3.1.12.
     solana_sdk::declare_id!("6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX");
@@ -213,11 +235,19 @@ pub fn feature_account_id(cluster: Option<ClusterType>, feature_id: &Pubkey) -> 
         if *feature_id == feature_set::sol_log_data_syscall_enabled::id() {
             return mainnet_sol_log_data_feature::id();
         }
-        #[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
+        #[cfg(any(
+            feature = "return-data-observer",
+            feature = "turbine-return-data-observer",
+            feature = "turbine-ed25519-observer"
+        ))]
         if *feature_id == feature_set::return_data_syscall_enabled::id() {
             return mainnet_return_data_feature::id();
         }
-        #[cfg(any(feature = "ed25519-observer", feature = "ed25519-only-observer"))]
+        #[cfg(any(
+            feature = "ed25519-observer",
+            feature = "ed25519-only-observer",
+            feature = "turbine-ed25519-observer"
+        ))]
         if *feature_id == feature_set::ed25519_program_enabled::id() {
             return mainnet_ed25519_feature::id();
         }
@@ -237,7 +267,8 @@ pub mod mainnet_turbine_peers_shuffle_feature {
         if cfg!(any(
             not(feature = "passive-loader-observer"),
             feature = "turbine-loader-observer",
-            feature = "turbine-return-data-observer"
+            feature = "turbine-return-data-observer",
+            feature = "turbine-ed25519-observer"
         )) && cluster_type == ClusterType::MainnetBeta
             && !features.is_active(&id())
         {
@@ -12780,7 +12811,11 @@ pub(crate) mod tests {
         assert!(!bank.feature_set.is_active(&legacy));
     }
 
-    #[cfg(any(feature = "return-data-observer", feature = "turbine-return-data-observer"))]
+    #[cfg(any(
+        feature = "return-data-observer",
+        feature = "turbine-return-data-observer",
+        feature = "turbine-ed25519-observer"
+    ))]
     #[test]
     fn mainnet_return_data_observer_preserves_native_activation_and_restore() {
         check_observer_activation_and_restore(
@@ -12789,7 +12824,11 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(any(feature = "ed25519-observer", feature = "ed25519-only-observer"))]
+    #[cfg(any(
+        feature = "ed25519-observer",
+        feature = "ed25519-only-observer",
+        feature = "turbine-ed25519-observer"
+    ))]
     #[test]
     fn mainnet_ed25519_observer_preserves_native_activation_and_restore() {
         check_observer_activation_and_restore(
@@ -12801,6 +12840,7 @@ pub(crate) mod tests {
     #[cfg(any(
         feature = "return-data-observer",
         feature = "turbine-return-data-observer",
+        feature = "turbine-ed25519-observer",
         feature = "ed25519-only-observer"
     ))]
     fn check_observer_activation_and_restore(legacy: Pubkey, canonical: Pubkey) {
@@ -12855,7 +12895,8 @@ pub(crate) mod tests {
     #[cfg(any(
         not(feature = "passive-loader-observer"),
         feature = "turbine-loader-observer",
-        feature = "turbine-return-data-observer"
+        feature = "turbine-return-data-observer",
+        feature = "turbine-ed25519-observer"
     ))]
     #[test]
     fn mainnet_turbine_restore_and_activation_write_once_and_change_bank_hash() {

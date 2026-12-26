@@ -2148,6 +2148,122 @@ mod tests {
         }
     }
 
+    #[cfg(any(
+        feature = "turbine-return-data-observer",
+        feature = "turbine-ed25519-observer"
+    ))]
+    #[test]
+    fn turbine_ed25519_replays_the_signed_instruction_with_and_without_activation() {
+        use crate::observation_wire::{Cursor, Observation, MAX_FRAME};
+        use solana_runtime::bank::mainnet_turbine_peers_shuffle_feature as turbine;
+        use solana_sdk::{
+            feature::{self, Feature},
+            genesis_config::create_genesis_config,
+            native_loader,
+        };
+
+        let (mut genesis, payer) = create_genesis_config(1_000_000_000);
+        genesis.cluster_type = ClusterType::MainnetBeta;
+        genesis.poh_config.hashes_per_tick = None;
+        let ix = crate::tests::signed_ed25519_instruction(&payer);
+        genesis.add_account(
+            ix.program_id,
+            native_loader::create_loadable_account_for_test("ed25519_program"),
+        );
+        let active = feature::create_account(
+            &Feature {
+                activated_at: Some(0),
+            },
+            1_000_000,
+        );
+        genesis.add_account(feature_set::remove_native_loader::id(), active.clone());
+        genesis.add_account(turbine::id(), active.clone());
+        genesis.add_account(
+            "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB"
+                .parse()
+                .unwrap(),
+            active.clone(),
+        );
+        let canonical = "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX"
+            .parse()
+            .unwrap();
+        for &present in &[false, true] {
+            if present {
+                genesis.add_account(canonical, active.clone());
+            }
+            let bank = Bank::new(&genesis);
+            assert_eq!(bank.feature_set.activated_slot(&turbine::id()), Some(0));
+            assert!(bank
+                .feature_set
+                .is_active(&feature_set::return_data_syscall_enabled::id()));
+            let enabled = present && cfg!(feature = "turbine-ed25519-observer");
+            assert_eq!(
+                bank.feature_set
+                    .is_active(&feature_set::ed25519_program_enabled::id()),
+                enabled
+            );
+            let tx = Transaction::new_signed_with_payer(
+                &[ix.clone()],
+                Some(&payer.pubkey()),
+                &[&payer],
+                bank.last_blockhash(),
+            );
+            assert_eq!(tx.verify_precompiles(&bank.feature_set), Ok(()));
+            let mut state = RuntimeState::from_test_bank(
+                bank,
+                false,
+                snapshot::private_state_dir(None).unwrap(),
+            );
+            let (trace, rx) = crate::observation::test_pair();
+            state.trace = Some(trace);
+            let request = request_for(&state, 0, 0, 1, &[tx]);
+            let result = state.process_entry(request).unwrap();
+            let mut buf = [0; MAX_FRAME + 1];
+            let n = rx.recv(&mut buf).unwrap();
+            assert!(serde_json::from_slice::<Cursor>(&buf[..n]).unwrap().valid());
+            if enabled {
+                assert_eq!(result.outcomes[0].error, None);
+            } else {
+                assert_eq!(
+                    result.outcomes[0].error,
+                    Some(WireTransactionError::InstructionError {
+                        instruction_index: 0,
+                        error: WireInstructionError::UnsupportedProgramId,
+                    })
+                );
+                let n = rx.recv(&mut buf).unwrap();
+                let frame: Observation = serde_json::from_slice(&buf[..n]).unwrap();
+                assert!(frame.valid());
+                assert_eq!(frame.instruction_index, 0);
+                assert_eq!(
+                    frame.error,
+                    crate::observation_wire::InstructionError::UnsupportedProgramId
+                );
+                assert_eq!(frame.account_count, 0);
+                assert!(frame.loader.is_none() && frame.vm.is_none() && frame.vote.is_none());
+                let hex = |bytes: &[u8]| {
+                    bytes
+                        .iter()
+                        .map(|b| format!("{:02x}", b))
+                        .collect::<String>()
+                };
+                assert_eq!(frame.program_id, hex(ix.program_id.as_ref()));
+                assert_eq!(
+                    frame.instruction_data_sha256,
+                    hex(solana_sdk::hash::hash(&ix.data).as_ref())
+                );
+                assert_eq!(
+                    frame.accounts_sha256,
+                    hex(solana_sdk::hash::hash(&[]).as_ref())
+                );
+            }
+            assert_eq!(
+                rx.recv(&mut buf).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
+
     #[test]
     fn loader_trace_keeps_bank_errors_and_hashes_only_the_failed_validation_input() {
         use crate::observation_wire::{Cursor, LoaderStep, Observation, MAX_FRAME};
