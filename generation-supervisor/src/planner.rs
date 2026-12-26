@@ -3322,6 +3322,89 @@ mod tests {
     }
 
     #[test]
+    fn generating_diagnostic_keeps_its_peak_after_the_last_production_replay_exits() -> Result<()> {
+        let (c, mut rows, l, mut h) = fixture(2);
+        let limit = l.ram_per_lane;
+        let e = &mut rows[0];
+        generating(e, &l);
+        e.phase = Phase::Repair;
+        e.since = AT - 3600;
+        e.sample.diagnostic_progress_at = Some(AT);
+        e.sample.target = Some((e.epoch + 1) * SLOTS - 1);
+        e.sample.memory.as_mut().unwrap().peak_working = 100 * GIB;
+        let old = Sample {
+            at: AT - 10,
+            slot: Some(e.epoch * SLOTS + 90),
+            target: e.sample.target,
+            ..Sample::default()
+        };
+        e.sample.replay_pace = ReplayPace::update(&old, &e.sample);
+        let model = crate::memory::Model::observe(rows.iter(), "host", &h.boot, AT);
+        let price = |e| model.running(e, limit, "host", &h.boot, AT);
+        let reserve = (13_333 * GIB).div_ceil(100);
+        assert_eq!(price(&rows[0]), (reserve, 60 * GIB));
+        assert_eq!(model.replay(&rows[1], limit), limit);
+        let mut peer = rows[1].clone();
+        generating(&mut peer, &l);
+        let before = crate::memory::Model::observe([&peer].into_iter(), "host", &h.boot, AT);
+        assert_eq!(
+            before.running(&rows[0], limit, "host", &h.boot, AT),
+            price(&rows[0])
+        );
+        // No production sample remains. The next replay still needs a full start.
+        h.ram = l.ram_floor + reserve - 60 * GIB + limit;
+        let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        assert_eq!(plan.slots, 2);
+        assert_eq!(plan.epochs[1].start, AT);
+        h.ram -= 1;
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn diagnostic_without_a_peer_needs_its_own_measured_progress_and_fresh_memory() {
+        let (_, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        generating(e, &l);
+        e.phase = Phase::Repair;
+        e.since = AT - 3600;
+        e.sample.diagnostic_progress_at = Some(AT);
+        e.sample.target = Some((e.epoch + 1) * SLOTS - 1);
+        e.sample.sps = Some(10.);
+        let model = crate::memory::Model::default();
+        let limit = l.ram_per_lane;
+        let price = |e: &Epoch| model.running(e, limit, "host", &h.boot, AT);
+        let full = (limit, 60 * GIB);
+        assert_eq!(price(e), full);
+        let mut old = e.sample.clone();
+        old.at -= 10;
+        e.sample.replay_pace = ReplayPace::update(&old, &e.sample);
+        assert_eq!(price(e), full);
+        old.slot = Some(e.epoch * SLOTS + 90);
+        e.sample.replay_pace = ReplayPace::update(&old, &e.sample);
+        assert_eq!(price(e), (limit / 2, 60 * GIB));
+        for mutate in [
+            (|r: &mut Epoch| r.sample.diagnostic_progress_at = Some(AT - 21)) as fn(&mut Epoch),
+            |r| r.sample.slot = Some(r.epoch * SLOTS - 1),
+            |r| r.sample.target = None,
+            |r| r.phase = Phase::Warmup,
+            |r| r.imported = true,
+            |r| r.sample.memory.as_mut().unwrap().peak_working = u64::MAX,
+        ] {
+            let mut changed = e.clone();
+            mutate(&mut changed);
+            assert_eq!(price(&changed), full);
+        }
+        assert_eq!(model.running(e, limit, "host", "other", AT), (limit, 0));
+        assert_eq!(
+            model.running(e, limit, "host", &h.boot, AT + 21),
+            (limit, 0)
+        );
+        e.sample.memory = None;
+        assert_eq!(price(e), (limit, 0));
+    }
+
+    #[test]
     fn diagnostic_frees_forecast_headroom_only_while_progress_is_fresh() -> Result<()> {
         let (c, mut rows, mut l, mut h) = fixture(3);
         l.max_lanes = 3;

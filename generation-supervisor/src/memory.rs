@@ -125,7 +125,13 @@ impl Model {
     fn reservation(&self, e: &Epoch, limit: u64, own_peak: u64) -> u64 {
         self.peaks
             .get(&(e.epoch.saturating_sub(1) / 100, e.profile.clone()))
-            .map_or(limit, |&peak| {
+            .copied()
+            .or_else(|| {
+                // Without a production peer, require measured slot advancement
+                // across samples of this invocation. A single slot is not enough.
+                (own_peak > 0 && e.sample.replay_pace?.smoothed_sps().is_some()).then_some(own_peak)
+            })
+            .map_or(limit, |peak| {
                 // Add 33.33% to the larger peak, rounding up to whole bytes.
                 // Widen before multiplying so even an extreme sample caps safely.
                 let peak = u128::from(peak.max(own_peak));
