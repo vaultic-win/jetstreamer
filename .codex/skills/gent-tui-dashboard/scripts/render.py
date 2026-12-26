@@ -283,7 +283,25 @@ def lane_list(entries, label='lane'):
 LABELS = {'diag': 'Replaying', 'blocked': 'Blocked', 'thinking': 'Analyzing', 'open': 'Open'}
 
 
-def ticket_labels(tickets, frame):
+def passed_diagnostics(frame):
+    """Only the active lane's TUI marker knows the applied replay position."""
+    _, header, rows = frame_rows(frame, 1)
+    if 'Progress' not in header:
+        return set()
+    start = header.index('Progress')
+    passed = set()
+    for line in rows:
+        if line[1:-1].lstrip(' ▶').startswith(('Total', '─')):
+            break
+        lane = re.match(r'│[ ▶]*(\d+) +Diag +Diagnostic repl', line)
+        progress = line[start:-1].strip()
+        if (lane and re.match(r'[━─]*\|[━─]* [\d.]+%', progress)
+                and re.search(r'  Passed \d{1,3}(?:,\d{3})*(?:  PID \d+)?$', progress)):
+            passed.add(lane[1])
+    return passed
+
+
+def ticket_labels(tickets, frame, lanes=None):
     states = {}
     for n, label, active in tickets:
         if (type(n) is not int or n <= 0 or str(n) in states or label not in LABELS
@@ -301,16 +319,21 @@ def ticket_labels(tickets, frame):
             rows = [row for row in body[1] if row[0] == epoch and row[1] not in ('Past', 'Check')]
             if len(rows) != 1 or (rows[0][1] == 'Diag') != (label == 'diag'):
                 raise ValueError('repair transition during capture')
+        if lanes:
+            for epoch in passed_diagnostics(lanes):
+                if epoch in states and states[epoch][0] == 'diag':
+                    states[epoch] = ('passed', states[epoch][1])
     return states
 
 
 def tag(label, text=None):
-    return f'<span class="tag {label}">{text or LABELS[label]}</span>'
+    caption = text or LABELS['diag' if label == 'passed' else label]
+    return f'<span class="tag {label}">{caption}</span>'
 
 
 def badges(state):
     label, active = state
-    return tag(label) + (' ' + tag('thinking') if label == 'diag' and active else '')
+    return tag(label) + (' ' + tag('thinking') if label in ('diag', 'passed') and active else '')
 
 
 def repair_summary(states):
@@ -319,8 +342,13 @@ def repair_summary(states):
     parts = [f'<b>{len(states)} open repair ticket{"s" if len(states) != 1 else ""}</b>']
     for label, caption in LABELS.items():
         count = sum(category == label for category, _ in states.values())
+        color = label
+        if label == 'diag':
+            # Mixed groups stay yellow until every diagnostic has passed its marker.
+            color = 'diag' if count else 'passed'
+            count += sum(category == 'passed' for category, _ in states.values())
         if count:
-            parts.append(tag(label, f'{count} {caption.lower() if label != "open" else "other"}'))
+            parts.append(tag(color, f'{count} {caption.lower() if label != "open" else "other"}'))
     # A diagnostic can have an analysis turn at the same time. Don't count it twice.
     active = sum(active for _, active in states.values())
     parts.append(f'<small>{active} agent{"s" if active != 1 else ""} active</small>')
@@ -344,9 +372,9 @@ def lane_table(cols, rows, states=None):
         else:
             meter = lane_progress(row[2], row[-1])
             state = values[1]
-            color = 'a' if state == 'Run' else 'y'
-            stage = (tag('diag', 'Diagnostic replay') if state == 'Diag' and
-                     (states or {}).get(row[0], (None,))[0] == 'diag' else values[2])
+            label = (states or {}).get(row[0], (None,))[0] if state == 'Diag' else None
+            color = 'a' if state == 'Run' or label == 'passed' else 'y'
+            stage = (tag(label, 'Diagnostic replay') if label in ('diag', 'passed') else values[2])
             summary = ('<details class="lane"><summary class="grid">'
                        f'<b>{dot(color)}{values[0]}</b><span class="b">{stage}</span>'
                        f'<span>{meter}</span>' + ''.join(f'<span>{values[i]}</span>'
@@ -460,12 +488,17 @@ def compact_history(cols, rows):
     return cols, rows, note
 
 
-def view(lines, number, states=None):
+def frame_rows(lines, number):
     name = VIEWS[number-1]
     top = next(i for i, s in enumerate(lines) if s.startswith('╭─ ' + name + ' ·'))
     bottom = next(i for i in range(top+1, len(lines)) if lines[i].startswith('╰'))
     title = norm(lines[top])
     header, *rows = [s for s in lines[top+1:bottom] if norm(s)]
+    return title, header, rows
+
+
+def view(lines, number, states=None):
+    title, header, rows = frame_rows(lines, number)
     total = re.match(r'\s*1/(\d+)', lines[-1])
     count = int(total[1]) if total else 0
     if lines[-1].strip().startswith('0/0'):
@@ -515,7 +548,7 @@ def render(frames, facts):
     split = next(i for i, row in enumerate(frames[0]) if '5 Forecast history' in row)
     cases = facts.get('unresolved', [])
     tickets = facts.get('repairs', [])
-    states = ticket_labels(tickets, frames[3])
+    states = ticket_labels(tickets, frames[3], frames[0])
     legend = repair_summary(states)
     summary = overview(frames[0][:split], disk_current, cases, facts.get('disk_partial'), legend)
     titles = [norm(next(l.split('╮')[0] for l in f if l.startswith('╭'))) for f in frames]

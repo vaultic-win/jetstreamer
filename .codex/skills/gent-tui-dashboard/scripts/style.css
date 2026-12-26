@@ -139,6 +139,7 @@ article input:checked~table .past{display:none}
 @media(max-width:800px){.repairs{order:-1;flex-basis:100%;margin:6px 0}}
 @media(min-width:741px){#p4 :is(th,td):nth-child(-n+2){white-space:nowrap}}
 .tag{display:inline-block;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:650;color:var(--ink);background:var(--line)}
+.tag.passed{color:var(--a);background:var(--paper)}
 .diag{color:#554000;background:#ffed90}.blocked{color:#792400;background:#ffc29a}
 .thinking{color:#173d87;background:#dceaff}
 @media(prefers-color-scheme:dark){

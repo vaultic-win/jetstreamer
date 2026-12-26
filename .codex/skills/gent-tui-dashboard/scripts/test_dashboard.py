@@ -175,6 +175,56 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.render(frames, dict(facts, repairs=[edit] + facts['repairs'][1:]))
 
+    def test_passed_replay_keeps_its_ticket_and_agent(self):
+        frames = restore_example()
+        def row(*cells):
+            return table_row(*(s.ljust(20) for s in cells))
+        frames[3][-5:] = [
+            header('Repairs · 2 · 2 open tickets'),
+            row('Epoch', 'State', 'Repair', 'Timing', 'Agent activity'),
+            row('1000', 'Diag', 'Diagnostic replay', 'Slot 432,000,022', 'Review'),
+            row('1001', 'Diag', 'Diagnostic replay', 'Slot 432,450,012', 'Prior stop'),
+            '╰──╯', ' 1/2']
+        frame = frames[0]
+        start = frame[-5].index('Progress')
+        for i, word in ((-4, 'Passed'), (-3, 'Prior')):
+            frame[i] = (frame[i][:start].replace('Run    ', 'Diag   ')
+                        .replace('Restore snapshot', 'Diagnostic repl…')
+                        .replace('Starting replay ', 'Diagnostic repl…') +
+                        '━━|── 37.5%  Slot 432,000,023  ' + word + ' 432,000,012  PID 17│')
+        tickets = [[1000, 'diag', True], [1001, 'diag', False]]
+        states = r.ticket_labels(tickets, frames[3], frame)
+        self.assertEqual(states, {'1000': ('passed', True), '1001': ('diag', False)})
+        page = r.render(frames, dict(generation=1, captured=10, disk_age=None, repairs=tickets))
+        self.assertIn('dot a"></i>1000', page)
+        self.assertIn('dot y"></i>1001', page)
+        self.assertIn('tag passed">Diagnostic replay', page)
+        self.assertIn('tag diag">Diagnostic replay', page)
+        self.assertIn('tag passed">Replaying</span> <span class="tag thinking">Analyzing', page)
+        self.assertIn('2 replaying', page)
+        self.assertIn('1 agent active', page)
+        plan = r.table(['Ln', 'Epoch', 'State'], [['01', '1000', 'Diagnostic repl…']], states=states)
+        self.assertIn('tag passed">Replaying', plan)
+        self.assertIn('tag passed">1 replaying', r.repair_summary({'1000': states['1000']}))
+        # This is a presentation choice, never a state the capture can assert.
+        with self.assertRaises(ValueError):
+            r.ticket_labels([[1000, 'passed', False], tickets[1]], frames[3], frame)
+
+    def test_only_the_active_diagnostic_marker_changes_color(self):
+        frame = restore_example()[0]
+        start = frame[-5].index('Progress')
+        prefix = frame[-4][:start].replace('Run    ', 'Diag   ').replace('Restore snapshot', 'Diagnostic repl…')
+        frame[-4] = prefix + '━━|── 20%  Slot 433  Passed 432  PID 42│'
+        self.assertEqual(r.passed_diagnostics(frame), {'1000'})
+        for old, new in [('Passed', 'Prior'), ('Passed', 'Reproduced'), ('Passed 432', 'Passed ~432'),
+                         ('432', '432…'),
+                         ('Diag ', 'Run  '), ('━━|──', '━━━━━'), ('Diag ', 'Agent')]:
+            with self.subTest(change=new):
+                altered = frame.copy()
+                altered[-4] = frame[-4].replace(old, new)
+                self.assertFalse(r.passed_diagnostics(altered))
+        self.assertFalse(r.passed_diagnostics(example()[0]))
+
     def test_waiting_and_plan_badges(self):
         labels = {'290': ('blocked', False)}
         line = table_row('290', 'Fix', 'Repair', 'Recheck in 5m')

@@ -876,6 +876,65 @@ impl Upgrade {
     }
 }
 
+/// Read-only marker for a running replacement. Only its direct predecessor
+/// can move the marker away from the original production failure.
+pub(crate) fn previous_failure(
+    db: &State,
+    e: &Epoch,
+    ticket: &str,
+    original: Uuid,
+) -> Result<Option<Value>> {
+    let current = load(&db.conn, e)?.context("missing replay reservation")?;
+    let next = effect(db, current.operation)?;
+    check_running(db, e, &next)?;
+    ensure!(
+        current.ticket == ticket && current.original == original,
+        "different replay ticket"
+    );
+    let (count, pin): (usize, Option<String>) = db.conn.query_row(
+        "SELECT count(*), min(sha) FROM evidence WHERE epoch=? AND kind='diagnostic_replaced'
+         AND json_extract(data,'$.replacement')=?",
+        params![e.epoch, current.operation.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if count == 0 {
+        // A missing link must not silently revert to an earlier failure.
+        ensure!(
+            !db.conn.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND kind='diagnostic'
+             AND json_extract(spec,'$.attempt')=? AND id<>?)",
+                params![e.epoch, e.attempt, current.operation.to_string()],
+                |r| r.get(0)
+            )?,
+            "missing replay predecessor"
+        );
+        return Ok(None);
+    }
+    ensure!(count == 1, "ambiguous replay predecessor");
+    let link = receipt(
+        &db.conn,
+        e.epoch,
+        "diagnostic_replaced",
+        &pin.context("missing replay link")?,
+    )?;
+    let prior: Run = serde_json::from_value(link["prior"].clone())?;
+    let old = effect(db, prior.operation)?;
+    validate(db, e, &prior, &old)?;
+    ensure!(
+        link["replacement_spec"] == current.spec
+            && prior.ticket == ticket
+            && prior.original == original
+            && old.issued < next.issued
+            && same_replay(&old, &next),
+        "different replay predecessor"
+    );
+    match closed(db, &prior, &old)? {
+        Some(("failed", _, detail)) => Ok(Some(detail)),
+        Some(("time_limit", ..)) if link["reason"] == "legacy_runtime_limit" => Ok(None),
+        _ => bail!("unverified replay predecessor"),
+    }
+}
+
 // Re-read the immutable result, rather than accepting a hint from an agent,
 // an estimate on the screen or the presence of a local scratch directory.
 fn closed(

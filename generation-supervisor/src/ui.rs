@@ -2284,7 +2284,7 @@ impl View {
                 tint: self
                     .recovery
                     .get(&e.epoch)
-                    .map_or_else(|| healthy(e), Recovery::tint),
+                    .map_or_else(|| self.replay_tint(e, healthy(e)), Recovery::tint),
                 detail: self.details(e),
             });
         }

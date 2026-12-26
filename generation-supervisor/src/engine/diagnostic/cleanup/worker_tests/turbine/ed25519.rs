@@ -307,6 +307,20 @@ fn e294_reopens_all_four_diagnostics_and_spends_even_a_lost_reservation() -> Res
             params![n, old.id.to_string()], |row| row.get(0),
         )?;
         assert_eq!(reason, "turbine_ed25519");
+        // The original stop was earlier. This replacement must cross the
+        // later, independently drained failure before its color changes.
+        let mark = repair::replay_mark(&db, &e, &ticket, 1).unwrap();
+        assert_eq!(mark.slot, SLOT);
+        assert!(!mark.estimated);
+        db.conn.execute_batch("SAVEPOINT corrupt_marker")?;
+        db.conn.execute(
+            "UPDATE evidence SET data=data||' ' WHERE kind='diagnostic_drain'
+            AND json_extract(data,'$.operation')=?",
+            [old.id.to_string()],
+        )?;
+        assert!(repair::replay_mark(&db, &e, &ticket, 1).is_none());
+        db.conn
+            .execute_batch("ROLLBACK TO corrupt_marker; RELEASE corrupt_marker")?;
         assert!(queue_for(&db.conn, &[n], false, at, grant)?.is_empty());
         unsupported(&mut r, &selected)?;
         assert!(capture::missing(&selected, &r, &outcome(&selected, &r)?.1).is_none());

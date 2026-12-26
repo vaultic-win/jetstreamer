@@ -10,6 +10,7 @@ pub use approval::{
     inspect_rooted_restore, inspect_sbpf_restore, inspect_vote_restore,
 };
 mod capture;
+pub(crate) use capture::previous_failure;
 pub(crate) mod cleanup;
 pub(super) mod follow;
 pub(super) mod idle;

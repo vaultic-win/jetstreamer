@@ -93,13 +93,15 @@ impl Position {
         let (first, last) = if warmup { (warm, start) } else { (start, end) };
         let length = last.checked_sub(first)?;
         let done = slot.filter(|&n| n >= first).map(|n| n - first + 1);
-        let status = if mark.completed || slot.is_some_and(|n| n > mark.slot) {
-            Status::Passed
-        } else if mark.reproduced {
-            Status::Reproduced
-        } else {
-            Status::Prior
-        };
+        // A historical completion cannot move a new diagnostic past its own marker.
+        let status =
+            if slot.is_some_and(|n| n > mark.slot) || (mark.completed && !diagnostic_replay(e)) {
+                Status::Passed
+            } else if mark.reproduced {
+                Status::Reproduced
+            } else {
+                Status::Prior
+            };
         Some(Self {
             mark,
             status,
@@ -246,6 +248,20 @@ impl View {
     pub(super) fn replay_position(&self, e: &Epoch) -> Option<Position> {
         let mark = self.repairs.get(&e.epoch)?.mark?;
         Position::new(e, mark, self.fresh_replay_sample(e))
+    }
+
+    /// Use the same marker even on rows too narrow to show it.
+    pub(super) fn replay_tint(&self, e: &Epoch, default: Color) -> Color {
+        if diagnostic_replay(e)
+            && !self.failures.contains_key(&e.epoch)
+            && self
+                .replay_position(e)
+                .is_some_and(|p| p.status == Status::Passed && !p.mark.estimated)
+        {
+            AQUA
+        } else {
+            default
+        }
     }
 
     pub(super) fn fresh_replay_sample(&self, e: &Epoch) -> bool {

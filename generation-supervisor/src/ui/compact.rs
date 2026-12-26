@@ -1135,7 +1135,7 @@ impl View {
             } else if stale {
                 state.tint()
             } else {
-                stage_color(e)
+                self.replay_tint(e, stage_color(e))
             },
             detail,
         };
@@ -1411,7 +1411,7 @@ impl View {
             group: if repairs { Group::Other } else { Group::Queue },
             key: format!("epoch:{}", e.epoch),
             rows: vec![row],
-            tint: state.tint(),
+            tint: self.replay_tint(e, state.tint()),
             detail,
         }
     }
@@ -1454,7 +1454,7 @@ impl View {
                     &step,
                     left,
                 )],
-                tint: self.lane_state(e).tint(),
+                tint: self.replay_tint(e, self.lane_state(e).tint()),
                 bar: None,
                 detail: self.details(e),
             }
@@ -2423,16 +2423,13 @@ mod metric_tests {
         Ok(())
     }
 
-    #[test]
-    fn repairs_align_agent_activity_without_losing_live_diagnostics() -> Result<()> {
+    fn marked_diagnostic(update: &str) -> Result<View> {
         let (mut v, mut e) = reporting_failure()?;
         v.failures.clear();
         e.phase = Phase::Repair;
         e.car_bytes = 500 * planner::GB;
         e.sample.jet_bytes = Some(6 * planner::GB);
         v.epochs[0] = e;
-        let update = "Investigating account discrepancy while checking replay progress";
-        assert_eq!(update.len(), 64);
         v.repairs.insert(
             289,
             Repair {
@@ -2454,6 +2451,67 @@ mod metric_tests {
                 due: 0,
             },
         );
+        Ok(v)
+    }
+
+    #[test]
+    fn diagnostic_rows_use_running_color_only_past_the_failure() -> Result<()> {
+        let mut v = marked_diagnostic("Waiting for diagnostic result")?;
+        let slot = v.repairs[&289].mark.unwrap().slot;
+        // Both a historical completion and an input slot ahead of execution
+        // must leave this attempt yellow until its applied position crosses.
+        v.repairs
+            .get_mut(&289)
+            .unwrap()
+            .mark
+            .as_mut()
+            .unwrap()
+            .completed = true;
+        for (applied, age, tint) in [
+            (None, 0, GOLD),
+            (Some(slot), 0, GOLD),
+            (Some(slot + 1), 181, GOLD),
+            (Some(slot + 1), 0, AQUA),
+        ] {
+            v.epochs[0].sample.execution = Some(state::ExecutionSample {
+                at: v.at - age,
+                current: Some(slot + 2),
+                applied,
+            });
+            let lanes = v.lanes(200);
+            assert!(lanes.items[0].rows[0].contains("Diag"));
+            assert_eq!(lanes.items[0].tint, tint);
+            assert_eq!(lanes.items[1].tint, tint);
+            assert_eq!(v.lanes(60).items[0].tint, tint);
+            assert_eq!(v.repair_list(200).items[0].tint, tint);
+            assert_eq!(v.schedule_list(200).items[0].tint, tint);
+        }
+        // Passing a sampled estimate cannot confirm passage of the actual failure.
+        v.repairs
+            .get_mut(&289)
+            .unwrap()
+            .mark
+            .as_mut()
+            .unwrap()
+            .estimated = true;
+        assert_eq!(v.lanes(200).items[0].tint, GOLD);
+        v.repairs
+            .get_mut(&289)
+            .unwrap()
+            .mark
+            .as_mut()
+            .unwrap()
+            .estimated = false;
+        v.failures.insert(289, "status update rejected".into());
+        assert_eq!(v.lanes(200).items[0].tint, CORAL);
+        Ok(())
+    }
+
+    #[test]
+    fn repairs_align_agent_activity_without_losing_live_diagnostics() -> Result<()> {
+        let update = "Investigating account discrepancy while checking replay progress";
+        assert_eq!(update.len(), 64);
+        let mut v = marked_diagnostic(update)?;
         for width in [30, 80, 94, 115, 144, 200] {
             let list = v.repair_list(width);
             let item = &list.items[0];

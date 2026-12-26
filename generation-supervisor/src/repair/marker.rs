@@ -110,7 +110,14 @@ pub(crate) fn replay_mark(
         return None;
     };
     let (order, _, diagnostic, _) = incident::checked_replay(db, &case).ok()?;
-    let original = site(&diagnostic);
+    let original = if open && e.operation.is_some() {
+        match crate::engine::diagnostic::previous_failure(db, e, ticket, order.id).ok()? {
+            Some(detail) => Some(site(&detail)?),
+            None => site(&diagnostic),
+        }
+    } else {
+        site(&diagnostic)
+    };
     let slot = original
         .map(|s| s.slot)
         .or_else(|| estimate(&diagnostic, &case.failure["sample"]))?;
