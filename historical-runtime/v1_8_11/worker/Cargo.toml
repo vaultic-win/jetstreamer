@@ -7,6 +7,9 @@ publish = false
 build = "build.rs"
 
 [features]
+# Rebuild the original turbine comparison without the ordinary worker's
+# return-data and Ed25519 account mappings.
+turbine-only-observer = ["solana-runtime/turbine-only-observer"]
 passive-loader-observer = ["solana-runtime/passive-loader-observer"]
 # E294 diagnostic only. Keep the turbine Bank and trace loader failures without
 # the return-data or Ed25519 feature-account substitutions.

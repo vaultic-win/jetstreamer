@@ -10,6 +10,7 @@ documentation = "https://docs.rs/solana-runtime"
 edition = "2018"
 
 [features]
+turbine-only-observer = []
 passive-loader-observer = []
 turbine-loader-observer = ["passive-loader-observer"]
 turbine-return-data-observer = ["passive-loader-observer"]

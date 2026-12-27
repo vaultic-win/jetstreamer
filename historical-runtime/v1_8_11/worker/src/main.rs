@@ -30,6 +30,13 @@ const _: [(); 1] = [(); (cfg!(feature = "turbine-ed25519-observer")
     == solana_runtime::bank::TURBINE_ED25519_OBSERVER) as usize];
 const _: [(); 1] = [(); (cfg!(feature = "ed25519-only-observer")
     == solana_runtime::bank::ED25519_ONLY_OBSERVER) as usize];
+const MAINNET_FEATURE_ACCOUNTS: bool = !cfg!(any(
+    feature = "passive-loader-observer",
+    feature = "turbine-only-observer",
+    feature = "epoch271-boundary-trace"
+));
+const _: [(); 1] =
+    [(); (MAINNET_FEATURE_ACCOUNTS == solana_runtime::bank::MAINNET_FEATURE_ACCOUNTS) as usize];
 
 const BACKEND_ID: &str = "solana-v1.8.11";
 const SOLANA_TAG: &str = "v1.8.11";
@@ -238,10 +245,50 @@ fn worker_error(code: WorkerErrorCode, message: String) -> WorkerError {
     WorkerError { code, message }
 }
 
+// Probe the linked Bank separately from the unchanged upstream handshake.
+// The probe identifies a build profile. It does not qualify an executable.
+fn mainnet_feature_profile() -> bool {
+    use solana_runtime::bank::{
+        feature_account_id, mainnet_turbine_peers_shuffle_feature as turbine,
+    };
+    use solana_sdk::{feature_set, genesis_config::ClusterType};
+
+    let mainnet = Some(ClusterType::MainnetBeta);
+    let mut features = feature_set::FeatureSet::default();
+    turbine::register(ClusterType::MainnetBeta, &mut features);
+    let return_data = feature_set::return_data_syscall_enabled::id();
+    let ed = feature_set::ed25519_program_enabled::id();
+    MAINNET_FEATURE_ACCOUNTS
+        && !cfg!(feature = "poh-force-soft")
+        && turbine::id().to_string() == TURBINE_FEATURE
+        && [turbine::id(), return_data, ed]
+            .iter()
+            .all(|k| features.inactive.contains(k) && !features.is_active(k))
+        && feature_account_id(mainnet, &return_data).to_string()
+            == "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB"
+        && feature_account_id(mainnet, &ed).to_string()
+            == "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX"
+}
+
 fn main() -> io::Result<()> {
-    let trace = observation::Trace::inherited();
     let mut args = std::env::args_os().skip(1);
-    let probe = match (args.next().as_deref(), args.next()) {
+    let arg = args.next();
+    let extra = args.next();
+    if let Some(flag) = arg.as_deref() {
+        if flag == "--probe-worker-mainnet-features-v1" {
+            if extra.is_some() || !mainnet_feature_profile() {
+                std::process::exit(1);
+            }
+            println!("solana-v1.8.11 mainnet-feature-accounts-v1");
+            return Ok(());
+        }
+        // An ordinary worker must never qualify as one of the old observers.
+        if MAINNET_FEATURE_ACCOUNTS {
+            std::process::exit(1);
+        }
+    }
+    let trace = observation::Trace::inherited();
+    let probe = match (arg.as_deref(), extra) {
         (Some(arg), None) if arg == "--probe-worker-trace-v1" => {
             Some(observation_wire::Observation::probe())
         }
@@ -566,7 +613,120 @@ mod tests {
     use std::convert::TryInto;
 
     #[test]
-    fn return_data_alias_is_mainnet_only_and_opt_in() {
+    fn only_the_ordinary_worker_identifies_the_mainnet_profile() {
+        assert_eq!(
+            mainnet_feature_profile(),
+            !cfg!(any(
+                feature = "passive-loader-observer",
+                feature = "turbine-only-observer",
+                feature = "epoch271-boundary-trace",
+                feature = "poh-force-soft"
+            ))
+        );
+    }
+
+    #[cfg(not(any(
+        feature = "passive-loader-observer",
+        feature = "turbine-only-observer",
+        feature = "epoch271-boundary-trace"
+    )))]
+    #[test]
+    fn mainnet_features_use_the_account_and_first_produced_slot() {
+        use solana_runtime::bank::Bank;
+        use solana_sdk::{
+            account::WritableAccount,
+            epoch_schedule::EpochSchedule,
+            feature::{self, Feature},
+            feature_set::{ed25519_program_enabled, return_data_syscall_enabled},
+            genesis_config::{create_genesis_config, ClusterType},
+            pubkey::Pubkey,
+            system_program,
+        };
+        use std::sync::Arc;
+
+        let mappings = [
+            (
+                return_data_syscall_enabled::id(),
+                "DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB"
+                    .parse::<Pubkey>()
+                    .unwrap(),
+            ),
+            (
+                ed25519_program_enabled::id(),
+                "6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX"
+                    .parse::<Pubkey>()
+                    .unwrap(),
+            ),
+        ];
+        // The first eight slots of mainnet epoch 273 were skipped. Vary the
+        // child slot too, so a hard-coded activation cannot pass this test.
+        let schedule = EpochSchedule::custom(432_000, 432_000, false);
+        let first = schedule.get_first_slot_in_epoch(273) + 8;
+        assert_eq!(first, 117_936_008);
+        let active = feature::create_account(
+            &Feature {
+                activated_at: Some(0),
+            },
+            1_000_000,
+        );
+        let mut invalid = active.clone();
+        invalid.set_owner(system_program::id());
+        let pending = feature::create_account(&Feature::default(), 1_000_000);
+        let future = feature::create_account(
+            &Feature {
+                activated_at: Some(first + 1),
+            },
+            1_000_000,
+        );
+        for (record, slot, restored, expected) in &[
+            (None, first, None, None),
+            (Some(invalid), first, None, None),
+            (Some(future), first, None, None),
+            (Some(active.clone()), first, Some(0), Some(0)),
+            (Some(pending.clone()), first, None, Some(first)),
+            (Some(pending), first + 1, None, Some(first + 1)),
+        ] {
+            let (mut genesis, _) = create_genesis_config(1_000_000_000);
+            genesis.cluster_type = ClusterType::MainnetBeta;
+            genesis.epoch_schedule = schedule;
+            for &(sdk, canonical) in &mappings {
+                // Deliberate decoys. Missing or invalid mainnet accounts must
+                // never activate via these legacy addresses.
+                genesis.add_account(sdk, active.clone());
+                if let Some(account) = record {
+                    genesis.add_account(canonical, account.clone());
+                }
+            }
+            let parent = Arc::new(Bank::new(&genesis));
+            let child = Bank::new_from_parent(&parent, &Pubkey::default(), *slot);
+            let (_, writes) = child
+                .accounts()
+                .accounts_db
+                .ordered_account_writes_since(*slot, 0);
+            for &(sdk, canonical) in &mappings {
+                assert_eq!(parent.feature_set.activated_slot(&sdk), *restored);
+                assert_eq!(child.feature_set.activated_slot(&sdk), *expected);
+                assert!(!child.feature_set.is_active(&canonical));
+                assert!(!writes.iter().any(|w| w.pubkey == sdk));
+                assert_eq!(
+                    writes.iter().filter(|w| w.pubkey == canonical).count(),
+                    if expected != restored { 1 } else { 0 }
+                );
+                if expected != restored {
+                    let stored = child.get_account(&canonical).unwrap();
+                    assert_eq!(
+                        feature::from_account(&stored).unwrap().activated_at,
+                        *expected
+                    );
+                } else {
+                    assert_eq!(&child.get_account(&canonical), record);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn return_data_alias_is_mainnet_only_and_profile_specific() {
         use solana_runtime::bank::feature_account_id;
         use solana_sdk::{feature_set, genesis_config::ClusterType, pubkey::Pubkey};
 
@@ -576,11 +736,12 @@ mod tests {
             .unwrap();
         assert_ne!(legacy, canonical);
         let mainnet = Some(ClusterType::MainnetBeta);
-        let expected = if cfg!(any(
-            feature = "return-data-observer",
-            feature = "turbine-return-data-observer",
-            feature = "turbine-ed25519-observer"
-        )) {
+        let expected = if MAINNET_FEATURE_ACCOUNTS
+            || cfg!(any(
+                feature = "return-data-observer",
+                feature = "turbine-return-data-observer",
+                feature = "turbine-ed25519-observer"
+            )) {
             canonical
         } else {
             legacy
@@ -605,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn ed25519_alias_is_mainnet_only_and_opt_in() {
+    fn ed25519_alias_is_mainnet_only_and_profile_specific() {
         use solana_runtime::bank::feature_account_id;
         use solana_sdk::{feature_set, genesis_config::ClusterType, pubkey::Pubkey};
 
@@ -618,11 +779,12 @@ mod tests {
             .parse::<Pubkey>()
             .unwrap();
         let mainnet = Some(ClusterType::MainnetBeta);
-        let expected = if cfg!(any(
-            feature = "ed25519-observer",
-            feature = "ed25519-only-observer",
-            feature = "turbine-ed25519-observer"
-        )) {
+        let expected = if MAINNET_FEATURE_ACCOUNTS
+            || cfg!(any(
+                feature = "ed25519-observer",
+                feature = "ed25519-only-observer",
+                feature = "turbine-ed25519-observer"
+            )) {
             canonical
         } else {
             legacy
@@ -701,11 +863,12 @@ mod tests {
             .unwrap();
         genesis.add_account(canonical, active.clone());
         let bank = Bank::new(&genesis);
-        let enabled = cfg!(any(
-            feature = "ed25519-observer",
-            feature = "ed25519-only-observer",
-            feature = "turbine-ed25519-observer"
-        ));
+        let enabled = MAINNET_FEATURE_ACCOUNTS
+            || cfg!(any(
+                feature = "ed25519-observer",
+                feature = "ed25519-only-observer",
+                feature = "turbine-ed25519-observer"
+            ));
         let legacy = ed25519_program_enabled::id();
         assert!(bank.feature_set.is_active(&remove_native_loader::id()));
         assert_eq!(bank.feature_set.is_active(&legacy), enabled);
@@ -845,11 +1008,12 @@ mod tests {
 
         let slot = genesis.epoch_schedule.get_first_slot_in_epoch(1) + 1;
         let child = Bank::new_from_parent(&parent, &Pubkey::default(), slot);
-        let enabled = cfg!(any(
-            feature = "return-data-observer",
-            feature = "turbine-return-data-observer",
-            feature = "turbine-ed25519-observer"
-        ));
+        let enabled = MAINNET_FEATURE_ACCOUNTS
+            || cfg!(any(
+                feature = "return-data-observer",
+                feature = "turbine-return-data-observer",
+                feature = "turbine-ed25519-observer"
+            ));
         let activation = if enabled { Some(slot) } else { None };
         assert_eq!(child.feature_set.activated_slot(&legacy), activation);
         assert!(!child.feature_set.is_active(&canonical));

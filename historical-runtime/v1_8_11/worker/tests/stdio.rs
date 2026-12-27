@@ -73,6 +73,11 @@ fn worker_remains_alive_across_framed_requests() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(any(
+    feature = "passive-loader-observer",
+    feature = "turbine-only-observer",
+    feature = "epoch271-boundary-trace"
+))]
 #[test]
 fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Result<()> {
     let packet = probe("--probe-worker-trace-v1")?;
@@ -82,6 +87,11 @@ fn probe_requires_an_exact_invocation_and_emits_one_private_datagram() -> io::Re
     Ok(())
 }
 
+#[cfg(any(
+    feature = "passive-loader-observer",
+    feature = "turbine-only-observer",
+    feature = "epoch271-boundary-trace"
+))]
 #[test]
 fn elf_probe_keeps_dump_positions_separate_from_execution_pc() -> io::Result<()> {
     let packet = probe("--probe-worker-elf-v1")?;
@@ -174,7 +184,10 @@ fn loader_probe_sends_one_validation_failure_without_a_vm() -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(feature = "passive-loader-observer"))]
+#[cfg(all(
+    not(feature = "passive-loader-observer"),
+    any(feature = "turbine-only-observer", feature = "epoch271-boundary-trace")
+))]
 #[test]
 fn turbine_probe_reuses_the_freeze_packet() -> io::Result<()> {
     let packet = probe("--probe-worker-turbine-v1")?;
@@ -217,7 +230,10 @@ fn probe_command(flag: &str) -> io::Result<(Command, UnixDatagram, UnixDatagram)
 fn rejected_probe(flag: &str, falls_through_to_stdin: bool) -> io::Result<()> {
     let (mut cmd, _tx, rx) = probe_command(flag)?;
     let result = cmd.output()?;
-    assert_eq!(result.status.success(), falls_through_to_stdin);
+    assert_eq!(
+        result.status.code(),
+        Some(if falls_through_to_stdin { 0 } else { 1 })
+    );
     assert!(result.stdout.is_empty() && result.stderr.is_empty());
     assert_eq!(
         rx.recv(&mut [0; 4097]).unwrap_err().kind(),
@@ -226,6 +242,11 @@ fn rejected_probe(flag: &str, falls_through_to_stdin: bool) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(any(
+    feature = "passive-loader-observer",
+    feature = "turbine-only-observer",
+    feature = "epoch271-boundary-trace"
+))]
 fn probe(flag: &str) -> io::Result<serde_json::Value> {
     let (mut cmd, _tx, rx) = probe_command(flag)?;
     let result = cmd.output()?;
@@ -249,4 +270,60 @@ fn probe(flag: &str) -> io::Result<serde_json::Value> {
         io::ErrorKind::WouldBlock
     );
     Ok(packet)
+}
+
+#[test]
+fn mainnet_probe_identifies_only_the_ordinary_worker() -> io::Result<()> {
+    let name = "--probe-worker-mainnet-features-v1";
+    if cfg!(any(
+        feature = "poh-force-soft",
+        any(
+            feature = "passive-loader-observer",
+            feature = "turbine-only-observer",
+            feature = "epoch271-boundary-trace"
+        )
+    )) {
+        return rejected_probe(name, false);
+    }
+    let (mut cmd, _tx, rx) = probe_command(name)?;
+    let result = cmd.output()?;
+    assert!(result.status.success() && result.stderr.is_empty());
+    assert_eq!(
+        result.stdout,
+        b"solana-v1.8.11 mainnet-feature-accounts-v1\n"
+    );
+    let extra = cmd.arg("extra-argument").output()?;
+    assert_eq!(extra.status.code(), Some(1));
+    assert!(extra.stdout.is_empty() && extra.stderr.is_empty());
+    assert_eq!(
+        rx.recv(&mut [0; 4097]).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[cfg(not(any(
+    feature = "passive-loader-observer",
+    feature = "turbine-only-observer",
+    feature = "epoch271-boundary-trace"
+)))]
+#[test]
+fn ordinary_worker_rejects_every_diagnostic_probe() -> io::Result<()> {
+    for mode in &[
+        "trace",
+        "elf",
+        "boundary",
+        "freeze",
+        "turbine",
+        "loader",
+        "turbine-loader",
+        "turbine-return-data",
+        "turbine-ed25519",
+        "return-data",
+        "ed25519",
+        "ed25519-only",
+    ] {
+        rejected_probe(&format!("--probe-worker-{}-v1", mode), false)?;
+    }
+    Ok(())
 }

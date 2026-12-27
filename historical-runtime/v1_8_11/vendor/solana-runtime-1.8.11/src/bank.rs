@@ -163,6 +163,15 @@ mod mainnet_sol_log_data_feature {
 
 // Guard the Bank itself, including features unified through another dependency.
 #[cfg(all(
+    feature = "turbine-only-observer",
+    any(
+        feature = "passive-loader-observer",
+        feature = "epoch271-boundary-trace"
+    )
+))]
+compile_error!("turbine-only-observer requires a separate diagnostic build");
+
+#[cfg(all(
     feature = "turbine-loader-observer",
     any(feature = "return-data-observer", feature = "ed25519-observer")
 ))]
@@ -209,20 +218,30 @@ pub const TURBINE_RETURN_DATA_OBSERVER: bool = cfg!(feature = "turbine-return-da
 pub const TURBINE_ED25519_OBSERVER: bool = cfg!(feature = "turbine-ed25519-observer");
 pub const ED25519_ONLY_OBSERVER: bool = cfg!(feature = "ed25519-only-observer");
 
-#[cfg(any(
-    feature = "return-data-observer",
-    feature = "turbine-return-data-observer",
-    feature = "turbine-ed25519-observer"
-))]
+// An ordinary worker resolves both addresses. Keep the original account
+// selection for each isolated comparison, including its negative controls.
+pub const MAINNET_FEATURE_ACCOUNTS: bool = !cfg!(any(
+    feature = "passive-loader-observer",
+    feature = "turbine-only-observer",
+    feature = "epoch271-boundary-trace"
+));
+const MAINNET_RETURN_DATA: bool = MAINNET_FEATURE_ACCOUNTS
+    || cfg!(any(
+        feature = "return-data-observer",
+        feature = "turbine-return-data-observer",
+        feature = "turbine-ed25519-observer"
+    ));
+const MAINNET_ED25519: bool = MAINNET_FEATURE_ACCOUNTS
+    || cfg!(any(
+        feature = "ed25519-observer",
+        feature = "ed25519-only-observer",
+        feature = "turbine-ed25519-observer"
+    ));
+
 mod mainnet_return_data_feature {
     solana_sdk::declare_id!("DwScAzPUjuv65TMbDnFY7AgwmotzWy3xpEJMXM3hZFaB");
 }
 
-#[cfg(any(
-    feature = "ed25519-observer",
-    feature = "ed25519-only-observer",
-    feature = "turbine-ed25519-observer"
-))]
 mod mainnet_ed25519_feature {
     // ed25519_program_enabled in agave-feature-set 3.1.12.
     solana_sdk::declare_id!("6ppMXNYLhVd7GcsZ5uV11wQEW7spppiMVfqQv5SXhDpX");
@@ -235,20 +254,10 @@ pub fn feature_account_id(cluster: Option<ClusterType>, feature_id: &Pubkey) -> 
         if *feature_id == feature_set::sol_log_data_syscall_enabled::id() {
             return mainnet_sol_log_data_feature::id();
         }
-        #[cfg(any(
-            feature = "return-data-observer",
-            feature = "turbine-return-data-observer",
-            feature = "turbine-ed25519-observer"
-        ))]
-        if *feature_id == feature_set::return_data_syscall_enabled::id() {
+        if MAINNET_RETURN_DATA && *feature_id == feature_set::return_data_syscall_enabled::id() {
             return mainnet_return_data_feature::id();
         }
-        #[cfg(any(
-            feature = "ed25519-observer",
-            feature = "ed25519-only-observer",
-            feature = "turbine-ed25519-observer"
-        ))]
-        if *feature_id == feature_set::ed25519_program_enabled::id() {
+        if MAINNET_ED25519 && *feature_id == feature_set::ed25519_program_enabled::id() {
             return mainnet_ed25519_feature::id();
         }
     }
