@@ -1,6 +1,7 @@
 //! The controller owns the ticket. One isolated Codex thread per epoch
 //! continues across attempts. It can request a handback, never run it.
 mod comparison;
+mod escalation;
 mod pace;
 use super::*;
 use crate::{engine, repair, storage};
@@ -27,6 +28,8 @@ struct Session {
     decisions: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pace: Option<pace::Pace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    escalation: Option<escalation::Escalation>,
     // Scheduling only. A release for a different ticket must not wake this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worker_notice: Option<String>,
@@ -291,6 +294,8 @@ pub(crate) fn label(c: &Connection, id: &str) -> Result<Option<DisplayStatus>> {
     Ok(get::<DisplayStatus>(c, &key(id))?.map(|r| DisplayStatus {
         activity: if r.status == WAITING_FOR_EVIDENCE {
             Some("Waiting for new evidence".into())
+        } else if r.status == "merged, awaiting release" {
+            Some("Review release qualification".into())
         } else {
             r.activity.as_deref().and_then(goal::activity_text)
         },
@@ -321,7 +326,8 @@ pub(super) fn explain(db: &State, n: u64) -> Result<Option<V>> {
         .filter(|r| r.status == INTERVENTION)
         .and_then(|_| goal::resume_command(&db.dir, n));
     Ok(Some(
-        json!({"ticket":id,"session":session,"conversation":history,"operator_resume":resume}),
+        json!({"ticket":id,"session":session,"conversation":history,"operator_resume":resume,
+               "escalation":session.as_ref().and_then(Session::escalation_reason)}),
     ))
 }
 
@@ -570,7 +576,7 @@ struct Job {
     handle: JoinHandle<AgentResult>,
 }
 enum Response {
-    Chat(Box<Reply>),
+    Chat(Box<Reply>, Option<V>),
     Merge(Box<Review>),
 }
 type AgentResult = std::result::Result<Response, Failure>;
@@ -623,8 +629,19 @@ impl Queue {
                                 review.advance(cfg, n, rows, &cancel, &activity),
                             )));
                         }
+                        let mut prompt = prompt;
+                        let opinion = escalation::consult(&mut prompt, focus, |other, request| {
+                            activity.report("Checking an independent diagnosis");
+                            let result =
+                                goal::opinion::run(cfg.clone(), n, other, request, &cancel);
+                            activity.report("Reviewing repair evidence");
+                            result
+                        });
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(Failure::Cancelled);
+                        }
                         goal::run(cfg, n, focus, prompt, cancel, activity)
-                            .map(|r| Response::Chat(Box::new(r)))
+                            .map(|r| Response::Chat(Box::new(r), opinion))
                     })
             },
         )
@@ -929,6 +946,12 @@ impl Queue {
                 s.worker_notice = Some(worker.to_owned());
             }
             let prompt = db.transaction(|c| {
+                if !merging && can_hand_back {
+                    s.reserve_opinion(id, n, revision, &mut request)?;
+                }
+                if let Some(review) = request.get("second_opinion") {
+                    event(c, Some(n), "lane_opinion_reserved", review)?;
+                }
                 chat::seed(c, n)?;
                 let earlier = chat::recent(c, n)?;
                 let entry = chat::append(c, n, request.clone())?;
@@ -1044,7 +1067,7 @@ fn finish(
         if current {
             // A disposition can supersede a final, not-yet-polled update.
             let update = match &reply {
-                Ok(Response::Chat(answer)) => answer.decision.activity.clone().or(activity),
+                Ok(Response::Chat(answer, _)) => answer.decision.activity.clone().or(activity),
                 _ => activity,
             };
             if let Some(update) = update {
@@ -1076,7 +1099,20 @@ fn finish(
             s.review = Some((**review).clone());
             message["role"] = json!("controller");
             message["pull_request"] = status;
-        } else if let Ok(Response::Chat(answer)) = &reply {
+        } else if let Ok(Response::Chat(answer, opinion)) = &reply {
+            let revision = runtime.map(|(r, a)| (a.revision.as_str(), r.ownership.sha256.as_str()));
+            s.count_block(id, revision, request, current && can_hand_back, answer)?;
+            if let Some(review) = request.get("second_opinion") {
+                message["independent_advice"] = json!(opinion);
+                event(
+                    c,
+                    Some(n),
+                    "lane_opinion_returned",
+                    &json!({
+                        "scope":review["scope"],"available":opinion.is_some(),"current":current
+                    }),
+                )?;
+            }
             message["reply"] = json!(answer);
             s.record_review(current, answer, now());
             let source = s.focus;
@@ -1168,6 +1204,14 @@ fn finish(
         }
         if unchanged && s.status != "returned for retry" {
             s.intervention(db, n)?;
+        }
+        if let Some(reason) = s.escalation_event() {
+            event(
+                c,
+                Some(n),
+                "lane_escalated",
+                &json!({"reason":reason,"turn":s.turns}),
+            )?;
         }
         message["coordinator"] = json!(s.status);
         chat::append_response(c, n, message)?;
@@ -1326,7 +1370,9 @@ mod tests {
                 comments: vec![],
                 goal_status: status.into(),
             };
-            Ok(thread::spawn(move || Ok(Response::Chat(Box::new(reply)))))
+            Ok(thread::spawn(move || {
+                Ok(Response::Chat(Box::new(reply), None))
+            }))
         })?;
         assert_eq!(queue.len(), 1);
         while !queue.jobs.values().next().unwrap().handle.is_finished() {
@@ -1776,7 +1822,7 @@ mod tests {
 
     #[test]
     fn merged_proof_survives_offline_release_wait() -> Result<()> {
-        let (_root, db, _, id) = review_fixture(None)?;
+        let (_root, db, n, id) = review_fixture(None)?;
         let mut q = Queue::default();
         enqueue(&db, &mut q, Outcome::RequestMoreTime)?;
         collect(&db, &mut q)?;
@@ -1795,6 +1841,13 @@ mod tests {
         assert_eq!(saved.turns, s.turns);
         assert!(saved.due > now());
         assert_eq!(saved.status, "merged, awaiting release");
+        let report = explain(&db, n)?.unwrap();
+        assert_eq!(report["escalation"], "qualify_release");
+        assert!(report["operator_resume"].is_null());
+        assert_eq!(
+            label(&db.conn, &id)?.unwrap().activity.as_deref(),
+            Some("Review release qualification")
+        );
         Ok(())
     }
 

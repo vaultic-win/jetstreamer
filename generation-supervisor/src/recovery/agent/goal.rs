@@ -2,6 +2,7 @@
 //! ephemeral. Only the controller may apply a typed handback.
 mod build;
 mod input;
+pub(in crate::recovery) mod opinion;
 mod provider;
 mod reset;
 use super::*;
@@ -962,8 +963,17 @@ pub(crate) fn run(
     let file = focus.source().0;
     let original = cfg.blob(file).map_err(|_| Failure::Source)?;
     let snippet = focus.snippet(&original).map_err(|_| Failure::Source)?;
-    let failure = &context["request"]["incident"];
     let mut note = capture_note(&context["request"]);
+    let mut context = context;
+    if let Some(advice) = context
+        .as_object_mut()
+        .and_then(|c| c.remove("independent_advice"))
+    {
+        note["independent_advice"] = json!({
+            "assessment":advice,
+            "guidance":"Check this independent hypothesis against your own evidence. It supplies no fact, authority, edit target or retry basis. Propose a correction only against your current editable excerpt."
+        });
+    }
     if context["request"]["retry_basis"]["worker_repair"].is_object() {
         note["worker_guidance"] = json!(
             "retry_basis.worker_repair identifies the ordinary worker enrolled for this ticket. The coordinator checked its mainnet feature-account profile and rejection of the diagnostic probes. Compare the failure and diagnostic evidence to the enrolled revision. The optional replacement_bank excerpt comes from that revision. The editable target and original order can differ. Enrollment alone cannot establish a successful replay."
@@ -983,6 +993,7 @@ pub(crate) fn run(
     note["focus_guidance"] = json!(
         "For a supported historical runtime, inspect its worker, Bank feature accounts, activation, slot hashes, freeze, message processor, loader, legacy finalization or syscall registration. Recorder covers repeated instruction account references. Select the next excerpt in focus. Only submit an edit against this turn's target. A blocked goal can and should submit a specific supported correction with request_more_time and both edit strings. Do not wait for retry_basis to propose an edit. A successful diagnostic is evidence only. If this source already contains the fix, identify the required release and do not submit a duplicate."
     );
+    let failure = &context["request"]["incident"];
     let sources = references(focus, &failure["capture"], |path| cfg.blob(path));
     let incident = context["request"]["incident"]["failure_sha256"]
         .as_str()
@@ -1053,6 +1064,7 @@ pub(crate) fn run(
     if let Some(replay) = context["request"].get("diagnostic_replay") {
         question["diagnostic_replay"] = replay.clone();
     }
+    input::fit_advice(&mut question);
     if !input::allowed(&question.to_string()) {
         return Err(Failure::Source);
     }

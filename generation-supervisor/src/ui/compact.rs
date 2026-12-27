@@ -390,6 +390,19 @@ pub(super) fn queue_heading(width: usize) -> String {
     )
 }
 
+fn awaiting_release(ticket: &Repair) -> bool {
+    // The status can be followed by the original replay failure. An activity
+    // message alone cannot establish a merge.
+    ticket.pending == 1
+        && !ticket.running
+        && !ticket.reviewing
+        && ticket
+            .replay_exit
+            .as_deref()
+            .and_then(|s| s.split(" · ").next())
+            == Some("Agent merged, awaiting release")
+}
+
 impl View {
     fn lane_state(&self, e: &Epoch) -> LaneState {
         if admitted(e) {
@@ -634,6 +647,8 @@ impl View {
                     .is_some_and(|r| r.state() == WorkState::Running)
             {
                 "review in progress"
+            } else if ticket.is_some_and(awaiting_release) {
+                "awaiting release qualification"
             } else if e.phase == Phase::Attention {
                 "needs attention"
             } else if e.phase == Phase::ValidateFix {
@@ -1246,7 +1261,16 @@ impl View {
         if t.running {
             return Some("Repair in progress".into());
         }
-        (t.due > self.at).then(|| format!("Recheck in {}", duration(t.due - self.at)))
+        let recheck =
+            (t.due > self.at).then(|| format!("Recheck in {}", duration(t.due - self.at)));
+        if awaiting_release(t) {
+            let mut step = format!("Review release · diagnose --epoch {}", e.epoch);
+            if let Some(timer) = recheck {
+                step.push_str(&format!(" · {timer}"));
+            }
+            return Some(step);
+        }
+        recheck
     }
 
     fn next_step(&self, e: &Epoch) -> String {
@@ -2452,6 +2476,71 @@ mod metric_tests {
             },
         );
         Ok(v)
+    }
+
+    #[test]
+    fn merged_repair_points_to_release_review_and_keeps_polling() -> Result<()> {
+        let update = "Review release qualification";
+        let mut v = marked_diagnostic(update)?;
+        v.epochs[0].owner = None;
+        v.epochs[0].operation = None;
+        let t = v.repairs.get_mut(&289).unwrap();
+        t.mark = None;
+        t.due = v.at + 300;
+        t.replay_exit = Some("Agent merged, awaiting release · Generate · exit 1".into());
+        for width in [60, 100, 210] {
+            for list in [v.lanes(width), v.repair_list(width)] {
+                let item = &list.items[0];
+                let detail = item.detail.join(" ");
+                assert!(detail.contains("Next   Review release · diagnose --epoch 289"));
+                assert!(detail.contains("Recheck in") && !detail.contains("--resume-command"));
+                let row = &item.rows[0];
+                assert!(row.chars().count() <= width);
+                if width == 210 {
+                    assert!(
+                        row.contains("diagnose --epoch 289") && row.contains(update),
+                        "{row}"
+                    );
+                }
+            }
+        }
+        let t = v.repairs.get_mut(&289).unwrap();
+        t.replay_exit = Some("Agent merged, awaiting release".into());
+        t.due = v.at;
+        assert_eq!(
+            v.ticket_step(&v.epochs[0]).as_deref(),
+            Some("Review release · diagnose --epoch 289")
+        );
+        v.failures.insert(289, "status update rejected".into());
+        assert!(v.next_step(&v.epochs[0]).starts_with("Resolve status"));
+        Ok(())
+    }
+
+    #[test]
+    fn release_review_requires_one_idle_ticket_with_exact_status() -> Result<()> {
+        let mut v = marked_diagnostic("Review release qualification")?;
+        let t = v.repairs.get_mut(&289).unwrap();
+        for label in [
+            "Agent continuing",
+            "Agent merged, awaiting release review",
+            "Generate · Agent merged, awaiting release",
+        ] {
+            t.replay_exit = Some(label.into());
+            assert!(!awaiting_release(t));
+        }
+        t.replay_exit = Some("Agent merged, awaiting release".into());
+        for (pending, running, reviewing) in [
+            (0, false, false),
+            (2, false, false),
+            (1, true, false),
+            (1, false, true),
+        ] {
+            t.pending = pending;
+            t.running = running;
+            t.reviewing = reviewing;
+            assert!(!awaiting_release(t));
+        }
+        Ok(())
     }
 
     #[test]

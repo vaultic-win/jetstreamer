@@ -123,14 +123,7 @@ impl Session {
 
     pub(super) fn record_review(&mut self, current: bool, reply: &Reply, at: i64) {
         let Some(pace) = &mut self.pace else { return };
-        if !current
-            || reply.goal_status != "blocked"
-            || reply.decision.outcome != Outcome::RequestMoreTime
-            || reply.check != "analysis"
-            || reply.candidate_sha256.is_some()
-            || !reply.decision.advice.original.is_empty()
-            || !reply.decision.advice.replacement.is_empty()
-        {
+        if !current || !reply.blocked_analysis() {
             self.pace = None;
             return;
         }

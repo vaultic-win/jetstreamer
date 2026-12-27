@@ -6,6 +6,18 @@ pub(super) fn allowed(text: &str) -> bool {
     text.len() <= 240 * 1024 && safe(text)
 }
 
+// The optional consultation must never displace the primary evidence.
+pub(super) fn fit_advice(prompt: &mut Value) {
+    if prompt["replay_evidence"]
+        .get("independent_advice")
+        .is_some()
+        && !allowed(&prompt.to_string())
+        && let Some(note) = prompt["replay_evidence"].as_object_mut()
+    {
+        note.remove("independent_advice");
+    }
+}
+
 pub(super) struct Injection {
     pub text: String,
     path: PathBuf,
@@ -68,9 +80,17 @@ impl Injection {
         let entry = prompt["evidence"]["entry"].take();
         let path = marker(home, id, entry.as_str().context("missing chat entry")?);
         let previous = trim_history(home, id, &mut prompt["evidence"]["history"])?;
-        // Budget optional source against the actual outgoing history, then
-        // fingerprint the selected excerpts so a retry cannot omit new ones.
+        // Select source against the actual outgoing history first. Optional
+        // advice must never crowd out the evidence needed to check it.
+        let advice = prompt
+            .get_mut("replay_evidence")
+            .and_then(Value::as_object_mut)
+            .and_then(|note| note.remove("independent_advice"));
         supplement(&mut prompt);
+        if let Some(advice) = advice {
+            prompt["replay_evidence"]["independent_advice"] = advice;
+            fit_advice(&mut prompt);
+        }
         // Bind source and evidence, excluding display-only activity,
         // the launch counter and the previous scheduler status.
         let history = prompt["evidence"]["history"].take();
@@ -140,6 +160,37 @@ mod tests {
                 {"digest":"failure","body":{"message":{"role":"agent","coordinator":"resuming provider"}}}
             ]),
         )
+    }
+
+    #[test]
+    fn review_cannot_displace_source_or_sanitize_unsafe_primary_evidence() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut p = prompt("first", 1, json!([]));
+        p["replay_evidence"] =
+            json!({"fact":"checked", "independent_advice":{"summary":"x".repeat(600)}});
+        let original = p.clone();
+        fit_advice(&mut p);
+        assert_eq!(p, original);
+        let inject = |p| {
+            Injection::new(home.path(), Uuid::new_v4(), "goal", &Value::Null, p, |q| {
+                assert!(q["replay_evidence"].get("independent_advice").is_none());
+                q["read_only_references"]["replacement_bank"] = json!("");
+                let remaining = 240 * 1024 - q.to_string().len();
+                q["read_only_references"]["replacement_bank"] = json!("b".repeat(remaining));
+            })
+        };
+        let sent: Value = serde_json::from_str(&inject(p.clone())?.text)?;
+        assert_eq!(sent["replay_evidence"], json!({"fact":"checked"}));
+        assert!(
+            sent["read_only_references"]["replacement_bank"]
+                .as_str()
+                .unwrap()
+                .len()
+                > 200 * 1024
+        );
+        p["evidence"]["request"]["details"] = json!("authorization: denied");
+        assert!(inject(p).is_err());
+        Ok(())
     }
 
     #[test]
