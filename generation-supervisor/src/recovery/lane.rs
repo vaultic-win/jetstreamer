@@ -46,6 +46,7 @@ struct Session {
     status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activity: Option<String>,
+    #[serde(flatten, with = "goal::stored")]
     focus: Focus,
     due: i64,
     generation: Option<i64>,
@@ -274,6 +275,7 @@ impl Session {
     }
 }
 
+#[derive(Deserialize)]
 pub(crate) struct DisplayStatus {
     pub status: String,
     pub turns: usize,
@@ -282,16 +284,14 @@ pub(crate) struct DisplayStatus {
     pub activity: Option<String>,
 }
 pub(crate) fn label(c: &Connection, id: &str) -> Result<Option<DisplayStatus>> {
-    Ok(get::<Session>(c, &key(id))?.map(|r| DisplayStatus {
+    // New repair targets and review details should not require viewer changes.
+    Ok(get::<DisplayStatus>(c, &key(id))?.map(|r| DisplayStatus {
         activity: if r.status == WAITING_FOR_EVIDENCE {
             Some("Waiting for new evidence".into())
         } else {
             r.activity.as_deref().and_then(goal::activity_text)
         },
-        status: r.status,
-        turns: r.turns as usize,
-        generation: r.generation,
-        due: r.due,
+        ..r
     }))
 }
 

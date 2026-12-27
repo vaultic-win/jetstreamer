@@ -78,6 +78,10 @@ targets! {
 }
 
 impl Focus {
+    pub(in crate::recovery) fn replay_target(self) -> bool {
+        self.scope() != Scope::Common
+    }
+
     pub(in crate::recovery) fn for_epoch(self, epoch: u64) -> bool {
         let runtime = crate::replay::runtime(epoch).ok();
         match self.scope() {
@@ -198,6 +202,44 @@ impl Focus {
             return None;
         };
         preferred.available(n, request).then_some(preferred)
+    }
+}
+
+// Already-running viewers deserialize the full session (including reviews)
+// with just the six original focus names. Keep the broad replay category in
+// that field and store its exact target separately. Model inputs and recorded
+// replies always use the exact enum. Review also verifies both source hashes.
+pub(in crate::recovery) mod stored {
+    use super::Focus;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    #[derive(Serialize, Deserialize)]
+    struct Target {
+        focus: Focus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replay_target: Option<Focus>,
+    }
+
+    pub fn serialize<S: Serializer>(focus: &Focus, s: S) -> Result<S::Ok, S::Error> {
+        let replay_target = focus.replay_target().then_some(*focus);
+        Target {
+            focus: if replay_target.is_some() {
+                Focus::Replay
+            } else {
+                *focus
+            },
+            replay_target,
+        }
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Focus, D::Error> {
+        let target = Target::deserialize(d)?;
+        match (target.focus, target.replay_target) {
+            (Focus::Replay, Some(f)) if f.replay_target() => Ok(f),
+            (f, None) if !f.replay_target() => Ok(f),
+            _ => Err(D::Error::custom("inconsistent stored replay target")),
+        }
     }
 }
 
@@ -346,7 +388,11 @@ mod tests {
             candidate_sha256: Some(sha(candidate)),
             goal_status: "blocked".into(),
         };
-        assert!(review::Review::new(focus, &reply).is_some());
+        let review = review::Review::new(focus, &reply).unwrap();
+        let value = serde_json::to_value(&review)?;
+        assert_eq!(value["focus"], "replay");
+        assert_eq!(value["replay_target"], json!(focus));
+        assert!(serde_json::from_value::<review::Review>(value)?.repairs_worker());
         assert!(review::Review::new(Loader16, &reply).is_none());
         answer["focus"] = json!(Worker16);
         assert!(disposition(&answer.to_string(), &question).is_err());

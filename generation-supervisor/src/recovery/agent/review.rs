@@ -5,6 +5,7 @@ use super::{goal::*, *};
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Review {
     base: String,
+    #[serde(flatten, with = "goal::stored")]
     focus: Focus,
     advice: Advice,
     original: String,

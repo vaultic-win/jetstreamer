@@ -8,7 +8,16 @@ pub(super) struct Pace {
     recheck: i64,
     blocked: u32,
     visited: Vec<Focus>,
+    // Older monitors also decode the visited list as the original enum.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    visited_replay_targets: Vec<Focus>,
     until: i64,
+}
+
+impl Pace {
+    fn seen(&self, f: Focus) -> bool {
+        self.visited.contains(&f) || self.visited_replay_targets.contains(&f)
+    }
 }
 
 impl Session {
@@ -18,12 +27,12 @@ impl Session {
         if pace.blocked == 0 {
             return Some(first);
         }
-        if !pace.visited.contains(&self.focus) {
+        if !pace.seen(self.focus) {
             return None;
         }
         std::iter::once(first)
             .chain(first.related().iter().copied())
-            .find(|f| !pace.visited.contains(f) && f.available(n, request))
+            .find(|f| !pace.seen(*f) && f.available(n, request))
     }
     // Use the ordinary review interval to sample the full checked request.
     // Leave its context hash, transcript and authorization inputs untouched.
@@ -61,7 +70,7 @@ impl Session {
             return Ok(false);
         }
         let pace = self.pace.as_ref().unwrap();
-        if self.generation.is_some() || at >= pace.until || !pace.visited.contains(&self.focus) {
+        if self.generation.is_some() || at >= pace.until || !pace.seen(self.focus) {
             return Ok(false);
         }
         self.status = WAITING_FOR_EVIDENCE.into();
@@ -98,8 +107,12 @@ impl Session {
             self.pace = None;
             return;
         }
-        if !pace.visited.contains(&self.focus) {
-            pace.visited.push(self.focus);
+        if !pace.seen(self.focus) {
+            if self.focus.replay_target() {
+                pace.visited_replay_targets.push(self.focus);
+            } else {
+                pace.visited.push(self.focus);
+            }
         }
         pace.blocked = pace.blocked.saturating_add(1);
         // Allow the initial investigation and every new source focus. Bound
@@ -115,7 +128,7 @@ impl Session {
     pub(super) fn prior_blocked_review(&self) -> bool {
         self.pace
             .as_ref()
-            .is_some_and(|p| p.blocked > 0 && p.visited.contains(&self.focus))
+            .is_some_and(|p| p.blocked > 0 && p.seen(self.focus))
     }
 }
 
@@ -159,6 +172,50 @@ mod tests {
     }
 
     const REV: Option<(&str, &str)> = Some(("agent", "release"));
+
+    #[test]
+    fn older_viewers_keep_reading_all_new_session_targets() -> Result<()> {
+        let mut s = Session {
+            pace: Some(Pace::default()),
+            ..Default::default()
+        };
+        for &f in Focus::ALL {
+            s.focus = f;
+            s.record_review(true, &blocked(), 100);
+            let value = serde_json::to_value(&s)?;
+            let common = json!([
+                "replay", "exchange", "response", "reader", "delivery", "guard"
+            ]);
+            let readable = |v: &V| common.as_array().unwrap().contains(v);
+            assert!(readable(&value["focus"]));
+            assert!(
+                value["pace"]["visited"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(readable)
+            );
+            if f.replay_target() {
+                assert_eq!(value["focus"], "replay");
+                assert_eq!(value["replay_target"], json!(f));
+                let mut wrong = value.clone();
+                wrong["focus"] = json!("guard");
+                assert!(serde_json::from_value::<Session>(wrong).is_err());
+            } else {
+                assert!(value.get("replay_target").is_none());
+            }
+            let raw = serde_json::to_string(&value)?;
+            s = serde_json::from_str(&raw)?;
+            assert_eq!(s.focus, f);
+            assert!(s.pace.as_ref().unwrap().seen(f));
+            assert_eq!(
+                serde_json::from_str::<DisplayStatus>(&raw)?.turns,
+                s.turns as usize
+            );
+        }
+        assert!(Focus::ALL.iter().all(|f| s.pace.as_ref().unwrap().seen(*f)));
+        Ok(())
+    }
 
     #[test]
     fn repeated_blocked_turns_get_related_source_then_keep_their_backoff() -> Result<()> {

@@ -36,6 +36,7 @@ pub(crate) enum Outcome {
 
 mod focus;
 pub(crate) use focus::Focus;
+pub(in crate::recovery) use focus::stored;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
