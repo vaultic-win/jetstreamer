@@ -15,6 +15,8 @@ pub(super) struct Cache<'a> {
     archive: String,
     slot: u64,
     hashes: String,
+    scope: String,
+    receipts: String,
 }
 
 fn decimal(s: &str) -> bool {
@@ -31,7 +33,7 @@ fn appendvec(name: &str, last_slot: u64) -> bool {
 }
 
 impl<'a> Cache<'a> {
-    pub(super) fn from_order(order: &'a Order, end: i64) -> Result<Self> {
+    pub(super) fn from_order(order: &'a Order, end: i64, output: &Identity) -> Result<Self> {
         let plan = &order.plan;
         ensure!(
             matches!(order.action, Action::Replay)
@@ -47,7 +49,10 @@ impl<'a> Cache<'a> {
             .and_then(|n| n.to_str())
             .context("missing Agave bootstrap name")?
             .to_owned();
+        let (scope, receipts) = destination(order, output)?;
         Ok(Self {
+            scope,
+            receipts,
             order,
             end,
             archive,
@@ -99,6 +104,22 @@ impl<'a> Cache<'a> {
                 && root.gid == unsafe { libc::getegid() },
             "untrusted Agave root"
         );
+        // Failures before private_epoch_scope may have no destination.
+        // After creation, require the complete empty tree and its one lock.
+        let scope = &self.scope;
+        let mut dirs = BTreeSet::from([
+            scope.clone(),
+            format!("{scope}/evidence"),
+            format!("{scope}/evidence/archive-batches"),
+            format!("{scope}/{}", self.receipts),
+            format!("{scope}/locks"),
+            format!("{scope}/work"),
+        ]);
+        let mut lease = Some(format!(
+            "{scope}/locks/epoch-{}.lock",
+            self.order.plan.epoch
+        ));
+        let mut scoped = false;
         let mut hashes = false;
         for item in m.0.iter().skip(1) {
             let path = item.path.as_str();
@@ -106,6 +127,23 @@ impl<'a> Cache<'a> {
                 item.uid == root.uid && item.gid == root.gid,
                 "untrusted Agave cache owner"
             );
+            if path.starts_with("destination-") {
+                scoped = true;
+                if item.directory {
+                    ensure!(
+                        item.mode == 0o700 && dirs.remove(path),
+                        "unexpected Agave destination directory"
+                    );
+                } else {
+                    ensure!(
+                        lease.as_deref() == Some(path) && item.mode == 0o600,
+                        "unexpected Agave destination file"
+                    );
+                    self.control(item, dir, b"")?;
+                    lease = None;
+                }
+                continue;
+            }
             if item.directory {
                 // Only these two directories can inherit the archive's
                 // permissions. The node creates the other dirs privately.
@@ -166,6 +204,10 @@ impl<'a> Cache<'a> {
             };
             ensure!(known, "unrecognized Agave scratch member");
         }
+        ensure!(
+            !scoped || (dirs.is_empty() && lease.is_none()),
+            "incomplete Agave destination"
+        );
         // An empty cache is possible if the child never started.
         ensure!(hashes || m.0.len() == 1, "missing Agave checkpoints");
         Ok(())

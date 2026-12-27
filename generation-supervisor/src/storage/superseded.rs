@@ -55,18 +55,12 @@ fn check_output(m: &Manifest, epoch: u64) -> Result<()> {
     Ok(())
 }
 
-// The production root-cohort path is scoped to the output pathname and
-// its original device/inode. The latter must still come from the durable
-// registration if a previous pass already unlinked the output directory.
-fn check_cache(m: &Manifest, order: &Order, out: &Identity, end: i64) -> Result<()> {
-    let plan = &order.plan;
-    let n = plan.epoch;
-    if crate::replay::modern_epoch(n) {
-        return agave::Cache::from_order(order, end)?.check(m, None);
-    }
+// Both replay paths scope receipts to the original output. A prior cleanup
+// pass may have already unlinked it, so use its durable registration.
+fn destination(order: &Order, out: &Identity) -> Result<(String, String)> {
     let scope = format!(
         "destination-{}",
-        sha(plan.output_dir().as_os_str().as_bytes())
+        sha(order.plan.output_dir().as_os_str().as_bytes())
     );
     let identity = serde_json::to_value(out)?;
     let receipts = format!(
@@ -74,6 +68,16 @@ fn check_cache(m: &Manifest, order: &Order, out: &Identity, end: i64) -> Result<
         identity["dev"].as_u64().context("output device")?,
         identity["inode"].as_u64().context("output inode")?
     );
+    Ok((scope, receipts))
+}
+
+fn check_cache(m: &Manifest, order: &Order, out: &Identity, end: i64) -> Result<()> {
+    let plan = &order.plan;
+    let n = plan.epoch;
+    if crate::replay::modern_epoch(n) {
+        return agave::Cache::from_order(order, end, out)?.check(m, None);
+    }
+    let (scope, receipts) = destination(order, out)?;
     let cohort = format!("work/root-cohort-{n}-{}", plan.through());
     let marker = sha(&serde_json::to_vec_pretty(&json!({
         "end_epoch":plan.through(), "manifest_fingerprint":plan.manifest_fingerprint,
@@ -275,7 +279,7 @@ impl Store<'_> {
                 self.verify_dir(&a)?;
                 if a.phase == Writing {
                     a.manifest = if modern && a.kind == Kind::Cache {
-                        let cache = agave::Cache::from_order(order, end)?;
+                        let cache = agave::Cache::from_order(order, end, &output)?;
                         cache.normalize(self, &mut a, permit, supersession, drain)?;
                         cache.freeze(self, &a)?
                     } else {
@@ -287,7 +291,7 @@ impl Store<'_> {
                 // ordinary sweeper. Recheck the controls against the actual
                 // order lifetime before creating a retirement intent.
                 if modern && a.kind == Kind::Cache && a.phase == Retained {
-                    agave::Cache::from_order(order, end)?
+                    agave::Cache::from_order(order, end, &output)?
                         .check(&a.manifest, Some(&local::open_dir(&parent, &name)?))?;
                 }
             }

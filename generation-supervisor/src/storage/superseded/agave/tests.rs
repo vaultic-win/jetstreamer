@@ -13,6 +13,7 @@ struct Fixture {
     db: Connection,
     id: Uuid,
     order: Order,
+    output: Identity,
     pointer: PathBuf,
     farm: PathBuf,
     unpacked: PathBuf,
@@ -62,7 +63,8 @@ impl Fixture {
             host_ram_floor: None,
             trace_sender: None,
         };
-        let cache = Cache::from_order(&order, now())?;
+        let output = local::identity(&File::open(order.plan.output_dir())?)?;
+        let cache = Cache::from_order(&order, now(), &output)?;
         let slot = cache.slot.to_string();
         let farm = path.join(ACCOUNTS).join("snapshot").join(&slot);
         let extract = path.join(format!("scratch/.snapshot-extract-{}", cache.archive));
@@ -127,6 +129,7 @@ impl Fixture {
             db,
             id,
             order,
+            output,
             pointer,
             farm,
             unpacked,
@@ -146,7 +149,7 @@ fn both_failed_attempts_require_a_fresh_census_then_an_ordinary_manifest() -> Re
         let f = Fixture::new(attempt)?;
         let s = f.store()?;
         let mut a = s.load(f.id)?;
-        let cache = Cache::from_order(&f.order, now())?;
+        let cache = Cache::from_order(&f.order, now(), &f.output)?;
         let path = f.order.plan.cache_path();
         assert_eq!(fs::metadata(f.farm.join("34.5"))?.nlink(), 4 - attempt);
         assert_eq!(
@@ -182,7 +185,7 @@ fn both_failed_attempts_require_a_fresh_census_then_an_ordinary_manifest() -> Re
             b"appendvec"
         );
         a.manifest = cache.freeze(&s, &a)?;
-        check_members(&a, &f.order, a.dir.as_ref().unwrap(), now())?;
+        check_members(&a, &f.order, &f.output, now())?;
         // Even a half-removed attempt must pass the original full inventory.
         a.phase = Removing;
         a.manifest
@@ -191,7 +194,7 @@ fn both_failed_attempts_require_a_fresh_census_then_an_ordinary_manifest() -> Re
             .find(|e| e.path == HASHES)
             .unwrap()
             .hash = sha(b"other");
-        assert!(check_members(&a, &f.order, a.dir.as_ref().unwrap(), now()).is_err());
+        assert!(check_members(&a, &f.order, &f.output, now()).is_err());
         assert!(
             cache
                 .reduce(&s, &mut a, "review", || panic!(), || panic!())
@@ -252,7 +255,7 @@ fn unknown_members_and_foreign_links_block_even_the_first_alias() -> Result<()> 
                 fs::set_permissions(path.join(p), fs::Permissions::from_mode(0o600))?;
             }
         }
-        let cache = Cache::from_order(&f.order, now())?;
+        let cache = Cache::from_order(&f.order, now(), &f.output)?;
         assert!(
             cache
                 .reduce(&s, &mut a, "review", || panic!(), || Ok(()))
@@ -270,7 +273,7 @@ fn unknown_members_and_foreign_links_block_even_the_first_alias() -> Result<()> 
 #[test]
 fn stale_landing_busy_cache_and_revocation_cannot_grant_a_restart() -> Result<()> {
     let f = Fixture::new(2)?;
-    let cache = Cache::from_order(&f.order, now())?;
+    let cache = Cache::from_order(&f.order, now(), &f.output)?;
     let mut s = f.store()?;
     let mut a = s.load(f.id)?;
     let mut foreign = s.load(f.id)?;
@@ -322,9 +325,138 @@ fn stale_landing_busy_cache_and_revocation_cannot_grant_a_restart() -> Result<()
     s.probe = Some(|_| bail!("new consumer"));
     assert!(cache.freeze(&s, &a).is_err());
     s.probe = Some(|_| Ok(()));
-    let stale = Cache::from_order(&f.order, f.order.issued)?;
+    let stale = Cache::from_order(&f.order, f.order.issued, &f.output)?;
     assert!(stale.freeze(&s, &a).is_err());
     fs::write(f.order.plan.cache_path().join("agave-receipt.json"), b"new")?;
     assert!(cache.freeze(&s, &a).is_err());
+    Ok(())
+}
+
+// Mirror private_epoch_scope and cohort_batch_receipt_directory in the node.
+fn create_destination(f: &Fixture) -> Result<(PathBuf, PathBuf, PathBuf)> {
+    let plan = &f.order.plan;
+    let path = plan.output_dir();
+    let m = fs::metadata(&path)?;
+    let scope = plan
+        .cache_path()
+        .join(format!("destination-{}", sha(path.as_os_str().as_bytes())));
+    let batch = scope.join("evidence/archive-batches");
+    let leaf = batch.join(format!("destination-{:016x}-{:016x}", m.dev(), m.ino()));
+    let locks = scope.join("locks");
+    for dir in [
+        &scope,
+        &scope.join("work"),
+        &locks,
+        &scope.join("evidence"),
+        &batch,
+        &leaf,
+    ] {
+        fs::create_dir(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    let lock = locks.join(format!("epoch-{}.lock", plan.epoch));
+    fs::write(&lock, b"")?;
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600))?;
+    Ok((scope, leaf, lock))
+}
+
+#[test]
+fn destination_survives_alias_reduction_and_uses_the_registered_output_on_recovery() -> Result<()> {
+    let f = Fixture::new(2)?;
+    let (_, leaf, lock) = create_destination(&f)?;
+    let store = f.store()?;
+    let mut a = store.load(f.id)?;
+    let out = f.order.plan.output_dir();
+    let original = local::identity(&File::open(&out)?)?;
+    let cache = Cache::from_order(&f.order, now(), &f.output)?;
+    cache.reduce(&store, &mut a, "review", || Ok(()), || Ok(()))?;
+    assert!(leaf.is_dir() && lock.is_file());
+    a.manifest = cache.freeze(&store, &a)?;
+    fs::rename(&out, out.with_file_name("previous-output"))?;
+    a.phase = Removing;
+    check_members(&a, &f.order, &original, now())?;
+    assert!(check_members(&a, &f.order, a.dir.as_ref().unwrap(), now()).is_err());
+    fs::create_dir(&out)?;
+    let replacement = local::identity(&File::open(&out)?)?;
+    assert!(check_members(&a, &f.order, &replacement, now()).is_err());
+    check_members(&a, &f.order, &original, now())?;
+    let lease = a
+        .manifest
+        .0
+        .iter_mut()
+        .find(|entry| entry.path.ends_with(".lock"))
+        .unwrap();
+    lease.hash = sha(b"wrong");
+    assert!(check_members(&a, &f.order, &original, now()).is_err());
+    Ok(())
+}
+
+#[test]
+fn foreign_or_partial_destination_blocks_before_the_first_alias() -> Result<()> {
+    for case in [
+        "pathname",
+        "output",
+        "nested",
+        "receipt",
+        "work",
+        "directory-mode",
+        "lease-mode",
+        "nonempty",
+        "lease-link",
+        "symlink",
+        "epoch",
+        "no-work",
+        "missing-leaf",
+        "missing-lease",
+        "second-lease",
+    ] {
+        let f = Fixture::new(1)?;
+        let store = f.store()?;
+        let mut a = store.load(f.id)?;
+        let (scope, leaf, lock) = create_destination(&f)?;
+        let work = scope.join("work");
+        let foreign = lock.with_file_name(format!("epoch-{}.lock", f.order.plan.epoch + 1));
+        match case {
+            "pathname" => fs::rename(
+                &scope,
+                scope.with_file_name(format!("destination-{}", "a".repeat(64))),
+            )?,
+            "output" => fs::rename(
+                &leaf,
+                leaf.with_file_name("destination-0000000000000000-0000000000000000"),
+            )?,
+            "nested" => fs::create_dir(leaf.join("extra"))?,
+            "receipt" => fs::write(leaf.join("archive-batch.json"), b"{}")?,
+            "work" => fs::write(work.join("payload"), b"work")?,
+            "directory-mode" => fs::set_permissions(&leaf, fs::Permissions::from_mode(0o755))?,
+            "lease-mode" => fs::set_permissions(&lock, fs::Permissions::from_mode(0o644))?,
+            "nonempty" => fs::write(&lock, b"x")?,
+            "lease-link" => fs::hard_link(&lock, f.root.path().join("other"))?,
+            "symlink" => {
+                fs::remove_file(&lock)?;
+                symlink(&work, &lock)?;
+            }
+            "epoch" => fs::rename(&lock, &foreign)?,
+            "no-work" => fs::remove_dir(&work)?,
+            "missing-leaf" => fs::remove_dir(&leaf)?,
+            "missing-lease" => fs::remove_file(&lock)?,
+            "second-lease" => {
+                fs::write(&foreign, b"")?;
+                fs::set_permissions(&foreign, fs::Permissions::from_mode(0o600))?;
+            }
+            _ => unreachable!(),
+        }
+        let cache = Cache::from_order(&f.order, now(), &f.output)?;
+        assert!(
+            cache
+                .reduce(&store, &mut a, "review", || panic!(), || Ok(()))
+                .is_err(),
+            "{case}"
+        );
+        assert!(
+            f.pointer.is_symlink() && f.farm.join("34.5").exists(),
+            "{case}"
+        );
+    }
     Ok(())
 }
