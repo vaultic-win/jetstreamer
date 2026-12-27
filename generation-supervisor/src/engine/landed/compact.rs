@@ -3,6 +3,7 @@
 //! Full receipts are necessary until *after* interrupted physical cleanup can
 //! no longer need them. The cleanup receipt is itself the restartable queue.
 use super::*;
+use rusqlite::OptionalExtension;
 mod metrics;
 mod settings;
 pub use metrics::restore_stats;
@@ -51,6 +52,21 @@ fn decode(c: &Connection, n: u64, proof: &Value) -> Result<Done> {
     Ok(done)
 }
 
+pub(in crate::engine) fn confirmed(c: &Connection, n: u64) -> Result<bool> {
+    let Some(raw) = c
+        .query_row(
+            "SELECT proof FROM landings WHERE epoch=?1 AND json_type(proof,'$.done')='object'",
+            [n],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    else {
+        return Ok(false);
+    };
+    decode(c, n, &serde_json::from_str(&raw)?)?;
+    Ok(true)
+}
+
 pub(in crate::engine) fn matches(
     c: &Connection,
     n: u64,
@@ -93,7 +109,6 @@ pub(in crate::engine) fn earlier_link(
     end: &Value,
     verified: &Value,
 ) -> Result<Option<String>> {
-    use rusqlite::OptionalExtension;
     let right = left + 1;
     let current = sha(verified.to_string());
     if a["done"] == true || b["done"] == true {

@@ -40,6 +40,7 @@ pub(crate) mod proof_dump;
 pub(crate) mod public_playback;
 pub(crate) mod relief;
 mod routes;
+pub(crate) use routes::check_worker_ticket;
 pub(crate) mod sbpf_dump;
 mod sizes;
 mod staged;
@@ -353,6 +354,10 @@ impl Config {
         if let Some(grant) = &r.tip {
             grant.validate(db, &self.assigned)?;
         }
+        ensure!(
+            self.replay.worker_repairs.is_empty() || r.trace_sender.is_some(),
+            "a scoped repair must be pinned in the ownership release"
+        );
         if let Some(sender) = &r.trace_sender {
             ensure!(
                 self.assigned.iter().all(|&n| !replay::modern_epoch(n)),
@@ -391,6 +396,15 @@ impl Config {
                 "turbine Ed25519 observer requires an independent epoch 294 assignment"
             );
             sender.validate(&self.replay)?;
+            for (&n, fix) in &sender.worker_repairs {
+                ensure!(
+                    self.assigned.contains(&n)
+                        && r.exclusive.contains(&n)
+                        && !self.replay.private_tails.contains_key(&n),
+                    "unassigned or shared worker repair"
+                );
+                fix.worker.executable()?;
+            }
             sender.node.executable()?;
             for observer in sender.observers() {
                 observer.worker.executable()?;
@@ -2080,7 +2094,10 @@ fn admit(
                 generation: db.generation,
                 attempt: e.attempt,
                 trace_sender: if matches!(action, Action::Replay) {
-                    release.trace_sender.clone()
+                    release
+                        .trace_sender
+                        .as_ref()
+                        .map(|s| s.for_epoch(replay.epoch))
                 } else {
                     None
                 },

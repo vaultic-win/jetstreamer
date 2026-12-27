@@ -1,7 +1,7 @@
 use super::*;
 use replay::tests::{fixture, login, metadata};
 use tempfile::TempDir;
-mod restored_snapshot;
+pub(super) mod restored_snapshot;
 
 #[test]
 fn busy_reports_get_one_pass_before_the_next_transfer_batch() {

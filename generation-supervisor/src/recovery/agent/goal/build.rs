@@ -550,7 +550,14 @@ pub(super) fn supplement(
     if !follow_up {
         return;
     }
-    if let Some(pair) = comparison(focus, &mut load) {
+    // For edits to the historical runtime include the deployed commit and
+    // error projection, distinct from the editable branch excerpt.
+    let comparison_focus = if focus.worker18() {
+        Focus::Replay
+    } else {
+        focus
+    };
+    if let Some(pair) = comparison(comparison_focus, &mut load) {
         attach(prompt, "comparison", pair);
     }
     if matches!(focus, Focus::Replay | Focus::Exchange)
@@ -558,7 +565,7 @@ pub(super) fn supplement(
     {
         attach(prompt, "batches", parts);
     }
-    if focus == Focus::Response {
+    if matches!(focus, Focus::Response | Focus::Recorder) {
         if let Some(parts) = attribution(&mut load) {
             attach(prompt, "attribution", parts);
         }
@@ -584,7 +591,7 @@ pub(super) fn supplement(
     if show_queue && let Some(parts) = ready_queue(&mut load) {
         attach(prompt, "ready_queue", parts);
     }
-    if matches!(focus, Focus::Replay | Focus::Response)
+    if (matches!(focus, Focus::Replay | Focus::Response) || focus.worker18())
         && prompt["read_only_references"]["ordered_build"]["comparison"].is_object()
         && let Some(mut parts) = instruction_context(&prompt["evidence"]["request"], &mut load)
     {

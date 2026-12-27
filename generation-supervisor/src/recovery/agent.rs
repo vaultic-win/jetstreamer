@@ -276,7 +276,27 @@ fn validate_advice(a: &Advice) -> Result<()> {
 
 // Bounded stdout and duration. Kill only the dedicated process group while
 // the child is still ours, including on parent shutdown.
-fn capture(mut cmd: Command, input: Vec<u8>, seconds: u64, cancel: &AtomicBool) -> Result<Vec<u8>> {
+fn capture(cmd: Command, input: Vec<u8>, seconds: u64, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    capture_bounded(cmd, input, seconds, cancel, 512 * 1024)
+}
+
+// Only checked source files, rustfmt and merge-file can exceed the ordinary
+// subprocess limit. The historical 1.8.11 Bank alone exceeds 512 KiB.
+fn capture_source(
+    cmd: Command,
+    input: Vec<u8>,
+    seconds: u64,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>> {
+    capture_bounded(cmd, input, seconds, cancel, 1 << 20)
+}
+fn capture_bounded(
+    mut cmd: Command,
+    input: Vec<u8>,
+    seconds: u64,
+    cancel: &AtomicBool,
+    limit: usize,
+) -> Result<Vec<u8>> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -288,7 +308,7 @@ fn capture(mut cmd: Command, input: Vec<u8>, seconds: u64, cancel: &AtomicBool) 
     let sending = thread::spawn(move || stdin.write_all(&input));
     let receiving = thread::spawn(move || {
         let mut b = vec![];
-        stdout.take(512 * 1024 + 1).read_to_end(&mut b).map(|_| b)
+        stdout.take(limit as u64 + 1).read_to_end(&mut b).map(|_| b)
     });
     let until = Instant::now() + Duration::from_secs(seconds);
     let ok = loop {
@@ -306,7 +326,7 @@ fn capture(mut cmd: Command, input: Vec<u8>, seconds: u64, cancel: &AtomicBool) 
     };
     sending.join().map_err(|_| anyhow::anyhow!("send"))??;
     let b = receiving.join().map_err(|_| anyhow::anyhow!("receive"))??;
-    ensure!(ok && b.len() <= 512 * 1024, "bounded subprocess failed");
+    ensure!(ok && b.len() <= limit, "bounded subprocess failed");
     Ok(b)
 }
 
@@ -322,7 +342,12 @@ fn check(edit: &Advice, src: &str, snippet: &str) -> Result<Option<String>> {
             && src.match_indices(&edit.original).count() == 1,
         "ambiguous or foreign source change"
     );
-    Ok(Some(src.replacen(&edit.original, &edit.replacement, 1)))
+    let candidate = src.replacen(&edit.original, &edit.replacement, 1);
+    ensure!(
+        candidate.len() <= 1 << 20,
+        "candidate exceeds the release source limit"
+    );
+    Ok(Some(candidate))
 }
 
 // A proposal persisted by an older controller may have passed a weaker
@@ -364,7 +389,11 @@ fn parse_source(
         let mut c = session::command(&cfg.rustfmt, work);
         c.args([
             "--edition",
-            "2024",
+            if path.starts_with("historical-runtime/") {
+                "2018"
+            } else {
+                "2024"
+            },
             "--config",
             "skip_children=true",
             "--emit",
@@ -372,7 +401,7 @@ fn parse_source(
         ]);
         c
     };
-    capture(cmd, candidate.into_bytes(), 15, cancel)?;
+    capture_source(cmd, candidate.into_bytes(), 15, cancel)?;
     Ok(())
 }
 

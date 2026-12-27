@@ -189,9 +189,25 @@ fn removed(c: &Connection, a: &Artifact) -> Result<()> {
         ("held import removal intent", "held import removal confirmed")
         | ("landed superseded attempt removal intent", "superseded removal confirmed") => {
             let receipt: Value = serde_json::from_str(&proof)?;
+            if prior == "landed superseded attempt removal intent" {
+                let detail: Value = serde_json::from_str(&intent)?;
+                if a.set.is_some() || detail.get("returned_snapshot").is_some() {
+                    ensure!(detail["returned_snapshot"] == superseded::returned_history(c,a)?
+                        && detail["epoch"] == a.epoch && detail["attempt"] == 1
+                        && detail["artifact"]==id && detail["artifacts"][0]==id
+                        && detail["manifest"]==a.manifest.digest()?
+                        && detail["superseded"]==receipt["superseded"]
+                        && detail["landing"]==receipt["landing"]
+                        && c.query_row::<bool,_,_>(
+                            "SELECT EXISTS(SELECT 1 FROM evidence WHERE epoch=? AND kind='superseded_retired' AND data=? AND sha=?)",
+                            params![a.epoch,proof,sha(proof.as_bytes())], |r| r.get(0))?,
+                        "changed superseded return proof");
+                }
+            } else {
+                ensure!(a.set.is_none(), "held import has scratch history");
+            }
             ensure!(
-                a.set.is_none()
-                    && a.kind != Kind::Worktree
+                a.kind != Kind::Worktree
                     && receipt["artifact"] == id
                     && receipt["intent"] == sha(intent.as_bytes())
                     && receipt["before"].as_u64() == a.before
@@ -207,7 +223,7 @@ fn removed(c: &Connection, a: &Artifact) -> Result<()> {
 // A second spill replaces Artifact.set, but the first set's object journal
 // survives. Walk *all* restore receipts and require a matching terminal entry
 // and complete object history for each, including the manifest itself.
-fn cleared_sets(
+pub(super) fn cleared_sets(
     c: &Connection,
     node: &str,
     a: &Artifact,

@@ -10,6 +10,8 @@ use incident::Incident;
 use state::{get, put};
 
 pub(super) mod proof;
+#[cfg(test)]
+mod worker_tests;
 
 pub(crate) const RETRY: &str = "verified_lane_retry";
 
@@ -40,6 +42,10 @@ pub(super) struct Grant {
     // Legacy grants retain their exact wire representation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     operator_review: Option<String>,
+    /// Survives later releases of unrelated diagnostics. While pending, the
+    /// entire dispatch still has to match before every admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_repair_sha256: Option<String>,
     reason: String,
 }
 
@@ -107,6 +113,7 @@ impl Grant {
             stage: stage.into(),
             restart_stage,
             operator_review: None,
+            worker_repair_sha256: None,
             reason: reason.into(),
         })
     }
@@ -158,7 +165,7 @@ fn dispatch_scope(
     // Keep old pending receipts byte-compatible. The sender constrains the
     // approved dispatch, never the correction or its single-use fingerprint.
     let original = match sender {
-        Some(pin) => serde_json::to_vec(&(scope, pin))?,
+        Some(pin) => serde_json::to_vec(&(scope, pin.for_epoch(plan.epoch)))?,
         None => serde_json::to_vec(&scope)?,
     };
     if l.system_scope.is_none()
@@ -181,6 +188,57 @@ fn pending_key(epoch: u64) -> String {
 
 pub(crate) fn pending_retry(c: &Connection, epoch: u64) -> Result<Option<String>> {
     get(c, &pending_key(epoch))
+}
+
+// Once the original incident has a disposition it is no longer the current
+// failed attempt. Match the durable receipt, including the exact worker pin,
+// without requiring an old diagnostic workspace to survive cleanup.
+pub(crate) fn spent_worker(
+    db: &State,
+    cfg: &engine::Config,
+    release: &engine::Release,
+    fix: &replay::WorkerRepair,
+    n: u64,
+) -> Result<bool> {
+    let c = &db.conn;
+    let mut query = c.prepare(
+        "SELECT sha FROM evidence WHERE epoch=?1 AND kind='lane_retry'
+        AND json_extract(data,'$.failure')=?2",
+    )?;
+    let mut rows = query.query(params![n, fix.failure_sha256])?;
+    let Some(row) = rows.next()? else {
+        return Ok(false);
+    };
+    let receipt: String = row.get(0)?;
+    ensure!(rows.next()?.is_none(), "ambiguous worker repair receipt");
+    let proof = evidence(c, n, "lane_retry", &receipt)?;
+    let t = lookup(
+        c,
+        proof["ticket"].as_str().context("missing worker ticket")?,
+    )?;
+    let g: Grant = serde_json::from_value(proof["grant"].clone())?;
+    let sender = release
+        .trace_sender
+        .as_ref()
+        .context("missing repaired sender")?;
+    ensure!(t.epoch==n && t.session==format!("{}:{n}",db.config.id)
+        && engine::diagnostic::closed_ticket_digest(db,n,&t.id)?==fix.ticket_sha256 && t.evidence==fix.failure_sha256
+        && g.matches_phase(&t) && g.restart_stage && g.operator_review.is_none()
+        && proof==json!({"ticket":t.id,"epoch":n,"attempt":t.attempt,"failure":t.evidence,
+                         "grant":g,"generation":g.generation})
+        && get::<String>(c,&g.marker(n))?.as_ref()==Some(&receipt)
+        && sender.worker_repairs.get(&n)==Some(fix)
+        && cfg.replay.worker_repairs.get(&n)==Some(fix)
+        && g.worker_repair_sha256==Some(sha(serde_json::to_vec(fix)?))
+        && digest(&g.dispatch,64)
+        && (pending_retry(c,n)?.as_ref()!=Some(&receipt)
+            || g.dispatch==dispatch_scope(cfg,&cfg.plan(n)?,&release.source_revision,Some(sender))?)
+        && c.query_row::<bool,_,_>(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE epoch=?1 AND kind='lane_retry_verified'
+                AND data=?2) AND EXISTS(SELECT 1 FROM tickets WHERE epoch=?1 AND id=?3 AND result=?4)",
+            params![n,serde_json::to_string(&receipt)?,t.id,serde_json::to_string(&g.outcome(&t))?],|r|r.get(0))?,
+        "unverified worker repair receipt");
+    Ok(true)
 }
 
 // Replay approval covers the fresh attempt from preflight through replay.
@@ -589,6 +647,17 @@ fn checked_grant(
     }
     let p = cfg.plan(epoch)?;
     let old = &case.order.plan;
+    if matches!(case.order.action, Action::Replay)
+        && old.worker != p.worker
+        && let Some(fix) = cfg.replay.worker_repairs.get(&epoch)
+    {
+        if engine::diagnostic::ticket_digest(db, epoch, ticket)? != fix.ticket_sha256
+            || case.ticket.evidence != fix.failure_sha256
+        {
+            return Ok(None);
+        }
+        engine::check_worker_ticket(db, cfg, epoch, fix)?;
+    }
     if p.snapshot != old.snapshot
         || (matches!(case.order.action, Action::Deliver { .. })
             && p.manifest_fingerprint != old.manifest_fingerprint)
@@ -608,7 +677,7 @@ fn checked_grant(
     if !current.exclusive.contains(&epoch) || current.valid_until <= now() {
         return Ok(None);
     }
-    let g = Grant::new(
+    let mut g = Grant::new(
         db.generation,
         &case.ticket,
         &release,
@@ -624,6 +693,12 @@ fn checked_grant(
         &proof,
         reason,
     )?;
+    if let Some(fix) = cfg.replay.worker_repairs.get(&epoch)
+        && matches!(case.order.action, Action::Replay)
+        && old.worker != p.worker
+    {
+        g.worker_repair_sha256 = Some(sha(serde_json::to_vec(fix)?));
+    }
     if get::<Value>(c, &g.marker(epoch))?.is_some() {
         return Ok(None);
     }
@@ -891,7 +966,7 @@ pub(super) mod tests {
     use super::*;
     use crate::r2;
 
-    fn config(p: &replay::ReplayPlan) -> Result<engine::Config> {
+    pub(super) fn config(p: &replay::ReplayPlan) -> Result<engine::Config> {
         let pin = json!({"path":"/test/bound","sha256":sha("bound")});
         let mut cfg: engine::Config = serde_json::from_value(json!({
             "destination":{"account":"a".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
@@ -906,7 +981,7 @@ pub(super) mod tests {
         Ok(cfg)
     }
 
-    fn trace_sender(plan: &replay::ReplayPlan) -> Result<TraceSender> {
+    pub(super) fn trace_sender(plan: &replay::ReplayPlan) -> Result<TraceSender> {
         Ok(TraceSender {
             boundary_worker: None,
             freeze_worker: None,
@@ -921,6 +996,7 @@ pub(super) mod tests {
             turbine_ed25519_worker: None,
             opening_273: false,
             ed25519_281: false,
+            worker_repairs: Default::default(),
             worker_trace: None,
             node: replay::Bound {
                 path: "/test/instrumented".into(),

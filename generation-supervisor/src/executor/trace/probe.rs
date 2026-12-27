@@ -192,6 +192,36 @@ const TURBINE_LOADER_PROBE: &str = "--probe-worker-turbine-loader-v1";
 const TURBINE_RETURN_DATA_PROBE: &str = "--probe-worker-turbine-return-data-v1";
 const TURBINE_ED25519_PROBE: &str = "--probe-worker-turbine-ed25519-v1";
 
+const MAINNET_PROBE: &str = "--probe-worker-mainnet-features-v1";
+const MAINNET_REPLY: &[u8] = b"solana-v1.8.11 mainnet-feature-accounts-v1\n";
+const MAINNET_REJECTIONS: [&str; 12] = [
+    "--probe-worker-trace-v1",
+    "--probe-worker-elf-v1",
+    TURBINE_PROBE,
+    "--probe-worker-boundary-v1",
+    "--probe-worker-freeze-v1",
+    LOADER_PROBE,
+    RETURN_DATA_PROBE,
+    ED25519_PROBE,
+    ED25519_ONLY_PROBE,
+    TURBINE_LOADER_PROBE,
+    TURBINE_RETURN_DATA_PROBE,
+    TURBINE_ED25519_PROBE,
+];
+
+/// The upstream handshake is shared by ordinary and diagnostic builds.
+/// Require an explicit profile reply and explicit rejection of observer roles.
+pub(crate) fn check_mainnet_worker(worker: &Bound) -> Result<()> {
+    let (rx, out, err) = invoke(worker, MAINNET_PROBE, wire::FD_ENV, &[0])?;
+    verify_unframed(rx, &out, &err, MAINNET_PROBE, MAINNET_REPLY)?;
+    for flag in MAINNET_REJECTIONS {
+        // An older worker can exit zero at stdin EOF for an unknown flag.
+        let (rx, out, err) = invoke(worker, flag, wire::FD_ENV, &[1])?;
+        verify_no_packet(rx, &out, &err, flag)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn check_turbine_worker(worker: &Bound) -> Result<()> {
     check_elf_worker(worker)?;
     // This flag checks the activation path inside the worker. Its evidence
@@ -288,12 +318,22 @@ fn exclude_probe(worker: &Bound, flag: &str) -> Result<()> {
 }
 
 fn verify_no_packet(rx: UnixDatagram, out: &[u8], err: &[u8], flag: &str) -> Result<()> {
+    verify_unframed(rx, out, err, flag, b"")
+}
+
+fn verify_unframed(
+    rx: UnixDatagram,
+    out: &[u8],
+    err: &[u8],
+    flag: &str,
+    expected: &[u8],
+) -> Result<()> {
     rx.set_nonblocking(true)?;
     ensure!(
-        out.is_empty()
+        out == expected
             && err.is_empty()
             && matches!(rx.recv(&mut [0; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock),
-        "unexpected {flag} response from a different observer"
+        "unexpected {flag} worker response"
     );
     Ok(())
 }
@@ -454,6 +494,60 @@ mod tests {
             let (rx, tx) = UnixDatagram::pair()?;
             tx.send(&serde_json::to_vec(&changed)?)?;
             assert!(verify_packet(rx, b"", b"", expected.clone()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mainnet_worker_requires_exact_profile_and_no_private_packet() -> Result<()> {
+        let run = |out: &[u8], err: &[u8], packet: Option<&[u8]>| {
+            let (rx, tx) = UnixDatagram::pair()?;
+            if let Some(packet) = packet {
+                tx.send(packet)?;
+            }
+            drop(tx);
+            verify_unframed(rx, out, err, MAINNET_PROBE, MAINNET_REPLY)
+        };
+        assert_eq!(MAINNET_PROBE, "--probe-worker-mainnet-features-v1");
+        let reply = b"solana-v1.8.11 mainnet-feature-accounts-v1\n";
+        run(reply, b"", None)?;
+        for other in [
+            b"".as_slice(),
+            b"solana-v1.8.11 mainnet-feature-accounts-v1",
+            b"solana-v1.8.11 mainnet-feature-accounts-v1\r\n",
+            b"solana-v1.8.11 mainnet-feature-accounts-v2\n",
+            b"solana-v1.8.11 mainnet-feature-accounts-v1\nextra",
+        ] {
+            assert!(run(other, b"", None).is_err());
+        }
+        assert!(run(reply, b"log", None).is_err());
+        assert!(run(reply, b"", Some(b"")).is_err());
+        let packet = serde_json::to_vec(&wire::Observation::probe())?;
+        assert!(run(reply, b"", Some(&packet)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn mainnet_worker_must_be_silent_on_diagnostic_probes() -> Result<()> {
+        assert_eq!(
+            MAINNET_REJECTIONS,
+            [
+                "--probe-worker-trace-v1",
+                "--probe-worker-elf-v1",
+                "--probe-worker-turbine-v1",
+                "--probe-worker-boundary-v1",
+                "--probe-worker-freeze-v1",
+                "--probe-worker-loader-v1",
+                "--probe-worker-return-data-v1",
+                "--probe-worker-ed25519-v1",
+                "--probe-worker-ed25519-only-v1",
+                "--probe-worker-turbine-loader-v1",
+                "--probe-worker-turbine-return-data-v1",
+                "--probe-worker-turbine-ed25519-v1",
+            ]
+        );
+        for flag in MAINNET_REJECTIONS {
+            check_silent_probe(flag)?;
         }
         Ok(())
     }

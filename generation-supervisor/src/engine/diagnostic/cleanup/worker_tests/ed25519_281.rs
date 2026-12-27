@@ -141,7 +141,7 @@ fn e281_needs_the_exact_later_bank_and_transaction() -> Result<()> {
 
 #[test]
 fn e281_rechecks_both_signed_sites_and_spends_even_a_lost_reservation() -> Result<()> {
-    for lost in [false, true] {
+    for (lost, completed) in [(false, false), (true, false), (false, true)] {
         let (_tmp, db, mut e, ticket, original, trace, mut r) = campaign_at(281)?;
         let n = e.epoch;
         let before = repair::lane_incident(&db, n, &ticket)?.unwrap();
@@ -214,7 +214,33 @@ fn e281_rechecks_both_signed_sites_and_spends_even_a_lost_reservation() -> Resul
         assert_eq!(view["worker_sha256"], sha("ed25519-worker"));
         assert!(queue_for(&db.conn, &[n], false, at, grant)?.is_empty());
         unsupported(&mut r, &next)?;
+        if completed {
+            r.safe = true;
+            r.exit = Some(0);
+            r.error = None;
+            r.replay_failure = None;
+            r.result = json!({"diagnostic":true});
+        }
         finish(&db, &mut e, &next, (!lost).then_some(&r))?;
+        let view = evidence(&db, n, &ticket)?.unwrap();
+        let inputs = comparison(&db, &e, &ticket, &before, &view).unwrap();
+        if completed {
+            let rows = inputs["prior_failures"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["spec_sha256"], old.digest()?);
+            assert_eq!(rows[0]["execution_mismatch"]["slot"], SLOT);
+            assert_eq!(
+                rows[0]["matched_worker"]["program_id"],
+                capture::ED25519_PROGRAM
+            );
+            assert_eq!(rows[1]["spec_sha256"], passive.digest()?);
+            assert_eq!(rows[1]["matched_worker"]["loader"]["step"], "FromElf");
+            assert_eq!(rows[1]["retry_authorized"], false);
+            assert!(!inputs.to_string().contains("stderr"));
+            assert!(rows[1]["matched_worker"].get("accounts").is_none());
+        } else {
+            assert!(inputs.get("prior_failures").is_none());
+        }
         if !lost {
             retire(&db, &next, i64::MAX, || Ok(()))?;
         }
@@ -222,6 +248,19 @@ fn e281_rechecks_both_signed_sites_and_spends_even_a_lost_reservation() -> Resul
         assert_eq!(e.phase, Phase::Repair);
         assert_eq!(e.attempt, 1);
         assert!(queue_for(&db.conn, &[n], false, at, grant)?.is_empty());
+        if completed {
+            // An ambiguous replacement edge invalidates both histories.
+            crate::state::evidence(
+                &db.conn,
+                n,
+                "diagnostic_replaced",
+                &json!({
+                    "replacement":next.id, "replacement_spec":sha("stale")
+                }),
+            )?;
+            let rejected = comparison(&db, &e, &ticket, &before, &view).unwrap();
+            assert_eq!(rejected["prior_failures"], json!([]));
+        }
         put(&db.conn, &key(n, e.attempt), &prior)?;
         db.conn
             .execute("DELETE FROM effects WHERE id=?", [next.id.to_string()])?;

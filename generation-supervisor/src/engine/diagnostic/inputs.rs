@@ -68,7 +68,96 @@ pub(crate) fn comparison(
     // A legacy attempt may have no acquisition proof. Never substitute the
     // diagnostic copy, manifest size or a planned accounts hash for it.
     let acquired = acquired_snapshot(db, epoch, &old).ok();
-    compare_orders(&old, acquired.as_ref(), &new)
+    let mut inputs = compare_orders(&old, acquired.as_ref(), &new)?;
+    if let Some(view) = completion(db, &run, &new, diagnostic) {
+        inputs["completion"] = view;
+        inputs["prior_failures"] = json!(prior_failures(db, epoch, &run, &new));
+    }
+    Some(inputs)
+}
+
+// Successful diagnostics have no archive receipt. A missing or earlier
+// applied sample is neither a failed replay nor proof of full coverage.
+// Never use the input watermark or estimate a final applied slot.
+fn completion(db: &State, run: &Run, order: &Order, diagnostic: &Value) -> Option<Value> {
+    let digest = run.receipt.as_deref()?;
+    if diagnostic["production"] != false
+        || diagnostic["state"] != "completed"
+        || diagnostic["receipt_sha256"] != digest
+        || !matches!(
+            order.action,
+            Action::DiagnosticReplay {
+                stop_after_restore: false,
+                ..
+            }
+        )
+        || !matches!(
+            capture::closed(db, run, order).ok()?,
+            Some(("completed", ..))
+        )
+    {
+        return None;
+    }
+    let proof = receipt(&db.conn, order.plan.epoch, "diagnostic_drain", digest).ok()?;
+    let sample: Sample = serde_json::from_value(proof["sample"].clone()).ok()?;
+    let applied = sample.execution.and_then(|s| s.applied);
+    let last = order
+        .plan
+        .through()
+        .checked_add(1)?
+        .checked_mul(planner::SLOTS)?
+        .checked_sub(1)?;
+    Some(json!({
+        "nominal_last_slot":last,
+        "sampled_applied_slot":applied,
+        "sampled_at_nominal_last_slot":applied.map(|slot| slot == last),
+        "production_verified":false, "retry_authorized":false
+    }))
+}
+
+// One feature replacement can uncover another mismatch before a later
+// diagnostic completes. Preserve both distinct failures newest first,
+// without folding them into the original production incident.
+fn prior_failures(db: &State, epoch: &Epoch, run: &Run, order: &Order) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut link = capture::predecessor(db, epoch, run, order).ok().flatten();
+    for depth in 0..2 {
+        let Some((prior, previous, detail)) = link.take() else {
+            break;
+        };
+        if let Some(row) = prior_failure(&prior, &previous, &detail) {
+            rows.push(row);
+        }
+        if depth == 0 {
+            link = capture::predecessor(db, epoch, &prior, &previous)
+                .ok()
+                .flatten();
+        }
+    }
+    rows
+}
+
+fn prior_failure(run: &Run, order: &Order, detail: &Value) -> Option<Value> {
+    // capture::closed has already normalized the mismatch and matched
+    // worker via executor::checked_failure. Do not export logs, paths,
+    // account lists or an unmatched worker observation.
+    let mismatch = detail.get("execution_mismatch")?.as_object()?;
+    let image = pins(order, None)?;
+    let mut row = json!({
+        "operation":run.operation, "spec_sha256":run.spec, "receipt_sha256":run.receipt.as_ref()?,
+        "parent_sha256":image["parent_sha256"], "worker_sha256":image["worker_sha256"],
+        "production":false, "retry_authorized":false, "execution_mismatch":mismatch,
+    });
+    let worker = &detail["worker_execution"]["matched"];
+    if worker.is_object() {
+        row["matched_worker"] = json!({
+            "bank_slot":worker["bank_slot"], "parent_slot":worker["parent_slot"],
+            "program_id":worker["program_id"], "instruction_data_sha256":worker["instruction_data_sha256"],
+            "accounts_sha256":worker["accounts_sha256"], "vm":worker["vm"], "loader":worker["loader"]
+        });
+    }
+    let encoded = serde_json::to_string(&row).ok()?;
+    (encoded.len() <= 4096 && repair::provider::safe(&encoded)).then_some(row)
 }
 
 fn compare_orders(old: &Order, acquired: Option<&replay::FileProof>, new: &Order) -> Option<Value> {
@@ -144,5 +233,52 @@ fn replay_inputs_distinguish_local_overrides_from_planned_coverage() -> Result<(
     new.plan.private_tail = None;
     new.plan.threads += 1;
     assert_eq!(compare(&new)["same_plan_except_workspace"], false);
+    Ok(())
+}
+
+#[test]
+fn completion_compares_only_applied_sample_and_carries_no_authority() -> Result<()> {
+    for offset in [None, Some(0), Some(7)] {
+        let (_root, db, mut epoch, ticket, old, order, mut result) = super::tests::fixture()?;
+        let n = epoch.epoch;
+        let last = (order.plan.through() + 1) * planner::SLOTS - 1;
+        let incident = repair::lane_incident(&db, n, &ticket)?.unwrap();
+        reserve(&db, &mut epoch, &ticket, old.id, &order)?;
+        let project =
+            |e: &Epoch, view: &Value| comparison(&db, e, &ticket, &incident, view).unwrap();
+        let running = evidence(&db, n, &ticket)?.unwrap();
+        assert!(project(&epoch, &running).get("completion").is_none());
+        epoch.sample.slot = Some(last);
+        let applied = offset.map(|delta| last - delta);
+        epoch.sample.execution = Some(crate::state::ExecutionSample {
+            at: order.issued,
+            current: Some(last),
+            applied,
+        });
+        result.safe = true;
+        result.exit = Some(0);
+        result.error = None;
+        result.replay_failure = None;
+        result.result = json!({"diagnostic":true});
+        finish(&db, &mut epoch, &order, Some(&result))?;
+        let mut view = evidence(&db, n, &ticket)?.unwrap();
+        let inputs = project(&epoch, &view);
+        assert_eq!(
+            inputs["completion"],
+            json!({
+                "nominal_last_slot":last,
+                "sampled_applied_slot":applied,
+                "sampled_at_nominal_last_slot":offset.map(|delta| delta == 0),
+                "production_verified":false, "retry_authorized":false
+            })
+        );
+        assert_eq!(inputs["prior_failures"], json!([]));
+        assert!(!inputs.to_string().contains('/'));
+        assert_eq!(epoch.phase, Phase::Repair);
+        assert_eq!(epoch.attempt, old.attempt);
+        assert_eq!(repair::lane_incident(&db, n, &ticket)?.unwrap(), incident);
+        view["receipt_sha256"] = json!(sha("other"));
+        assert!(project(&epoch, &view).get("completion").is_none());
+    }
     Ok(())
 }

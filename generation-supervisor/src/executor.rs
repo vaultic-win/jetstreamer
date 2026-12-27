@@ -37,7 +37,7 @@ pub use system_scope::enter;
 #[allow(clippy::unnecessary_map_or)]
 #[path = "../../historical-runtime/v1_8_11/worker/src/observation_wire.rs"]
 mod observation_wire;
-pub(crate) use observation_wire::UPGRADEABLE_LOADER;
+pub(crate) use observation_wire::{InstructionError, UPGRADEABLE_LOADER};
 pub(crate) mod stall;
 mod telemetry;
 mod trace;

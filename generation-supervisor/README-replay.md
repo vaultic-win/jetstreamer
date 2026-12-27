@@ -249,7 +249,7 @@ generation-supervisor --state /srv/campaign/state qualify-trace --config /srv/ca
 
 The command clears the child environment and runs a synthetic two-entry probe. It checks nine ordered messages on the private socket and the matching failure line on stderr. It opens no snapshot and starts no replay. Both the probe and traced replay execute the file descriptor used to verify the node digest. The guardian repeats this check after snapshot setup. The probe tests the diagnostic channel only. Verify normal replay compatibility independently.
 
-For Solana v1.8.11, build the historical worker from the reviewed revision with its pinned toolchain. Install it at a separate read-only path. Append `--worker <path> --worker-sha256 <digest> --worker-revision <full-commit>` to the same qualification command. This adds a second, independent test of a bounded datagram from the worker. The issuer supplies the worker source revision and verifies the build provenance. The probe checks the executable digest and wire format. An existing trace enrollment can add the first observer without changing its parent or production worker pins. Only new isolated diagnostics on that runtime use this replacement worker.
+For the original Solana v1.8.11 trace observer, build the historical worker from its reviewed revision with the pinned toolchain and its original feature flags. The current default build is a replay worker and rejects diagnostic probes. Install it at a separate read-only path. Append `--worker <path> --worker-sha256 <digest> --worker-revision <full-commit>` to the same qualification command. This adds a second, independent test of a bounded datagram from the worker. The issuer supplies the worker source revision and verifies the build provenance. The probe checks the executable digest and wire format. An existing trace enrollment can add the first observer without changing its parent or production worker pins. Only new isolated diagnostics on that runtime use this replacement worker.
 
 To add epoch boundary evidence, retain the original worker flags and append
 `--boundary-worker <new-path> --boundary-worker-sha256 <new-digest> --boundary-worker-revision <new-commit>`.
@@ -271,7 +271,7 @@ A drained diagnostic with a matching top-level `InvalidAccountData` can qualify 
 
 After the signed predecessor, PoH linkage and complete reward records agree for an opening vote mismatch, the controller requests finalized feature accounts whose encoded activation slot equals the opening Bank. It saves the surviving public keys and response digest under `finalized_position.feature_activations`. An empty result cannot rule out historical activations. A current feature account does not supply the historical balance or account hash.
 
-The v1.8.11 SDK omits `turbine_peers_shuffle`, which mainnet activated at slot 127008000. The diagnostic worker registers the key as inactive on mainnet and lets the native Bank process the feature account. It never supplies account data or an expected Bank hash. To enroll it, retain the previous four observers and append `--turbine-worker <path> --turbine-worker-sha256 <digest> --turbine-worker-revision <commit>`. The new image must pass every earlier probe and `--probe-worker-turbine-v1`.
+The v1.8.11 SDK omits `turbine_peers_shuffle`, which mainnet activated at slot 127008000. Build the isolated turbine comparison with `--features turbine-only-observer`. This diagnostic worker registers the key as inactive on mainnet and lets the native Bank process the feature account. It never supplies account data or an expected Bank hash. To enroll it, retain the previous four observers and append `--turbine-worker <path> --turbine-worker-sha256 <digest> --turbine-worker-revision <commit>`. The new image must pass every earlier probe and `--probe-worker-turbine-v1`.
 
 Only a drained E294 diagnostic with the exact frozen opening vote mismatch and a matching finalized activation can select this worker. The coordinator spends that opportunity on reservation, including a lost dispatch. Initial diagnostics and other evidence upgrades retain their prior observer selection. Production worker selection and retry requirements remain unchanged.
 
@@ -477,6 +477,8 @@ Before enabling this on each server, check the following.
 * Install the Rust toolchain and cache frozen dependencies in `/home/ubuntu/.cargo/registry`. The non-root controller uses `sudo -n` to launch and stop isolated systemd check units. Verify namespace support and permissions on this host. Each unit runs as the controller user with private networking, read-only inputs, an eight-CPU quota, 24 GiB RAM, zero swap and 16 GiB of temporary storage.
 * Keep authenticated R2 archive and status inventories current for the same destination. They must share a timestamp less than 30 minutes old. Sampling needs at least three verified archive and checksum pairs without a hold, owner or active operation.
 
+For a historical worker patch, [prepare the offline dependencies](src/recovery/agent/merge_tests/README.md) for each pinned compiler. A lane can request excerpts of its actual worker, Bank, message processor, loader and syscall registration code. It can also inspect the recorder. The controller skips unrelated runtimes and tries relevant excerpts it has not yet shown when the same incident keeps returning without an edit. An agent can submit a patch for review while its replay is blocked.
+
 #### What the controller checks
 
 1. A stopped lane can submit one syntax-checked, unambiguous replacement in its selected Rust excerpt. Capacity, access, transport and conflict incidents are ineligible. The pinned revision must be an ancestor of the current tip and the production rules must match. An independent merge agent reviews the current source, resolves overlaps and corrects defects. It receives filtered context and has no shell, Git or R2 access.
@@ -494,14 +496,35 @@ Give the prompt to the investigating chat. It includes the affected archive and 
 
 **Merged, awaiting release** means the operator must qualify and bind a release containing the merge. A three-way comparison checks that the repair survived later edits to the same file. Keep the required Git history available locally. A retry also requires a completed goal, the current one-use retry basis, drain and fresh admission checks.
 
+#### Qualify a v1.8.11 worker for one failed epoch
+
+Build the ordinary package with its pinned toolchain from `historical-runtime/v1_8_11` using `cargo build --release --locked --offline -p jetstreamer-historical-worker-v1-8-11`. Verify the reviewed commit and install a separate, immutable executable. The default profile resolves the mainnet feature accounts at Bank restore and activation. It reads activation state from the accounts. It does not force success or set a slot by epoch number.
+
+Keep the shared worker, all observer pins, ownership scope and policies unchanged. The release issuer adds one matching entry to both `replay.worker_repairs` in the execution config and `trace_sender.worker_repairs` in the ownership file. Use the decimal epoch as the map key and refresh the config’s ownership pin.
+
+| Field | Required value |
+| --- | --- |
+| `worker` | Separate absolute `path` and lowercase `sha256` of the ordinary executable |
+| `base_worker_sha256` | Digest of the original production worker |
+| `source_revision` | Full 40-character Git commit of the qualified build |
+| `ticket_sha256` | SHA-256 of the exact stored `tickets.request` bytes, checked against the original failure turn |
+| `failure_sha256` | The same ticket’s repair failure evidence digest |
+| `diagnostic_drain_sha256` | Digest of the latest physically drained diagnostic on that ticket |
+
+Use a controller and monitor that understand these fields. Check the release before binding it. The controller checks the original assignment and requires a completed or failed comparison with its process group drained. Binding runs `--probe-worker-mainnet-features-v1` and rejects a worker accepting any of the twelve diagnostic probes. A lost or still active comparison cannot qualify. Existing operations keep their original plans.
+
+The repair agent must still return the controller’s current one-use basis. Admission rechecks the assigned files, runtime limits and ownership. A resumed controller verifies the committed disposition against the original ticket. A later failure requires separate investigation. The single replacement cannot replace itself or grant another retry. Count delivery only after authenticated readback, canonical marker verification and durable landing.
+
+
 #### Manual checks without publication
 
-From `generation-supervisor`, point `GS_R2_SAMPLE_INVENTORY` to a JSON array of authenticated `r2::Observation` records for eligible epochs in a private, writable directory. Both ignored tests make real range requests. The second tests a disposable reader edit and also needs read-only Git access, a local HEAD reachable from `account-updates`, `/home/ubuntu/.local/bin/codex` and the isolated runner. Neither invokes a model or pushes a commit.
+From `generation-supervisor`, point `GS_R2_SAMPLE_INVENTORY` to a JSON array of authenticated `r2::Observation` records for eligible epochs in a private, writable directory. All three ignored tests make real range requests. The two merge rehearsals need a loaded SSH identity, `/home/ubuntu/.local/bin/codex` and the isolated runner. The reader rehearsal fetches `account-updates` and requires it to contain local HEAD. The worker rehearsal uses local HEAD and the prepared 1.8.11 dependencies. Both apply disposable edits. Neither invokes a model or pushes a commit.
 
 ```sh
 export GS_R2_SAMPLE_INVENTORY=/absolute/private/verified-observations.json
 cargo test --locked --lib live_r2_spot_check -- --ignored --nocapture
 cargo test --locked --lib live_merge_checks_without_publication -- --ignored --nocapture
+cargo test --locked --lib live_worker_checks_without_publication -- --ignored --nocapture
 ```
 
 ### Inspect a repair session

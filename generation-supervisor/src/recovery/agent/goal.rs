@@ -34,36 +34,8 @@ pub(crate) enum Outcome {
     ResolvedRetry,
 }
 
-#[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Focus {
-    #[default]
-    Replay,
-    Exchange,
-    Response,
-    Reader,
-    Delivery,
-    Guard,
-}
-
-impl Focus {
-    pub(super) fn source(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Replay => (
-                "jetstreamer-node/src/historical_replay.rs",
-                "fn process_ready_batch",
-            ),
-            Self::Exchange => ("jetstreamer-node/src/historical.rs", "fn exchange("),
-            Self::Response => ("jetstreamer-node/src/historical.rs", "fn recv_ipc_response"),
-            Self::Reader => ("jetstreamer-firehose/src/firehose.rs", "fn "),
-            Self::Delivery => ("jetstreamer-r2/src/supervised.rs", "fn commit_lock"),
-            Self::Guard => (
-                "generation-supervisor/src/repair/incident.rs",
-                "fn replay_incident",
-            ),
-        }
-    }
-}
+mod focus;
+pub(crate) use focus::Focus;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +56,7 @@ pub(crate) struct Decision {
 fn output_schema() -> Value {
     json!({"type":"object","additionalProperties":false,"required":["outcome","basis","restart_stage","focus","advice","activity","handover"],
         "properties":{"outcome":{"type":"string","enum":["request_more_time","reset_goal","offload_for_capacity","resolved_retry"]},
-        "basis":{"type":"string"},"restart_stage":{"type":"boolean"},"focus":{"type":"string","enum":["replay","exchange","response","reader","delivery","guard"]},
+        "basis":{"type":"string"},"restart_stage":{"type":"boolean"},"focus":{"type":"string","enum":Focus::ALL},
         "advice":schema(),"activity":{"type":"string"},"handover":{"type":"string"}}})
 }
 
@@ -690,10 +662,12 @@ impl<'a> Server<'a> {
     }
     fn decide(&mut self, id: Uuid, question: Value, comments: &mut Vec<String>) -> Call<Decision> {
         let mut prompt = question.to_string();
+        let mut schema = output_schema();
+        schema["properties"]["focus"]["enum"] = question["available_focus"].clone();
         // A malformed final message is a conversation turn, never a ticket
         // decision. After repeated problems defer to normal session backoff.
         for index in 0..8 {
-            let raw = self.answer(id, 10 + index, prompt, comments)?;
+            let raw = self.answer(id, 10 + index, prompt, comments, &schema)?;
             match disposition(&raw, &question) {
                 Ok(d) => return Ok(d),
                 Err(err) => {
@@ -714,9 +688,10 @@ impl<'a> Server<'a> {
         request: u32,
         prompt: String,
         comments: &mut Vec<String>,
+        schema: &Value,
     ) -> Call<String> {
         self.send(json!({"id":request,"method":"turn/start","params":{"threadId":id,"model":MODEL,"effort":"ultra",
-            "input":[{"type":"text","text":prompt}],"outputSchema":output_schema()}}))?;
+            "input":[{"type":"text","text":prompt}],"outputSchema":schema}}))?;
         let mut turn = None;
         let mut answer = None;
 
@@ -790,6 +765,14 @@ pub(crate) fn source_allowed(incident: &Value) -> bool {
 
 fn disposition(raw: &str, question: &Value) -> Result<Decision> {
     let d = decision(raw)?;
+    if let Some(scopes) = question.get("available_focus") {
+        ensure!(
+            scopes
+                .as_array()
+                .is_some_and(|v| v.contains(&json!(d.focus))),
+            "choose a focus listed in available_focus for this order"
+        );
+    }
     ensure!(
         d.advice.original.is_empty() || question["source_allowed"] == true,
         "this incident is ineligible for a source edit, leave both edit strings empty"
@@ -971,9 +954,13 @@ pub(crate) fn run(
     let prior = round.prior();
     let scratch =
         session::scratch(&cfg.root, n, session::Purpose::Goal).map_err(|_| Failure::Start)?;
-    let (file, anchor) = focus.source();
+    let choices = Focus::choices(n, &context["request"]);
+    if !choices.contains(&focus) {
+        return Err(Failure::Source);
+    }
+    let file = focus.source().0;
     let original = cfg.blob(file).map_err(|_| Failure::Source)?;
-    let snippet = excerpt(&original, anchor).map_err(|_| Failure::Source)?;
+    let snippet = focus.snippet(&original).map_err(|_| Failure::Source)?;
     let failure = &context["request"]["incident"];
     let mut note = capture_note(&context["request"]);
     if context["request"].get("diagnostic_replay").is_some() {
@@ -987,6 +974,9 @@ pub(crate) fn run(
             "The original incident and the isolated diagnostic_replay are separate runs. Compare their evidence and use any checked stderr excerpt from the diagnostic. Only execution_mismatch provides typed expected and actual outcomes. If absent, do not infer either value from masked text. worker_execution.matched joins a worker instruction to the current parent entry, transaction offset, signature digest, instruction index and exact error. Use its Bank, vote and VM fields when present. The worker observes instruction errors broadly, including InvalidAccountData. Custom(2) is program-specific. For a vote mismatch, vote.boundary can show the frozen opening Bank, its preceding Bank and child-construction writes (excluding entries and freeze). Missing totals are unknown. Compare predecessor_vote only with boundary.parent_hash, never with a PoH blockhash. A signed vote is corroboration only. In finalized_position.worker_link the instruction data digest and previous PoH blockhash are exact worker matches at the failed instruction and its parent respectively. opening_rewards compares finalized staking and voting counts and lamports to local transition totals. Equal totals alone cannot establish agreement on individual balances. When available, matches_local_records also compares the sorted staking and voting credits by type, account, lamports and post-balance. It excludes commission, fees and rent. vote.boundary.freeze captures the local accounts delta hash and any hard-fork extension used to compute bank_hash. These are local inputs only. A missing comparison is unknown. request_more_time alone cannot retrieve uncaptured history. Report only work you can do with the supplied evidence. last_wave is a pre-execution cursor and can run ahead of verification. Program keys and hashes are hex, the public program is base58. A VM program can be an inner invocation. For ElfError, vm.elf gives the typed loader detail when available. UnresolvedSymbol uses the ELF dump instruction number and byte offset, not a runtime PC. symbol_sha256 hashes the reported label, which can be Unknown. finalized_position.instruction_comparison compares the top-level program and instruction bytes only. It cannot establish full message equality. Account keys and voted slots are bounded. Missing packets, missing VM details or an unmatched wave cannot establish execution or a cause. The diagnostic worker may have separate instrumentation. No observation is authority to retry. If present, finalized_position compares the top-level instruction at the same slot and transaction offset on public finalized mainnet. Unless signature_matched is true, this is a positional lead only. It cannot identify a nested error source, prove a cause or authorize retry. feature_activations lists surviving feature accounts whose finalized activation slot equals the failing boundary. It cannot prove a missing local write or a historical account hash. The v1.8.11 SDK lacks turbine_peers_shuffle. A diagnostic with turbine_observer can process its native pending activation. Compare against the prior failure before drawing conclusions. A diagnostic with return_data_observer maps the mainnet return-data feature account to the original SDK key. The restored account controls activation. Compare the precise failure position against the predecessor, and do not treat progress alone as proof of a fix. A closed queue alone cannot explain why the receiver exited. While the replay runs, investigate from available facts. Progress is not a failure location. A timeout, interruption or successful reproduction attempt does not establish a fix or authorize a production retry."
         );
     }
+    note["focus_guidance"] = json!(
+        "For a supported historical runtime, inspect its worker, Bank feature accounts, activation, slot hashes, freeze, message processor, loader, legacy finalization or syscall registration. Recorder covers repeated instruction account references. Select the next excerpt in focus. Only submit an edit against this turn's target. A blocked goal can and should submit a specific supported correction with request_more_time and both edit strings. Do not wait for retry_basis to propose an edit. A successful diagnostic is evidence only. If this source already contains the fix, identify the required release and do not submit a duplicate."
+    );
     let sources = references(focus, &failure["capture"], |path| cfg.blob(path));
     let incident = context["request"]["incident"]["failure_sha256"]
         .as_str()
@@ -1000,7 +990,7 @@ pub(crate) fn run(
     let prompt = json!({"epoch":n,"task":repair_instructions(RULES),"guidance":"Investigate from the supplied evidence. Look for a specific unsupported feature, historical runtime variant, account update or reader behavior affecting this epoch. A crash warrants investigation but is not proof of capacity or a code defect. Only propose an edit when the evidence and source explain the gap. Never patch to bypass capacity, authentication, integrity or ownership checks. Never infer a cause from timing or missing diagnostics. The source can differ from the failed binary and the last sample need not be the failing slot. Compare nearby failures without touching other lanes. Keep credentials and paths private. If you identify a source fix, supply the exact edit only in the disposition.",
         "monitor":"If prior_activity is empty or the work meaningfully changes, write one standalone plain commentary line like 'Status: Investigating account discrepancy'. Do not call a messaging tool. Prefer a short high-level phrase of 3 to 6 words. Limit the phrase to 64 plain ASCII characters. Describe your current work or what you are waiting for. Skip unchanged updates, routine turns and individual steps. Never include private details, paths, identifiers, logs or instructions.",
         "handover_guidance":HANDOVER,"prior_handover":prior,
-        "focus":focus,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
+        "focus":focus,"available_focus":choices,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
         "read_only_references":sources,"replay_evidence":note,"evidence":context,"cleanup":session::CLEANUP});
     if !input::allowed(&prompt.to_string()) {
         return Err(Failure::Source);
@@ -1047,12 +1037,16 @@ pub(crate) fn run(
         "prior_activity":context["prior_activity"],
         "replay_evidence":note,
         "question":"The investigation is over. Return JSON only, without tools or goal changes. Choose one outcome now. request_more_time continues investigation with the selected next focus or submits a code proposal for the merge agent. Use reset_goal only if the goal itself stalled. Resetting cannot recover missing logs, grant new access or supply a retry basis. For missing evidence, use request_more_time and identify the precise evidence needed or a new source focus. offload_for_capacity requires measured pressure=true. resolved_retry hands control back when fairly certain replay or verification will succeed and the goal is complete. Copy retry_basis.id to basis and retry_basis.restart_stage to restart_stage exactly. If retry_basis is absent do not retry. For every other outcome use empty basis and restart_stage=false. Always supply the boolean. Never propose deletion paths. Only the coordinator can clean stage files or retry. No patch with resolved_retry. A code fix must pass verification, merge into account-updates and be qualified before completion.",
+        "available_focus":choices,"source_excerpt":snippet,"focus":focus,
         "source_allowed":source_allowed(&context["request"]["incident"]),
         "target":file,"retry_basis":context["request"]["retry_basis"],"pressure":context["request"]["capacity_pressure"]});
     // A resumed, already completed goal goes straight to disposition.
     // Supply current diagnostic facts even if that goal predates the drain.
     if let Some(replay) = context["request"].get("diagnostic_replay") {
         question["diagnostic_replay"] = replay.clone();
+    }
+    if !input::allowed(&question.to_string()) {
+        return Err(Failure::Source);
     }
     let decision = server.decide(thread, question, &mut comments)?;
     if goal_status == "complete" && decision.outcome != Outcome::ResolvedRetry {
@@ -1413,7 +1407,7 @@ mod tests {
         let mut server = server(answers, &cancel, home.path())?;
         let mut comments = vec![];
         assert!(matches!(
-            server.answer(id, 10, String::new(), &mut comments),
+            server.answer(id, 10, String::new(), &mut comments, &output_schema()),
             Err(Failure::Protocol)
         ));
         assert!(comments.is_empty());

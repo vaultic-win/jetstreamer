@@ -236,6 +236,7 @@ pub(super) fn traced(db: &State, old: &Order) -> Result<Order> {
         ed25519_281: false,
         freeze_worker: None,
         boundary_worker: None,
+        worker_repairs: Default::default(),
         worker_trace: None,
         node: replay::Bound {
             path: db.dir.join("sender"),

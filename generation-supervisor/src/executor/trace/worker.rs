@@ -276,6 +276,7 @@ mod tests {
                 sender::OBSERVED_RUNTIME.into(),
                 order.plan.worker.sha256.clone(),
             )]),
+            worker_repairs: Default::default(),
             worker_trace: Some(WorkerObserver {
                 worker: replay::Bound {
                     path: "/trace/observer".into(),

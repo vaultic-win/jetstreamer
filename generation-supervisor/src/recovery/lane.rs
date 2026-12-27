@@ -817,7 +817,7 @@ impl Queue {
             if s.turns == 0 && !incident["reader_sha256"].is_null() {
                 s.focus = Focus::Delivery
             }
-            let covered = release_covers(db, runtime, n, &s.review)?;
+            let covered = release_covers(db, runtime, n, id, &s.review)?;
             if covered == Some(false)
                 && let Some(review) = s.review.as_mut()
             {
@@ -901,9 +901,19 @@ impl Queue {
             let revision = runtime.map(|(runtime, agent)| {
                 (agent.revision.as_str(), runtime.ownership.sha256.as_str())
             });
+            if !merging {
+                if !s.focus.available(n, &request) {
+                    s.focus = Focus::Replay;
+                }
+                request["source_focus"] = json!(s.focus);
+            }
             if s.defer_review(&request, revision, rechecked, now())? {
                 db.transaction(|c| put(c, &key(id), &s))?;
                 continue;
+            }
+            if !merging && let Some(suggested) = s.next_excerpt(n, &request) {
+                s.focus = suggested;
+                request["source_focus"] = json!(s.focus);
             }
             let prompt = db.transaction(|c| {
                 chat::seed(c, n)?;
@@ -959,6 +969,7 @@ fn release_covers(
     db: &State,
     runtime: Option<(&engine::Config, &agent::Config)>,
     n: u64,
+    ticket: &str,
     review: &Option<Review>,
 ) -> Result<Option<bool>> {
     let Some(review) = review else {
@@ -970,7 +981,18 @@ fn release_covers(
     if review.state["status"] != "merged" {
         return Ok(None);
     }
-    Ok(review.in_release(cfg, &runtime.validate(db)?.source_revision, n))
+    let release = runtime.validate(db)?;
+    // Only a worker review may cite its own separately enrolled Git revision.
+    let revision = match runtime.replay.worker_repairs.get(&n) {
+        Some(fix)
+            if review.repairs_worker()
+                && fix.ticket_sha256 == engine::diagnostic::ticket_digest(db, n, ticket)? =>
+        {
+            &fix.source_revision
+        }
+        _ => &release.source_revision,
+    };
+    Ok(review.in_release(cfg, revision, n))
 }
 
 fn finish(
@@ -1059,7 +1081,8 @@ fn finish(
             s.failures = 0;
             if !current {
                 s.next("stale response")
-            } else if goal::source_allowed(&request["incident"])
+            } else if source.available(n, request)
+                && goal::source_allowed(&request["incident"])
                 && let Some(review) = Review::new(source, answer)
             {
                 s.merge_context = Some(merge_context(id, &request["incident"], replay.as_ref())?);
@@ -1081,6 +1104,9 @@ fn finish(
                     }
                     Outcome::OffloadForCapacity
                         if can_hand_back
+                            && !runtime.is_some_and(|(cfg, _)| {
+                                cfg.replay.worker_repairs.contains_key(&n)
+                            })
                             && request["capacity_pressure"] == true
                             && pressure(db)? =>
                     {
@@ -1097,7 +1123,7 @@ fn finish(
                                 == answer.decision.restart_stage
                             && answer.decision.advice.original.is_empty()
                             && answer.decision.advice.replacement.is_empty()
-                            && release_covers(db, runtime, n, &s.review)? == Some(true)
+                            && release_covers(db, runtime, n, id, &s.review)? == Some(true)
                             && let Some((cfg, _)) = runtime
                             && repair::request_retry(
                                 db,

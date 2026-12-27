@@ -74,6 +74,7 @@ fn template(dir: &Path, mut m: Value) -> ReplayTemplate {
         fs::set_permissions(p, fs::Permissions::from_mode(0o500)).unwrap();
     }
     ReplayTemplate {
+        worker_repairs: Default::default(),
         root: dir.to_owned(),
         manifests: BTreeMap::from([(path, fingerprint)]),
         node,
@@ -95,11 +96,15 @@ pub(crate) fn single_epoch(dir: &Path, n: u64) -> ReplayTemplate {
     m["first_epoch"] = json!(n);
     m["last_epoch"] = json!(n);
     let cohort = &mut m["verification_cohorts"][0];
+    let route = runtime(n).unwrap();
+    cohort["runtime"] = json!(route);
     cohort["first_epoch"] = json!(n);
     cohort["last_epoch"] = json!(n);
     cohort["bootstrap"] = record(n * SLOTS - 4);
     cohort["root_checkpoints"] = json!([record((n + 1) * SLOTS - 2)]);
     let mut replay = template(dir, m);
+    let worker = replay.workers.remove("solana-v1.7.15").unwrap();
+    replay.workers.insert(route.into(), worker);
     replay.car_bytes = BTreeMap::from([(n, 500)]);
     replay
 }

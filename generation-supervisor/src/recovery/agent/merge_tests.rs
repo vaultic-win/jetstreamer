@@ -1,5 +1,7 @@
 //! Offline, per-proposal build and regression check. The runner gets an
 //! exported tree, never a Git worktree, controller home or authentication.
+mod historical;
+
 use super::{Config, goal::Focus};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -23,14 +25,19 @@ const INDEX: &str = "index.crates.io-1949cf8c6b5b557f";
 // --lib for node would silently skip both editable historical modules.
 fn target(file: &str) -> Option<&'static str> {
     use Focus::*;
-    let focus = [Replay, Exchange, Response, Reader, Delivery, Guard]
-        .into_iter()
+    let focus = Focus::ALL
+        .iter()
+        .copied()
         .find(|focus| focus.source().0 == file)?;
     Some(match focus {
         Replay | Exchange | Response => "-p jetstreamer-node --bin jetstreamer-node",
         Reader => "-p jetstreamer-firehose --lib",
         Delivery => "-p jetstreamer-r2 --bin jetstreamer-r2",
         Guard => "--manifest-path generation-supervisor/Cargo.toml --lib",
+        _ if file == "jetstreamer-horizon/src/message_instructions.rs" => {
+            "-p jetstreamer-horizon --lib"
+        }
+        _ => historical::target(file)?,
     })
 }
 
@@ -106,6 +113,12 @@ fn inputs<'a>(cfg: &'a Config, checkout: &Path, samples: &Path) -> Result<&'a Pa
         .parent()
         .and_then(Path::parent)
         .context("toolchain")?;
+    tools(toolchain)?;
+    Ok(toolchain)
+}
+
+fn tools(toolchain: &Path) -> Result<()> {
+    let uid = unsafe { libc::geteuid() };
     bind_source(toolchain)?;
     for tool in ["cargo", "rustc", "rustfmt"] {
         let file = toolchain.join("bin").join(tool);
@@ -118,7 +131,7 @@ fn inputs<'a>(cfg: &'a Config, checkout: &Path, samples: &Path) -> Result<&'a Pa
             "untrusted tool"
         );
     }
-    Ok(toolchain)
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -137,7 +150,8 @@ impl std::error::Error for CodeFailure {}
 // test identifiers and numeric compiler codes/locations for corrective turns.
 // Cargo and its build scripts see a fresh HOME. Their only writeable
 // filesystem (aside from private devices) is a size-limited tmpfs.
-const JOB: &str = r#"
+const JOB: &str = concat!(
+    r#"
 set -eu
 test "$$" -eq 1
 test ! -e /home/ubuntu
@@ -167,6 +181,7 @@ failure() {
     fi
     exit 40
 }
+build_and_test() {
 cargo build --offline --frozen -j8 "$@" >/tmp/build-log 2>&1 || failure /tmp/build-log
 # The node creates tempdirs in its cwd. Keep the export read-only.
 # Exercise the edited supervisor and delivery modules without requiring
@@ -182,12 +197,22 @@ case "$2" in
 esac
 cargo test --offline --frozen -j8 "$@" -- --test-threads=1 >/tmp/test-log 2>&1 || failure /tmp/test-log
 grep -q '^test result: ok\. [1-9]' /tmp/test-log
+}
+"#,
+    include_str!("merge_tests/worker.sh"),
+    r#"
+if [ -n "${WORKER_LOCK:-}" ]; then
+    historical_worker "$@"
+else
+    build_and_test "$@"
+fi
 unset CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER
 cargo test --offline --frozen -j8 -p jetstreamer-horizon --example verify_archive --example reencode_archive -- --test-threads=1 >/tmp/archive-log 2>&1 || failure /tmp/archive-log
 grep -q '^test result: ok\. [1-9]' /tmp/archive-log
 cargo build --offline --frozen -j8 -p jetstreamer-horizon --example verify_samples >/tmp/example-log 2>&1 || failure /tmp/example-log
 /tmp/build/debug/examples/verify_samples /samples >/dev/null 2>&1 || exit 43
-"#;
+"#
+);
 
 fn command(
     toolchain: &Path,
@@ -252,6 +277,10 @@ fn command(
             bind_source(&dir)?
         ));
     }
+    let worker = historical::for_suite(suite);
+    if let Some(worker) = worker {
+        worker.mounts(&mut cmd)?;
+    }
     cmd.args([
         "--",
         "/usr/bin/env",
@@ -267,12 +296,12 @@ fn command(
         "CARGO_PROFILE_DEV_DEBUG=0",
         "RUST_MIN_STACK=67108864",
         "TMPDIR=/tmp",
-        "/bin/sh",
-        "-c",
-        JOB,
-        "merge-checks",
-    ])
-    .args(suite.split_ascii_whitespace());
+    ]);
+    if let Some(worker) = worker {
+        worker.variables(&mut cmd);
+    }
+    cmd.args(["/bin/sh", "-c", JOB, "merge-checks"])
+        .args(suite.split_ascii_whitespace());
     Ok(cmd)
 }
 
@@ -397,9 +426,13 @@ pub(super) fn run(
                         .take(1024)
                         .read_to_end(&mut output)?;
                     completed(status.code(), suite, &output)?;
-                    return Ok(json!({"status":"passed", "tree":tree, "target":suite,
+                    let mut checks = json!({"status":"passed", "tree":tree, "target":suite,
                         "offline":true, "archive_regression":true, "unit":unit,
-                        "elapsed_ms":start.elapsed().as_millis()}));
+                        "elapsed_ms":start.elapsed().as_millis()});
+                    if let Some(worker) = historical::for_suite(suite) {
+                        checks["historical_worker"] = worker.receipt();
+                    }
+                    return Ok(checks);
                 }
                 Ok(None) => {
                     thread::sleep(Duration::from_millis(100));
@@ -421,6 +454,13 @@ mod tests {
 
     #[test]
     fn every_proposal_builds_its_own_target() {
+        for focus in Focus::ALL {
+            assert!(target(focus.source().0).is_some(), "{focus:?}");
+        }
+        assert_eq!(
+            target("jetstreamer-horizon/src/message_instructions.rs"),
+            Some("-p jetstreamer-horizon --lib")
+        );
         assert_eq!(
             target("jetstreamer-node/src/historical_replay.rs"),
             Some("-p jetstreamer-node --bin jetstreamer-node")

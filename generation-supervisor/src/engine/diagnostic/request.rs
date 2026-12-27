@@ -32,13 +32,21 @@ pub struct Request {
 
 // A restored controller must see the same ticket that the original
 // writer entered in the failure journal, including its original age.
-pub(super) fn ticket_digest(db: &State, n: u64, ticket: &str) -> Result<String> {
+pub(crate) fn ticket_digest(db: &State, n: u64, ticket: &str) -> Result<String> {
+    checked_ticket(db, n, ticket, true)
+}
+
+pub(crate) fn closed_ticket_digest(db: &State, n: u64, ticket: &str) -> Result<String> {
+    checked_ticket(db, n, ticket, false)
+}
+
+fn checked_ticket(db: &State, n: u64, ticket: &str, open: bool) -> Result<String> {
     let (raw, entry, incident): (String, String, String) = db.conn.query_row(
         "SELECT t.request,j.message,t.incident FROM tickets t JOIN turns j ON j.epoch=t.epoch
            AND j.ticket=t.id AND j.role='failure'
-         WHERE t.epoch=?1 AND t.id=?2 AND t.result IS NULL AND
+         WHERE t.epoch=?1 AND t.id=?2 AND (t.result IS NULL)=?3 AND
           (SELECT count(*) FROM turns WHERE ticket=?2 AND role='failure')=1",
-        params![n, ticket],
+        params![n, ticket, open],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let parsed: Value = serde_json::from_str(&raw)?;

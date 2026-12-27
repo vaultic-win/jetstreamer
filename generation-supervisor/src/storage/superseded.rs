@@ -207,6 +207,94 @@ fn check_members(a: &Artifact, order: &Order, output: &Identity, end: i64) -> Re
     Ok(())
 }
 
+// Preserve the full pre-intent snapshot and its immutable scratch history
+// across interrupted deletion. The only permitted changes are the landing
+// pin, release of that pin and the replay, and the two retirement entries.
+// No open, staged or remotely held artifact can enter this path.
+pub(super) fn returned_history(c: &Connection, a: &Artifact) -> Result<String> {
+    let replay = format!("replay-{}-1", a.epoch);
+    let mut released = a.released.clone();
+    let mut consumers = a.consumers.clone();
+    let offset = match a.phase {
+        Cleared => 0,
+        Removing => {
+            ensure!(consumers.remove(PIN), "missing recovery pin");
+            1
+        }
+        Removed => {
+            ensure!(
+                consumers.is_empty() && released.remove(PIN) && released.remove(&replay),
+                "missing retired input pins"
+            );
+            consumers.insert(replay.clone());
+            2
+        }
+        _ => bail!("unresolved superseded snapshot"),
+    };
+    let version = a
+        .version
+        .checked_sub(offset)
+        .context("missing cleared snapshot")?;
+    ensure!(
+        a.kind == Kind::Snapshot
+            && !crate::replay::modern_epoch(a.epoch)
+            && a.creator == format!("e{}-a1", a.epoch)
+            && released.contains(&a.creator)
+            && a.set.is_some()
+            && a.lane.is_none()
+            && a.checkout.is_none()
+            && a.dir.is_some()
+            && a.epoch_dir.is_some()
+            && !released.contains(PIN)
+            && !released.contains(&replay)
+            && consumers == BTreeSet::from([replay]),
+        "unexpected returned input custody"
+    );
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&(
+        "returned-snapshot-v1",
+        a.id,
+        a.epoch,
+        &a.creator,
+        a.generation,
+        version,
+        &a.epoch_dir,
+        &a.dir,
+        a.manifest.digest()?,
+        &a.proofs,
+        consumers,
+        released,
+        &a.set,
+    ))?);
+    let mut q = c.prepare(
+        "SELECT version,json_array(version,generation,at,event,proof)
+         FROM storage_journal WHERE id=? ORDER BY version",
+    )?;
+    let mut rows = q.query([a.id.to_string()])?;
+    let mut seen = 0;
+    while let Some(r) = rows.next()? {
+        seen += 1;
+        ensure!(r.get::<_, u64>(0)? == seen, "interrupted snapshot history");
+        if seen <= version {
+            hash.update(r.get_ref(1)?.as_str()?.as_bytes());
+        }
+    }
+    ensure!(seen == a.version, "changed snapshot history");
+    let mut q = c.prepare(
+        "SELECT json_array(set_id,ordinal,binding,etag,delete_intent,absent_at,
+             verified,bytes,uploaded_at,verified_at,downloaded_at)
+         FROM storage_objects WHERE set_id IN (
+             SELECT json_extract(proof,'$[0]') FROM storage_journal
+             WHERE id=? AND event='durable restore receipt')
+         ORDER BY set_id,ordinal",
+    )?;
+    let mut rows = q.query([a.id.to_string()])?;
+    while let Some(r) = rows.next()? {
+        hash.update(r.get_ref(0)?.as_str()?.as_bytes());
+    }
+    Ok(hex::encode(hash.finalize()))
+}
+
 impl Store<'_> {
     pub(crate) fn retire_superseded(
         &self,
@@ -252,7 +340,11 @@ impl Store<'_> {
                     && a.creator != permit.creator
                     && a.lane.is_none()
                     && a.checkout.is_none()
-                    && a.set.is_none()
+                    && (a.set.is_none()
+                        || (index == 0
+                            && order.attempt == 1
+                            && !modern
+                            && matches!(a.phase, Cleared | Removing)))
                     && matches!(
                         (index, a.kind),
                         (0, Kind::Snapshot) | (1, Kind::Cache) | (2, Kind::Archive | Kind::Failure)
@@ -271,12 +363,22 @@ impl Store<'_> {
                 continue;
             }
             let partial = a.phase == Removing;
+            if a.set.is_some() {
+                self.landed_return(&a, order, &ids, drain)?;
+            }
             if !partial {
                 ensure!(
-                    matches!(a.phase, Writing | Retained),
+                    matches!(a.phase, Writing | Retained)
+                        || (a.phase == Cleared && a.set.is_some()),
                     "unsettled superseded storage"
                 );
                 self.verify_dir(&a)?;
+                if a.phase == Cleared {
+                    ensure!(
+                        self.snapshot_tree(&a)? == a.manifest,
+                        "changed returned snapshot"
+                    );
+                }
                 if a.phase == Writing {
                     a.manifest = if modern && a.kind == Kind::Cache {
                         let cache = agave::Cache::from_order(order, end, &output)?;
@@ -296,11 +398,14 @@ impl Store<'_> {
                 }
             }
             check_members(&a, order, &output, end)?;
-            let detail = json!({"epoch":n,"attempt":order.attempt,"operation":order.id,
+            let mut detail = json!({"epoch":n,"attempt":order.attempt,"operation":order.id,
                 "drain":drain,"superseded":supersession,"artifacts":ids,"artifact":id,
                 "manifest":a.manifest.digest()?,"replacement":permit.id,
-                "landing":permit.proof,"boundaries":permit.links})
-            .to_string();
+                "landing":permit.proof,"boundaries":permit.links});
+            if a.set.is_some() {
+                detail["returned_snapshot"] = json!(returned_history(self.db, &a)?);
+            }
+            let detail = detail.to_string();
             if partial {
                 ensure!(a.consumers.contains(PIN) && self.db.query_row::<bool, _, _>(
                     "SELECT EXISTS(SELECT 1 FROM storage_journal WHERE id=? AND version=? AND event=? AND proof=?)",
@@ -321,6 +426,18 @@ impl Store<'_> {
         for (_, mut a, detail) in work {
             let partial = a.phase == Removing;
             let (parent, name) = self.location(&a)?;
+            if a.set.is_some() {
+                // Sibling removals and the remote check may have taken time.
+                let fresh = self.load(a.id)?;
+                self.landed_return(&fresh, order, &ids, drain)?;
+                ensure!(
+                    fresh.version == a.version
+                        && fresh.phase == a.phase
+                        && serde_json::from_str::<serde_json::Value>(&detail)?["returned_snapshot"]
+                            == returned_history(self.db, &fresh)?,
+                    "changed returned snapshot before retirement"
+                );
+            }
             if !partial {
                 self.check_tree(&a)?;
                 self.check_unused(&a)?;

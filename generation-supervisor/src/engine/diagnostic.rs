@@ -20,6 +20,7 @@ mod inputs;
 mod legacy;
 mod replacement;
 mod request;
+pub(crate) use request::{closed_ticket_digest, ticket_digest};
 mod review;
 pub use request::{check_restore_request, plan_restore};
 mod target;
@@ -223,6 +224,32 @@ fn receipt(c: &Connection, n: u64, kind: &str, digest: &str) -> Result<Value> {
     )?;
     ensure!(sha(&raw) == digest, "changed diagnostic evidence");
     Ok(serde_json::from_str(&raw)?)
+}
+
+pub(crate) fn check_worker_drain(
+    db: &State,
+    e: &Epoch,
+    ticket: &str,
+    original: Uuid,
+    fix: &replay::WorkerRepair,
+) -> Result<()> {
+    let run = load(&db.conn, e)?.context("missing worker comparison")?;
+    ensure!(
+        run.original == original
+            && run.ticket == ticket
+            && run.receipt.as_ref() == Some(&fix.diagnostic_drain_sha256)
+            && consistent(db, e, ticket, original)?,
+        "changed worker comparison"
+    );
+    let order = effect(db, run.operation)?;
+    let view = evidence(db, e.epoch, ticket)?.context("missing diagnostic evidence")?;
+    ensure!(
+        matches!(view["state"].as_str(), Some("completed" | "failed"))
+            && order.plan.worker.sha256 == fix.base_worker_sha256
+            && cleanup::status_drain_hash(db, &order)? == fix.diagnostic_drain_sha256,
+        "scoped repair requires the exact physically drained comparison"
+    );
+    Ok(())
 }
 
 /// Explicit allowlist. No paths, environment, raw errors or producer output.
@@ -439,19 +466,30 @@ pub(super) fn snapshot(
 }
 
 pub(crate) fn acquired_snapshot(db: &State, e: &Epoch, old: &Order) -> Result<replay::FileProof> {
-    let meta = get::<Value>(&db.conn, &format!("snapshot:{}:{}", e.epoch, e.attempt))?
+    acquired_for_attempt(&db.conn, e.epoch, e.attempt, e.snapshot_bytes, old)
+}
+
+// A landed replacement owns the current epoch row. Check its predecessor
+// against the failed order's original size and attempt, never the new ones.
+pub(crate) fn acquired_for_attempt(
+    c: &Connection,
+    epoch: u64,
+    attempt: u64,
+    bytes: u64,
+    old: &Order,
+) -> Result<replay::FileProof> {
+    let meta = get::<Value>(c, &format!("snapshot:{}:{}", epoch, attempt))?
         .context("missing snapshot binding")?;
     let digest = meta["file"].as_str().context("missing snapshot digest")?;
-    let file: replay::FileProof =
-        serde_json::from_value(receipt(&db.conn, e.epoch, "snapshot", digest)?)?;
+    let file: replay::FileProof = serde_json::from_value(receipt(c, epoch, "snapshot", digest)?)?;
     let drain = receipt(
-        &db.conn,
-        e.epoch,
+        c,
+        epoch,
         "drain",
         meta["drain"].as_str().context("missing snapshot drain")?,
     )?;
-    let raw:String=db.conn.query_row("SELECT result FROM effects WHERE epoch=? AND id=? AND kind='acquire' AND json_extract(spec,'$.attempt')=?",
-        params![e.epoch,drain["id"].as_str(),e.attempt],|r|r.get(0))?;
+    let raw:String=c.query_row("SELECT result FROM effects WHERE epoch=? AND id=? AND kind='acquire' AND json_extract(spec,'$.attempt')=?",
+        params![epoch,drain["id"].as_str(),attempt],|r|r.get(0))?;
     let acquired: ResultFile = serde_json::from_str(&raw)?;
     ensure!(
         drain["physically_drained"] == true
@@ -461,9 +499,9 @@ pub(crate) fn acquired_snapshot(db: &State, e: &Epoch, old: &Order) -> Result<re
             && acquired.error.is_none()
             && acquired.result == json!(file)
             && meta["manifest"] == old.plan.manifest_fingerprint
-            && meta["size"] == e.snapshot_bytes
+            && meta["size"] == bytes
             && file.path == old.plan.snapshot_path()
-            && file.bytes == e.snapshot_bytes
+            && file.bytes == bytes
             && file.identity.mode & 0o222 == 0,
         "retained snapshot no longer matches the acquired file"
     );
@@ -610,7 +648,8 @@ fn launch(
     observation: Option<&r2::Bound>,
 ) -> Result<bool> {
     let mut e = db.epoch(n)?;
-    if !eligible(&e)
+    if cfg.replay.worker_repairs.contains_key(&n)
+        || !eligible(&e)
         || e.operation.is_some()
         || e.owner.is_some()
         || !release.exclusive.contains(&n)

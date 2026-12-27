@@ -122,7 +122,9 @@ pub(super) fn sender_for(
     upgrade: Option<Upgrade>,
     epoch: u64,
 ) -> executor::TraceSender {
-    let mut sender = grant.clone();
+    // Reproduce the failed epoch's observer lineage without importing an
+    // unrelated production change from a later release.
+    let mut sender = grant.for_epoch(epoch);
     // The turbine loader extends the exact turbine experiment. The separate
     // passive loader remains available only on the ordinary loader route.
     let turbine_ed25519 = epoch == TURBINE_EPOCH && upgrade == Some(Upgrade::TurbineEd25519);
@@ -926,6 +928,17 @@ pub(crate) fn previous_failure(
         current.ticket == ticket && current.original == original,
         "different replay ticket"
     );
+    Ok(predecessor(db, e, &current, &next)?.map(|(_, _, detail)| detail))
+}
+
+// Both the running marker and a completed replay's read-only comparison
+// must follow the same immutable replacement edge.
+pub(super) fn predecessor(
+    db: &State,
+    e: &Epoch,
+    current: &Run,
+    next: &Order,
+) -> Result<Option<(Run, Order, Value)>> {
     let (count, pin): (usize, Option<String>) = db.conn.query_row(
         "SELECT count(*), min(sha) FROM evidence WHERE epoch=? AND kind='diagnostic_replaced'
          AND json_extract(data,'$.replacement')=?",
@@ -957,14 +970,14 @@ pub(crate) fn previous_failure(
     validate(db, e, &prior, &old)?;
     ensure!(
         link["replacement_spec"] == current.spec
-            && prior.ticket == ticket
-            && prior.original == original
+            && prior.ticket == current.ticket
+            && prior.original == current.original
             && old.issued < next.issued
-            && same_replay(&old, &next),
+            && same_replay(&old, next),
         "different replay predecessor"
     );
     match closed(db, &prior, &old)? {
-        Some(("failed", _, detail)) => Ok(Some(detail)),
+        Some(("failed", _, detail)) => Ok(Some((prior, old, detail))),
         Some(("time_limit", ..)) if link["reason"] == "legacy_runtime_limit" => Ok(None),
         _ => bail!("unverified replay predecessor"),
     }
@@ -972,7 +985,7 @@ pub(crate) fn previous_failure(
 
 // Re-read the immutable result, rather than accepting a hint from an agent,
 // an estimate on the screen or the presence of a local scratch directory.
-fn closed(
+pub(super) fn closed(
     db: &State,
     prior: &Run,
     order: &Order,

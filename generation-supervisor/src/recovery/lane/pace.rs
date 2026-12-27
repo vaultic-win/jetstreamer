@@ -12,6 +12,19 @@ pub(super) struct Pace {
 }
 
 impl Session {
+    pub(super) fn next_excerpt(&self, n: u64, request: &V) -> Option<Focus> {
+        let pace = self.pace.as_ref()?;
+        let first = Focus::suggested(n, request)?;
+        if pace.blocked == 0 {
+            return Some(first);
+        }
+        if !pace.visited.contains(&self.focus) {
+            return None;
+        }
+        std::iter::once(first)
+            .chain(first.related().iter().copied())
+            .find(|f| !pace.visited.contains(f) && f.available(n, request))
+    }
     // Use the ordinary review interval to sample the full checked request.
     // Leave its context hash, transcript and authorization inputs untouched.
     pub(super) fn defer_review(
@@ -146,6 +159,42 @@ mod tests {
     }
 
     const REV: Option<(&str, &str)> = Some(("agent", "release"));
+
+    #[test]
+    fn repeated_blocked_turns_get_related_source_then_keep_their_backoff() -> Result<()> {
+        let mut s = Session::default();
+        let mut r = packet();
+        r["epoch"] = json!(280);
+        r["incident"]["epoch"] = json!(280);
+        r["runtime_selection"] = json!({"runtime":"solana-v1.8.11"});
+        r["diagnostic_replay"]["diagnostic"] = json!({"execution_mismatch":{"actual":
+            {"Error":{"InstructionError":{"error":"InvalidAccountData"}}}}});
+        assert!(!s.defer_review(&r, REV, 0, 100)?);
+        for f in [
+            Focus::Loader18,
+            Focus::Finalize18,
+            Focus::Syscalls18,
+            Focus::FeatureAccounts18,
+        ] {
+            assert_eq!(s.next_excerpt(280, &r), Some(f));
+            s.focus = f;
+            s.record_review(true, &blocked(), 100);
+            s.focus = Focus::Reader;
+            assert_eq!(s.next_excerpt(280, &r), None);
+            s.focus = f;
+        }
+        assert_eq!(s.next_excerpt(280, &r), None);
+        for _ in 4..12 {
+            s.record_review(true, &blocked(), 100);
+        }
+        assert!(s.defer_review(&r, REV, 0, 200)?);
+        assert!(!s.defer_review(&r, REV, 1, 201)?);
+        assert_eq!(s.next_excerpt(280, &r), Some(Focus::Loader18));
+        r["retry_basis"] = json!({"id":"guarded"});
+        assert!(!s.defer_review(&r, REV, 1, 202)?);
+        assert_eq!(s.next_excerpt(280, &r), None);
+        Ok(())
+    }
 
     #[test]
     fn changing_words_and_counters_cannot_extend_or_escape_the_deadline() -> Result<()> {

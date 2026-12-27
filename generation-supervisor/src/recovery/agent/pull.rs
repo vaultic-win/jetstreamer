@@ -1,6 +1,8 @@
 //! A repair owns one file in an exported snapshot. The remote is the only
 //! shared serialization point. Never update a checkout or use a force push.
-use super::{Advice, Config, capture, check, excerpt, goal::Focus, session, validate_advice};
+use super::{
+    Advice, Config, capture, capture_source, check, goal::Focus, session, validate_advice,
+};
 use crate::state::sha;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -68,7 +70,7 @@ printf '%s' "$?" > status"#,
         .as_secs()
         .min(10);
     ensure!(seconds > 0, "content merge timed out");
-    let output = capture(cmd, vec![], seconds, cancel)?;
+    let output = capture_source(cmd, vec![], seconds, cancel)?;
     ensure!(
         !cancel.load(Ordering::Acquire) && Instant::now() < deadline,
         "content merge interrupted"
@@ -303,7 +305,7 @@ impl Gate<'_> {
         );
         let mut cmd = self.git_command();
         cmd.args(["cat-file", "blob", &format!("{tip}:{file}")]);
-        let bytes = capture(
+        let bytes = capture_source(
             cmd,
             vec![],
             self.deadline
@@ -377,7 +379,8 @@ impl Gate<'_> {
             candidate_sha256,
             ..
         } = &intent.plan;
-        let (file, anchor) = focus.source();
+        let file = focus.source().0;
+        ensure!(focus.for_epoch(epoch), "foreign runtime in merge intent");
         ensure!(
             intent.plan.epoch == epoch
                 && intent.plan.source == self.cfg.revision
@@ -388,7 +391,7 @@ impl Gate<'_> {
         self.ancestor(base, tip)?;
         let input = self.source(base, file)?;
         validate_advice(edit)?;
-        let candidate = check(edit, &input, excerpt(&input, anchor)?)?.context("empty merge")?;
+        let candidate = check(edit, &input, focus.snippet(&input)?)?.context("empty merge")?;
         ensure!(
             sha(&candidate) == *candidate_sha256
                 && !super::super::checks::denies_change(file, &input, &candidate)
@@ -710,6 +713,16 @@ mod tests {
     #[test]
     #[ignore = "requires read-only Git SSH, authenticated inventory and host sandbox"]
     fn live_merge_checks_without_publication() -> Result<()> {
+        rehearse_merge(Focus::Reader)
+    }
+
+    #[test]
+    #[ignore = "requires authenticated inventory and host sandbox"]
+    fn live_worker_checks_without_publication() -> Result<()> {
+        rehearse_merge(Focus::FeatureAccounts18)
+    }
+
+    fn rehearse_merge(focus: Focus) -> Result<()> {
         let path = PathBuf::from(env::var_os("GS_R2_SAMPLE_INVENTORY").context("inventory")?);
         let root = tempfile::tempdir_in(path.parent().unwrap())?;
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -728,8 +741,14 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(1800);
         let cancel = AtomicBool::new(false);
         let gate = Gate::new(&cfg, work, &cancel, deadline)?;
-        let tip = gate.start().context("read account-updates")?;
-        let (file, _) = Focus::Reader.source();
+        let tip = if focus == Focus::Reader {
+            gate.start().context("read account-updates")?
+        } else {
+            // Exercise the local worker and its pinned toolchain before publication.
+            gate.snapshot("source")?;
+            cfg.revision.clone()
+        };
+        let (file, _) = focus.source();
         let original = gate.source(&tip, file)?;
         let candidate = format!("{original}\n// Local export check\n");
         let tree = gate.tree(&tip, file, &candidate)?;
@@ -756,6 +775,10 @@ mod tests {
         )?;
         assert_eq!(status["tree"], tree);
         assert_eq!(status["archive_regression"], true);
+        if focus == Focus::FeatureAccounts18 {
+            assert_eq!(status["historical_worker"]["rustc"], "1.52.1");
+            assert_eq!(status["historical_worker"]["stdio"], true);
+        }
         Ok(())
     }
     fn fixture(root: &Path) -> Result<(Config, PathBuf)> {
@@ -826,7 +849,7 @@ mod tests {
     }
 
     fn prepare(g: &Gate<'_>, base: &str, n: u64, old: &str, new: &str) -> Result<Intent> {
-        let (file, anchor) = Focus::Reader.source();
+        let file = Focus::Reader.source().0;
         let original = g.source(base, file)?;
         let edit = Advice {
             original: old.into(),
@@ -834,7 +857,7 @@ mod tests {
             summary: "fixture".into(),
             next: "revise".into(),
         };
-        let candidate = check(&edit, &original, excerpt(&original, anchor)?)?.unwrap();
+        let candidate = check(&edit, &original, Focus::Reader.snippet(&original)?)?.unwrap();
         let tree = g.tree(base, file, &candidate)?;
         g.export(&g.dir.join("checkout"), file, &candidate)?;
         let checks = json!({"tree":tree,"status":"passed","archive_regression":true,"offline":true,"permanent_fix_review":true});

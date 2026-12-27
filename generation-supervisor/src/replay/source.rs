@@ -435,6 +435,47 @@ pub struct PrivateTail {
     pub index_and_log_bytes: u64,
 }
 
+/// Opt-in, single-epoch production repair, separately pinned by the issuer.
+/// The shared executable and all diagnostic controls keep their original pins.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerRepair {
+    pub worker: Bound,
+    pub base_worker_sha256: String,
+    pub source_revision: String,
+    pub ticket_sha256: String,
+    pub failure_sha256: String,
+    pub diagnostic_drain_sha256: String,
+}
+
+impl WorkerRepair {
+    pub(crate) fn validate(&self, n: u64, base: &str) -> Result<()> {
+        self.worker.validate()?;
+        ensure!(
+            runtime(n)? == "solana-v1.8.11"
+                && self.base_worker_sha256 == base
+                && self.worker.sha256 != base
+                && self.source_revision.len() == 40
+                && self
+                    .source_revision
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && self.source_revision.bytes().any(|b| b != b'0')
+                && [
+                    base,
+                    &self.worker.sha256,
+                    &self.ticket_sha256,
+                    &self.failure_sha256,
+                    &self.diagnostic_drain_sha256
+                ]
+                .into_iter()
+                .all(|h| files::sha(h) && h.bytes().any(|b| b != b'0')),
+            "invalid scoped historical repair"
+        );
+        Ok(())
+    }
+}
+
 /// Reuse one sealed build set across a range. Each input report is indexed by
 /// its absolute path, mapped to the separately reviewed sha256: fingerprint.
 /// The parent directory must exist and each epoch gets a distinct child.
@@ -447,6 +488,8 @@ pub struct ReplayTemplate {
     /// Isolated historical workers only. Agave runs inside the pinned node.
     #[serde(default)]
     pub workers: BTreeMap<String, Bound>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub worker_repairs: BTreeMap<u64, WorkerRepair>,
     pub genesis: PathBuf,
     pub threads: usize,
     #[serde(default)]
@@ -516,6 +559,10 @@ pub fn audit_cohort(inputs: &Bound, campaign: std::ops::RangeInclusive<u64>) -> 
     let (cohort, fingerprint) = source.joint(first, last)?;
     let terminals = super::checks::audit_expectations(&expectations, &cohort)?;
     let route = runtime(first)?;
+    ensure!(
+        source.worker_repairs.range(first..=last).next().is_none(),
+        "a scoped worker cannot represent a joint cohort"
+    );
     let worker = source.workers.get(route).context("missing cohort worker")?;
     let node = source.nodes.get(&first).unwrap_or(&source.node);
     ReplayPlan::verify_ranges(source.slot_ranges.get(&first), first, last)?;
@@ -693,6 +740,19 @@ impl ReplayTemplate {
                     .get(route)
                     .with_context(|| format!("missing sealed worker {route}"))?
             };
+            let worker =
+                if let Some(repair) = self.worker_repairs.get(&epoch) {
+                    repair.validate(epoch, &worker.sha256)?;
+                    ensure!(
+                        private_tail.is_none()
+                            && self.workers.values().all(|w| w.path != repair.worker.path
+                                && w.sha256 != repair.worker.sha256),
+                        "repair requires an independent historical worker"
+                    );
+                    &repair.worker
+                } else {
+                    worker
+                };
             let plan = ReplayPlan {
                 epoch,
                 private_tail,

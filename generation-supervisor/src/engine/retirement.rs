@@ -120,16 +120,19 @@ fn failed(
     }
     if v["reason"] == repair::RETRY {
         let (cfg, revision, sender) = release.context("missing retry release")?;
-        ensure!(
-            cfg.assigned.contains(&n)
-                && !db.paused()?
-                && !get::<bool>(c, "drain")?.unwrap_or(false)
-                && matches!(e.phase, Phase::Reconcile | Phase::Planned)
-                && !handoff::queued(db, n)?
-                && Intake::load(c, &db.config)?.includes(n),
-            "protected replay attempt"
-        );
-        repair::check_retry_dispatch(c, &e, cfg, revision, sender)?;
+        let dispatch = || -> Result<()> {
+            ensure!(
+                cfg.assigned.contains(&n)
+                    && !db.paused()?
+                    && !get::<bool>(c, "drain")?.unwrap_or(false)
+                    && matches!(e.phase, Phase::Reconcile | Phase::Planned)
+                    && !handoff::queued(db, n)?
+                    && Intake::load(c, &db.config)?.includes(n),
+                "protected replay attempt"
+            );
+            repair::check_retry_dispatch(c, &e, cfg, revision, sender)
+        };
+        dispatch()?;
         let retry = v["retry"].as_str().context("missing replay restart")?;
         let failure = repair::replay_restart(db, &e, retry)?;
         let action = &failure["diagnostics"]["actions"][0];
@@ -163,6 +166,7 @@ fn failed(
                     && (r.scratch_set.is_none() || (r.id == ids[0] && r.phase == Cleared))
                     && r.consumers == now.consumers)
                 && matches!(roles[0].phase, Retained | Cleared)
+                && (roles[0].phase == Cleared) == roles[0].scratch_set.is_some()
                 && !roles[0].consumers.is_empty()
                 && roles[2].kind == Kind::Archive
                 && roles[2].phase == Writing
@@ -174,14 +178,33 @@ fn failed(
         for id in ids {
             s.path(id)?;
         }
-        if roles[0].scratch_set.is_some() {
-            s.checked_repair_return(ids[0], order.id)?;
-        }
+        let returned = if roles[0].scratch_set.is_some() {
+            s.checked_retry_return(db, &e, &ids, &order)?
+        } else {
+            None
+        };
         // Only a closed, numeric accounts cache can be regenerated. Neither
         // the input nor the output (even an empty .jet) loses a single pin.
         let manifest = s.failed_cache_digest(cache.id)?;
-        let body = json!({"epoch":n,"attempt":attempt,"cache":cache.id,"manifest":manifest,
+        let mut body = json!({"epoch":n,"attempt":attempt,"cache":cache.id,"manifest":manifest,
             "operation":order.id,"drain":digest,"retry":retry,"superseded":hash});
+        if let Some(file) = returned {
+            // Both paced reads can outlive an admission window. Bind the
+            // installed copy to this cache review only after rechecking the
+            // original disposition, consumer and full file identity.
+            dispatch()?;
+            ensure!(
+                !preserved_retry(c, &v)?
+                    && has_proof(c, n, "superseded", hash, raw)?
+                    && get::<Value>(c, key)?.as_ref() == Some(&v)
+                    && repair::replay_restart(db, &e, retry)? == failure,
+                "supersession changed during cache review"
+            );
+            check_unpublished(db, &e, &ids, &order, &receipt)?;
+            s.confirm_retry_return(db, &e, &ids, &order, &file)?;
+            body["returned_snapshot"] = json!({"artifact":ids[0],"set":roles[0].scratch_set,
+                "file_proof_sha256":sha(serde_json::to_vec(&file)?)});
+        }
         let raw = serde_json::to_string(&body)?;
         ensure!(
             !cache.consumers.is_empty() || has_proof(c, n, "lane_retry_cache", &sha(&raw), &raw)?,
@@ -747,6 +770,27 @@ mod tests {
 
     fn restart() -> Result<(TempDir, State, Epoch, Order, Config)> {
         let (dir, db, n, id) = review_fixture(None)?;
+        commit_restart(dir, db, n, id)
+    }
+
+    fn restored_restart(rotations: usize) -> Result<(TempDir, State, Epoch, Order, Config)> {
+        let (dir, db, e, replay, _) = crate::engine::tests::restored_snapshot::restored(rotations)?;
+        let id = db
+            .conn
+            .query_row("SELECT id FROM tickets WHERE epoch=?", [e.epoch], |r| {
+                r.get(0)
+            })?;
+        fs::create_dir(replay.plan.cache_path().join("accounts"))?;
+        fs::write(replay.plan.cache_path().join("accounts/100.1"), b"cache")?;
+        commit_restart(dir, db, e.epoch, id)
+    }
+
+    fn commit_restart(
+        dir: TempDir,
+        db: State,
+        n: u64,
+        id: String,
+    ) -> Result<(TempDir, State, Epoch, Order, Config)> {
         let original = db.epoch(n)?;
         let mut e = original.clone();
         let ids: [Uuid; 3] = original.artifacts.as_slice().try_into()?;
@@ -866,6 +910,173 @@ mod tests {
         allocate(&db, &mut fresh)?;
         assert_eq!(fresh.attempt, old.attempt + 1);
         assert!(fresh.artifacts.iter().all(|id| !old.artifacts.contains(id)));
+        Ok(())
+    }
+
+    #[test]
+    fn first_replay_return_binds_the_installed_copy_and_only_releases_cache() -> Result<()> {
+        for rotations in [1, 2] {
+            let (_tmp, db, old, order, cfg) = restored_restart(rotations)?;
+            let n = old.epoch;
+            let snapshot = old.artifacts[0];
+            let installed = order.plan.verify_snapshot()?;
+            let acquired = diagnostic::acquired_snapshot(&db, &old, &order)?;
+            assert_ne!(acquired.identity, installed.identity);
+            let before = storage::explain(&db.conn, &db.config.node)?;
+            let input = before.iter().find(|r| r.id == snapshot).unwrap();
+            let set = input.scratch_set.unwrap();
+            assert_eq!(input.phase, Cleared);
+            assert!(
+                store(&db)?
+                    .checked_repair_return(snapshot, order.id)
+                    .is_err()
+            );
+            for _ in 0..2 {
+                sweep(&db, &cfg)?;
+                let gate =
+                    get::<Option<String>>(&db.conn, &format!("gate:superseded:{n}:1"))?.flatten();
+                assert!(gate.is_none(), "{gate:?}");
+                let rows = storage::explain(&db.conn, &db.config.node)?;
+                for (index, id) in old.artifacts.iter().enumerate() {
+                    let now = rows.iter().find(|r| r.id == *id).unwrap();
+                    if index == 1 {
+                        assert!(now.consumers.is_empty());
+                        assert_eq!(now.reason, "eligible");
+                    } else {
+                        let prior = before.iter().find(|r| r.id == *id).unwrap();
+                        assert_eq!(now.phase, prior.phase);
+                        assert_eq!(now.scratch_set, prior.scratch_set);
+                        assert_eq!(now.consumers, prior.consumers);
+                        assert!(!now.consumers.is_empty());
+                    }
+                }
+                let body: String = db.conn.query_row(
+                    "SELECT data FROM evidence WHERE kind='lane_retry_cache' AND epoch=?",
+                    [n],
+                    |r| r.get(0),
+                )?;
+                let proof: Value = serde_json::from_str(&body)?;
+                assert_eq!(proof["operation"], json!(order.id));
+                assert_eq!(
+                    proof["returned_snapshot"],
+                    json!({"artifact":snapshot,"set":set,
+                    "file_proof_sha256":sha(serde_json::to_vec(&installed)?)})
+                );
+                assert_eq!(installed, order.plan.verify_snapshot()?);
+                assert_eq!(acquired, diagnostic::acquired_snapshot(&db, &old, &order)?);
+                assert_eq!(fs::read(order.plan.archive_path())?, b"partial replay");
+                let supersession = get::<Value>(&db.conn, &format!("superseded:{n}:1"))?.unwrap();
+                // Reopen the gap between the cache release and completion marker.
+                let marker = format!("released:{}", sha(serde_json::to_vec(&supersession)?));
+                assert_eq!(
+                    db.conn
+                        .execute("DELETE FROM settings WHERE k=?", [marker])?,
+                    1
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pre_replay_return_refuses_unconfirmed_scratch_upload_or_reader_history() -> Result<()> {
+        for mutation in [
+            "scratch",
+            "missing set",
+            "late upload",
+            "pin",
+            "install",
+            "acquire",
+            "prior replay",
+            "delivery",
+            "consumer",
+            "exchanged input",
+            "wrong ticket",
+        ] {
+            let (_tmp, db, old, order, cfg) = restored_restart(1)?;
+            let c = &db.conn;
+            let changed = match mutation {
+                "scratch" => c.execute("UPDATE storage_objects SET absent_at=NULL WHERE ordinal=0", [])?,
+                "missing set" => c.execute(
+                    "UPDATE storage_artifacts SET data=json_set(data,'$.set',NULL) WHERE id=?",
+                    [old.artifacts[0].to_string()])?,
+                "late upload" => c.execute("UPDATE storage_objects SET uploaded_at=absent_at+1 WHERE ordinal=0", [])?,
+                "pin" => c.execute("UPDATE storage_journal SET proof='other' WHERE event='pin' AND proof LIKE 'replay-%'", [])?,
+                "install" => c.execute("UPDATE evidence SET data='{}' WHERE kind='storage-restore-installed'", [])?,
+                "acquire" => c.execute("UPDATE evidence SET data='{}' WHERE kind='snapshot'", [])?,
+                "prior replay" | "delivery" => c.execute(
+                    "INSERT INTO effects(rowid,id,epoch,generation,started,kind,spec,result)
+                     SELECT -1,'extra',epoch,generation,started,?,spec,result FROM effects WHERE kind='warmup'",
+                    [if mutation == "prior replay" { "warmup" } else { "local_checks" }])?,
+                "consumer" => {
+                    let s = store(&db)?;
+                    s.pin(old.artifacts[0], "other")?;
+                    s.release(old.artifacts[0], "other")?;
+                    1
+                }
+                "exchanged input" => {
+                    let staged = db.dir.join("changed");
+                    fs::copy(order.plan.snapshot_path(), &staged)?;
+                    fs::rename(staged, order.plan.snapshot_path())?;
+                    1
+                }
+                "wrong ticket" => c.execute("UPDATE tickets SET result='{}'", [])?,
+                _ => unreachable!()
+            };
+            assert!(changed > 0, "{mutation}");
+            sweep(&db, &cfg)?;
+            assert!(
+                get::<Option<String>>(c, &format!("gate:superseded:{}:1", old.epoch))?
+                    .flatten()
+                    .is_some(),
+                "{mutation}"
+            );
+            assert!(
+                storage::explain(c, &db.config.node)?
+                    .iter()
+                    .all(|r| !r.consumers.is_empty()),
+                "{mutation}"
+            );
+            assert_eq!(fs::read(order.plan.archive_path())?, b"partial replay");
+            assert_eq!(
+                fs::read(order.plan.cache_path().join("accounts/100.1"))?,
+                b"cache"
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT COUNT(*) FROM evidence WHERE kind='lane_retry_cache'",
+                    [],
+                    |r| r.get::<_, u64>(0)
+                )?,
+                0
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn retry_rechecks_file_identity_after_both_paced_reads() -> Result<()> {
+        let (_tmp, db, old, order, _) = restored_restart(1)?;
+        let s = store(&db)?;
+        let e = db.epoch(old.epoch)?;
+        let ids = old.artifacts.as_slice().try_into()?;
+        let file = s.checked_retry_return(&db, &e, &ids, &order)?.unwrap();
+        s.failed_cache_digest(ids[1])?;
+        s.confirm_retry_return(&db, &e, &ids, &order, &file)?;
+        let mut other = file.clone();
+        other.sha256 = sha("other");
+        assert!(
+            s.confirm_retry_return(&db, &e, &ids, &order, &other)
+                .is_err()
+        );
+        let staged = db.dir.join("replacement");
+        fs::copy(&file.path, &staged)?;
+        fs::rename(staged, &file.path)?;
+        assert_eq!(order.plan.verify_snapshot()?.sha256, file.sha256);
+        assert!(
+            s.confirm_retry_return(&db, &e, &ids, &order, &file)
+                .is_err()
+        );
         Ok(())
     }
 

@@ -10,6 +10,9 @@ pub struct TraceSender {
     pub source_revision: String,
     pub base_node_sha256: String,
     pub workers: BTreeMap<String, String>,
+    /// A second explicit copy in the ownership release. Empty for legacy orders.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub worker_repairs: BTreeMap<u64, replay::WorkerRepair>,
     /// Diagnostic-only, independent of both the producer and parent pins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_trace: Option<WorkerObserver>,
@@ -135,6 +138,13 @@ impl WorkerObserver {
 }
 
 impl TraceSender {
+    // Orders and one-use grants only depend on this epoch's replacement.
+    pub(crate) fn for_epoch(&self, epoch: u64) -> Self {
+        let mut pin = self.clone();
+        pin.worker_repairs.retain(|&n, _| n == epoch);
+        pin
+    }
+
     /// Run an explicit offline qualification. Only the release issuer can
     /// activate this result, by binding it into a reviewed ownership document.
     pub fn qualify(
@@ -143,6 +153,7 @@ impl TraceSender {
         source_revision: String,
     ) -> Result<Self> {
         let sender = Self {
+            worker_repairs: template.worker_repairs.clone(),
             worker_trace: None,
             boundary_worker: None,
             freeze_worker: None,
@@ -508,6 +519,12 @@ impl TraceSender {
     }
 
     pub(crate) fn probe(&self) -> Result<()> {
+        let mut checked = std::collections::BTreeSet::new();
+        for fix in self.worker_repairs.values() {
+            if checked.insert((&fix.worker.path, &fix.worker.sha256)) {
+                trace::probe::check_mainnet_worker(&fix.worker)?;
+            }
+        }
         // Experimental builds share the earlier probes. A positive self-check
         // for one experiment disqualifies that image for every other role.
         for observer in self.observers_before_turbine_ed25519() {
@@ -571,6 +588,23 @@ impl TraceSender {
     fn check_base(&self, base: &replay::Bound) -> Result<()> {
         self.node.validate()?;
         base.validate()?;
+        for (&epoch, fix) in &self.worker_repairs {
+            fix.validate(
+                epoch,
+                self.workers
+                    .get(OBSERVED_RUNTIME)
+                    .context("missing original worker")?,
+            )?;
+            let w = &fix.worker;
+            ensure!(
+                self.observers()
+                    .map(|obs| &obs.worker)
+                    .chain([base, &self.node])
+                    .all(|p| p.sha256 != w.sha256 && p.path != w.path)
+                    && !self.workers.values().any(|digest| digest == &w.sha256),
+                "a production repair cannot reuse a parent, base worker or observer"
+            );
+        }
         ensure!(
             self.boundary_worker.is_none() || self.worker_trace.is_some(),
             "missing initial observer"
@@ -647,6 +681,14 @@ impl TraceSender {
 
     pub(crate) fn validate(&self, template: &replay::ReplayTemplate) -> Result<()> {
         self.check_base(&template.node)?;
+        ensure!(
+            self.worker_repairs == template.worker_repairs
+                && self
+                    .worker_repairs
+                    .values()
+                    .all(|fix| template.workers.values().all(|p| p.path != fix.worker.path)),
+            "replacement worker release differs from replay template"
+        );
         // Individually qualified production overrides need a separate review.
         ensure!(
             template.nodes.is_empty()
@@ -676,7 +718,10 @@ impl TraceSender {
         ensure!(
             self.observers()
                 .all(|observer| observer.worker.path != plan.worker.path)
-                && self.workers.get(runtime) == Some(&plan.worker.sha256)
+                && match self.worker_repairs.get(&plan.epoch) {
+                    Some(fix) => plan.private_tail.is_none() && plan.worker == fix.worker,
+                    None => self.workers.get(runtime) == Some(&plan.worker.sha256),
+                }
                 && replay::runtime(plan.through())? == runtime,
             "trace sender does not cover this worker"
         );
@@ -694,6 +739,10 @@ impl Order {
         let Some(sender) = &self.trace_sender else {
             return Ok(None);
         };
+        ensure!(
+            !sender.worker_repairs.contains_key(&self.plan.epoch),
+            "production repair is not a diagnostic control"
+        );
         if sender.ed25519_281 {
             // Check the flag before any sibling can select a different worker.
             // verify_plan requires the combined worker and its return-data control.
@@ -893,6 +942,7 @@ mod tests {
                 ),
                 (OBSERVED_RUNTIME.into(), base.sha256.clone()),
             ]),
+            worker_repairs: Default::default(),
             worker_trace: None,
             boundary_worker: None,
             freeze_worker: None,
@@ -1193,6 +1243,7 @@ mod tests {
                 .keys()
                 .map(|k| (k.clone(), base.sha256.clone()))
                 .collect(),
+            worker_repairs: Default::default(),
             worker_trace: Some(pin("initial")),
             boundary_worker: Some(pin("boundary")),
             freeze_worker: Some(pin("freeze")),
@@ -1298,6 +1349,7 @@ mod tests {
             source_revision: "a".repeat(40),
             base_node_sha256: template.node.sha256.clone(),
             workers: BTreeMap::from([(OBSERVED_RUNTIME.into(), base.sha256.clone())]),
+            worker_repairs: Default::default(),
             worker_trace: Some(pin("initial")),
             boundary_worker: Some(pin("boundary")),
             freeze_worker: Some(pin("freeze")),
@@ -2175,6 +2227,7 @@ mod tests {
         };
         let runtime = replay::runtime(old.epoch)?;
         let grant = TraceSender {
+            worker_repairs: Default::default(),
             worker_trace: None,
             boundary_worker: None,
             freeze_worker: None,

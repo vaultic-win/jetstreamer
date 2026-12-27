@@ -1,7 +1,9 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
-fn restored(rotations: usize) -> Result<(TempDir, State, Epoch, Order, replay::FileProof)> {
+pub(in crate::engine) fn restored(
+    rotations: usize,
+) -> Result<(TempDir, State, Epoch, Order, replay::FileProof)> {
     let (tmp, db, mut e, p) = campaign()?;
     let n = e.epoch;
     e.inventory = "missing".into();

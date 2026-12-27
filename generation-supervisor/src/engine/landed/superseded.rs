@@ -30,8 +30,13 @@ fn candidates(
            AND a.node=?2 AND json_extract(a.data,'$.phase')='Removed'
            AND EXISTS(SELECT 1 FROM json_each(s.v,'$.artifacts') ids
              JOIN storage_artifacts old ON old.id=ids.value
-             WHERE old.node=?2 AND json_extract(old.data,'$.set') IS NULL
-               AND json_extract(old.data,'$.phase') IN ('Writing','Retained','Removing'))
+             WHERE old.node=?2 AND (
+                (json_extract(old.data,'$.set') IS NULL
+                  AND json_extract(old.data,'$.phase') IN ('Writing','Retained','Removing'))
+                OR (ids.key=0 AND json_extract(s.v,'$.attempt')=1
+                  AND json_extract(old.data,'$.kind')='Snapshot'
+                  AND json_type(old.data,'$.set')='object'
+                  AND json_extract(old.data,'$.phase') IN ('Cleared','Removing'))))
          ORDER BY l.at, e.epoch, s.k",
     )?;
     let rows = stmt.query_map(params![epoch, node], |row| {
@@ -172,8 +177,18 @@ fn attempt(
     let rows = storage::explain(c, &db.config.node)?;
     let roles = retirement::assignment(&rows, n, attempt, ids)?;
     ensure!(
-        roles.iter().all(|row| row.scratch_set.is_none()),
-        "attempt has scratch custody"
+        roles
+            .iter()
+            .enumerate()
+            .all(|(i, row)| row.scratch_set.is_none()
+                || (i == 0
+                    && attempt == 1
+                    && !replay::modern_epoch(n)
+                    && matches!(
+                        row.phase,
+                        storage::Phase::Cleared | storage::Phase::Removing
+                    ))),
+        "attempt has unresolved scratch custody"
     );
     storage.retire_superseded(permit, &order, r.observed, ids, &hash, &drain)?;
     // The older sweep can now stop retrying its pre-landing cache review.

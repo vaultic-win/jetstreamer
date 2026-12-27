@@ -25,6 +25,10 @@ pub(crate) struct Review {
 }
 
 impl Review {
+    pub(crate) fn repairs_worker(&self) -> bool {
+        self.focus.source().0.starts_with("historical-runtime/")
+    }
+
     pub fn new(focus: Focus, reply: &Reply) -> Option<Self> {
         if reply.check != "syntax_checked"
             || reply.file != focus.source().0
@@ -124,11 +128,12 @@ impl Review {
         activity: &Activity,
         deadline: Instant,
     ) -> Result<Value> {
-        let (file, anchor) = self.focus.source();
+        let file = self.focus.source().0;
+        ensure!(self.focus.for_epoch(n), "proposal for a different runtime");
         ensure!(oid(&self.base), "invalid proposal revision");
         validate_advice(&self.advice)?;
         let original = cfg.blob(file)?;
-        let candidate = check(&self.advice, &original, excerpt(&original, anchor)?)?
+        let candidate = check(&self.advice, &original, self.focus.snippet(&original)?)?
             .context("empty proposal")?;
         ensure!(
             sha(&original) == self.original
@@ -160,7 +165,7 @@ impl Review {
         let (before, proposed) =
             if let (Some(correction), Some(parent)) = (&self.correction, &self.correction_base) {
                 let before = gate.source(parent, file)?;
-                let proposed = check(correction, &before, excerpt(&before, anchor)?)?
+                let proposed = check(correction, &before, self.focus.snippet(&before)?)?
                     .context("invalid correction")?;
                 (before, proposed)
             } else {
@@ -177,7 +182,7 @@ impl Review {
         if verified.len() < 3 {
             return Ok(json!({"status":"waiting_inventory"}));
         }
-        let snippet = excerpt(&latest, anchor)?;
+        let snippet = self.focus.snippet(&latest)?;
         self.start_checks();
         let mut previous = self
             .correction
@@ -199,7 +204,7 @@ impl Review {
                 "Reviewing the proposed fix"
             });
             let prompt = json!({"role":"Independent Jetstreamer merge agent","epoch":n,
-                "instructions":repair_instructions(MERGE_POLICY),"original_context":excerpt(&original,anchor)?,
+                "instructions":repair_instructions(MERGE_POLICY),"original_context":self.focus.snippet(&original)?,
                 "file":file,"current_source":snippet,"proposed_edit":previous,
                 "applies_cleanly":clean,"check_failure":failure,
                 "cleanup":session::CLEANUP});
@@ -333,6 +338,7 @@ impl Review {
     }
 
     fn survives(&self, cfg: &Config, n: u64, merge: &str, release: &str) -> Result<bool> {
+        ensure!(self.focus.for_epoch(n), "different release runtime");
         let file = self.focus.source().0;
         let read = |rev: &str| cfg.blob_at(rev, file, 1 << 20);
         let merged = read(merge)?;
@@ -347,12 +353,12 @@ impl Review {
             (read(i.parent())?, merged.clone())
         } else if let (Some(edit), Some(parent)) = (&self.correction, &self.correction_base) {
             let base = read(parent)?;
-            let proposed = check(edit, &base, excerpt(&base, self.focus.source().1)?)?
-                .context("empty correction")?;
+            let proposed =
+                check(edit, &base, self.focus.snippet(&base)?)?.context("empty correction")?;
             (base, proposed)
         } else {
             let base = read(&self.base)?;
-            let proposed = check(&self.advice, &base, excerpt(&base, self.focus.source().1)?)?
+            let proposed = check(&self.advice, &base, self.focus.snippet(&base)?)?
                 .context("empty proposal")?;
             ensure!(
                 sha(&base) == self.original && sha(&proposed) == self.expected,

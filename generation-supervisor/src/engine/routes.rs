@@ -4,6 +4,8 @@ use super::*;
 use std::{io::Read, os::fd::AsRawFd};
 
 const PIN: &str = "execution-binding.json";
+mod worker;
+pub(crate) use worker::check_open as check_worker_ticket;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +117,20 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
         running_renewal(db, &prior, &active, &cfg, &release)?;
     }
     probe_sender(&release)?;
+    if !cfg.replay.worker_repairs.is_empty() {
+        // The controller may have advanced while the sealed probes ran.
+        ensure!(
+            controller(&db.conn)? == Some(generation)
+                && get::<i64>(&db.conn, "follow")? == Some(generation),
+            "changed controller during worker review"
+        );
+        let prior = Binding::read(db)?
+            .context("missing original worker binding")?
+            .config()?;
+        let active = serde_json::from_slice(&prior.ownership.read()?)?;
+        running_renewal(db, &prior, &active, &cfg, &release)?;
+        reviewed(db, &cfg)?;
+    }
     publish_binding(db, &directory, &pin)
 }
 
@@ -247,6 +263,9 @@ fn running_renewal(
     next: &Config,
     release: &Release,
 ) -> Result<()> {
+    if old.replay.worker_repairs != next.replay.worker_repairs {
+        return worker::renewal(db, old, active, next, release);
+    }
     ensure!(
         active.source_revision == release.source_revision
             && active.private_tail_obsolete_sha256 == release.private_tail_obsolete_sha256
@@ -739,6 +758,9 @@ impl Runtime {
     pub fn new(db: &State, cfg: Config) -> Result<Self> {
         let release = reviewed(db, &cfg)?;
         probe_sender(&release)?;
+        if !cfg.replay.worker_repairs.is_empty() {
+            reviewed(db, &cfg)?;
+        }
         let client = r2::LiveR2::from_env(&cfg.destination)?;
         let locks = leases(db, &cfg.destination)?;
         put(
@@ -779,10 +801,23 @@ impl Runtime {
                 running_renewal(db, &prior.cfg, &prior.release, &cfg, &release)?;
             }
             probe_sender(&release)?;
+            if !cfg.replay.worker_repairs.is_empty() {
+                ensure!(
+                    Binding::read(db)?.as_ref() == Some(&pin),
+                    "changed binding during worker review"
+                );
+                running_renewal(db, &prior.cfg, &prior.release, &cfg, &release)?;
+                reviewed(db, &cfg)?;
+            }
             prior.release = release;
             prior.cfg = cfg;
         } else {
-            *slot = Some(Self::new(db, cfg)?);
+            let first = Self::new(db, cfg)?;
+            ensure!(
+                Binding::read(db)?.as_ref() == Some(&pin),
+                "changed binding during adoption"
+            );
+            *slot = Some(first);
         }
         db.transaction(|c| event(c, None, "release_bound", &pin.config.sha256))?;
         slot.as_mut().unwrap().binding = Some(pin);
@@ -805,6 +840,7 @@ fn reviewed(db: &State, c: &Config) -> Result<Release> {
         "interrupted restore handback, finish the reviewed binding first"
     );
     let active = c.validate(db)?;
+    worker::review(db, c, &active)?;
     diagnostic::follow::check_release(db, c, &active)?;
     if let Some(reviewed) = get::<String>(&db.conn, "approved_runtime")? {
         ensure!(
@@ -1828,6 +1864,7 @@ mod tests {
             turbine_ed25519_worker: None,
             opening_273: false,
             ed25519_281: false,
+            worker_repairs: Default::default(),
             worker_trace: None,
             node: replay::Bound {
                 path: tmp.path().join("new"),

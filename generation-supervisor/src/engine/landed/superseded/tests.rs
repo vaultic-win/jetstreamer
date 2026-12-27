@@ -170,29 +170,41 @@ impl Case {
         e.restart_after = 0;
         e.transition(Phase::Planned, "second attempt")?;
         allocate(&db, &mut e)?;
+        Self::land(dir, db, ids, plan, e)
+    }
+
+    fn land(
+        dir: TempDir,
+        db: State,
+        ids: [Uuid; 3],
+        plan: ReplayPlan,
+        mut e: Epoch,
+    ) -> Result<Self> {
+        let n = e.epoch;
+        let c = &db.conn;
         let output = store(&db)?.path(e.artifacts[2])?;
-        let proof = r2::test_landing(dir.path(), &output)?;
+        let proof = r2::test_peer_landing(dir.path(), &output, n, b"example bytes")?;
         let observed = r2::Observation {
             destination: serde_json::from_value(proof["destination"].clone())?,
             pair: serde_json::from_value(proof["pair"].clone())?,
             status: None,
         };
-        let path = output.join(r2::archive_key(N)?);
+        let path = output.join(r2::archive_key(n)?);
         let m = fs::metadata(&path)?;
         let archive = replay::Archive {
-            epoch: N,
+            epoch: n,
             path,
             bytes: m.len(),
             sha256: proof["archive_sha256"].as_str().unwrap().into(),
             identity: (&m).into(),
             transaction_id: "test".into(),
             receipt: serde_json::from_value(proof["receipt"].clone())?,
-            terminal_slot: (N + 1) * 432000 - 1,
+            terminal_slot: (n + 1) * 432000 - 1,
             terminal_blockhash: bs58::encode([4; 32]).into_string(),
             manifest_fingerprint: sha("fixture"),
         };
-        put(c, "archive:296", &archive)?;
-        put(c, "cleanup:296:2", &sha("terminal"))?;
+        put(c, &format!("archive:{n}"), &archive)?;
+        put(c, &format!("cleanup:{n}:2"), &sha("terminal"))?;
         put(c, "mode", &"execute")?;
         put(c, "pause", &false)?;
         put(
@@ -202,8 +214,8 @@ impl Case {
         )?;
         let at = now();
         c.execute(
-            "INSERT INTO landings VALUES(296,'receipt',?,?)",
-            params![at, proof.to_string()],
+            "INSERT INTO landings VALUES(?,'receipt',?,?)",
+            params![n, at, proof.to_string()],
         )?;
         e.phase = Phase::Landed;
         e.inventory = "ready-pair".into();
@@ -225,7 +237,7 @@ impl Case {
         Ok(f)
     }
     fn due(&self) -> Result<bool> {
-        Ok(pending(&self.db, &[N].into())? == Some(N))
+        Ok(pending(&self.db, &[self.old.epoch].into())? == Some(self.old.epoch))
     }
     fn collect(&self, inspect: &Inspect<'_>, probe: fn(&Path) -> Result<()>) -> Result<()> {
         let mut s = store(&self.db)?;
@@ -233,7 +245,7 @@ impl Case {
         super::super::retire(
             &self.db,
             &s,
-            N,
+            self.old.epoch,
             &self.observed.destination,
             now() + 120,
             inspect,
@@ -351,6 +363,207 @@ fn foreign_or_committed_cohort_blocks_the_whole_attempt() -> Result<()> {
         })?;
         assert!(f.run().is_err());
         assert!(f.old.archive_path().exists() && f.old.snapshot_path().exists());
+    }
+    Ok(())
+}
+
+impl Case {
+    // Zero automatic rotations means the controller returned the input
+    // *after* replay, under the drained repair ticket's suspended pin.
+    fn returned(rotations: usize) -> Result<Self> {
+        let (dir, db, mut e, replay, _) =
+            crate::engine::tests::restored_snapshot::restored(rotations)?;
+        let c = &db.conn;
+        let n = e.epoch;
+        let ids = e.artifacts.as_slice().try_into()?;
+        let ticket: String =
+            c.query_row("SELECT id FROM tickets WHERE epoch=?", [n], |r| r.get(0))?;
+        let (_, receipt, drain) = retirement::terminal_with_store(&db, n, 1, &ids, &store(&db)?)?;
+        publish(
+            &replay.dir.join("order.json"),
+            &serde_json::to_vec(&replay)?,
+        )?;
+        publish(
+            &replay.dir.join("owner.json"),
+            &serde_json::to_vec(&receipt.owner)?,
+        )?;
+        publish(
+            &replay.dir.join("result.json"),
+            &serde_json::to_vec(&receipt)?,
+        )?;
+        fs::write(replay.plan.archive_path(), b"partial")?;
+        fs::create_dir(replay.plan.cache_path().join("accounts"))?;
+        fs::write(replay.plan.cache_path().join("accounts/1.0"), b"cache")?;
+        put(c, "pause", &false)?;
+        if rotations == 0 {
+            store(&db)?.test_return_loan(&e, &replay, ticket.clone(), drain)?;
+        }
+        db.transaction(|c| {
+            repair::approve_replay_for_test(&db, n, &ticket)?;
+            e.transition(Phase::ValidateFix, "verified")?;
+            record(c, &mut e, "validated_diagnosis")?;
+            e.transition(Phase::Reconcile, "reviewed")?;
+            record(c, &mut e, "repair_complete")?;
+            retain_failed(c, &mut e, repair::RETRY)?;
+            e.restart_after = 0;
+            record(c, &mut e, "repair_disposition")?;
+            repair::clear_retry_dispatch(c, n)
+        })?;
+        e.transition(Phase::Planned, "fresh attempt")?;
+        allocate(&db, &mut e)?;
+        Self::land(dir, db, ids, replay.plan, e)
+    }
+}
+
+#[test]
+fn returned_snapshot_requires_exact_local_copy_and_cleared_rotations() -> Result<()> {
+    for rotations in [0, 1, 2] {
+        let f = Case::returned(rotations)?;
+        let n = f.old.epoch;
+        let c = &f.db.conn;
+        let objects = || {
+            c.query_row("SELECT count(*) FROM storage_objects", [], |r| {
+                r.get::<_, u64>(0)
+            })
+        };
+        let count = objects()?;
+        assert!(count >= 2);
+        f.run()?;
+        assert!(!f.due()?);
+        assert_eq!(objects()?, count);
+        assert!(
+            !f.old.snapshot_path().exists()
+                && !f.old.cache_path().exists()
+                && !f.old.output_dir().exists()
+        );
+        // Close the empty fixture's *new* input and cache via their own
+        // normal gates before testing final database-only compaction.
+        let mut s = store(&f.db)?;
+        s.probe = Some(|_| Ok(()));
+        let e = f.db.epoch(n)?;
+        for id in &e.artifacts[..2] {
+            s.close(*id)?;
+            for gate in [Gate::Drained, Gate::NoStagedUsers, Gate::Obsolete] {
+                s.prove(*id, gate, &sha("replacement closed"))?;
+            }
+            s.release(*id, &format!("e{n}-a2"))?;
+        }
+        s.sweep()?;
+        for sql in [
+            "UPDATE storage_journal SET proof='{}' WHERE event='landed superseded attempt removal intent' AND id=?1",
+            "UPDATE storage_journal SET at=at+1 WHERE event='released restored snapshot' AND id=?1",
+            "UPDATE storage_artifacts SET data=json_set(data,'$.set',null) WHERE id=?1",
+        ] {
+            let tx = c.unchecked_transaction()?;
+            assert!(tx.execute(sql, [f.ids[0].to_string()])? > 0);
+            assert!(storage::forget_landed(&tx, &f.db.config.node, n).is_err());
+            tx.rollback()?;
+        }
+        f.db.transaction(|c| storage::forget_landed(c, &f.db.config.node, n))?;
+        assert_eq!(objects()?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn changed_return_never_releases_either_sibling() -> Result<()> {
+    for (rotations, sql) in [
+        (
+            2,
+            "UPDATE storage_objects SET absent_at=NULL WHERE rowid=(SELECT min(rowid) FROM storage_objects)",
+        ),
+        (
+            2,
+            "UPDATE storage_objects SET binding='foreign' WHERE rowid=(SELECT min(rowid) FROM storage_objects)",
+        ),
+        (
+            1,
+            "UPDATE storage_journal SET proof='other' WHERE event='pin' AND proof LIKE 'replay-%'",
+        ),
+        (1, "UPDATE evidence SET data='{}' WHERE kind='snapshot'"),
+        (
+            0,
+            "UPDATE storage_artifacts SET data=json_set(data,'$.set.repair.original','11111111-1111-4111-8111-111111111111') WHERE json_extract(data,'$.set.repair') IS NOT NULL",
+        ),
+        (
+            0,
+            "UPDATE storage_journal SET proof='[]' WHERE event='local removal intent'",
+        ),
+        (
+            0,
+            "UPDATE evidence SET data='{}' WHERE kind='storage-restore-installed'",
+        ),
+        (
+            0,
+            "UPDATE storage_objects SET uploaded_at=absent_at+1 WHERE ordinal=0",
+        ),
+    ] {
+        let f = Case::returned(rotations)?;
+        assert!(f.db.conn.execute(sql, [])? > 0, "{sql}");
+        assert!(f.run().is_err(), "{sql}");
+        assert!(
+            f.old.archive_path().exists()
+                && f.old.cache_path().exists()
+                && f.old.snapshot_path().exists()
+        );
+    }
+    for rotations in [0, 1] {
+        let f = Case::returned(rotations)?;
+        let p = f.old.snapshot_path();
+        let swapped = f.dir.path().join("same-bytes");
+        fs::copy(&p, &swapped)?;
+        fs::rename(&swapped, &p)?;
+        assert!(f.run().is_err());
+        assert!(f.old.archive_path().exists() && f.old.cache_path().exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn only_landing_queue_resumes_returned_snapshot_after_siblings() -> Result<()> {
+    use std::cell::Cell;
+    thread_local! {static COUNT: Cell<u32>=const {Cell::new(0)};}
+    for rotations in [0, 2] {
+        for stop in [2, 3] {
+            let f = Case::returned(rotations)?;
+            thread_local! {static TARGET: Cell<Option<Uuid>>=const {Cell::new(None)};}
+            TARGET.set(Some(f.ids[0]));
+            COUNT.set(stop);
+            assert!(
+                f.collect(&|_| Ok(f.observed.clone()), |p| {
+                    if p.file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(|name| Uuid::parse_str(name).ok())
+                        == TARGET.get()
+                    {
+                        COUNT.set(COUNT.get() - 1);
+                        ensure!(COUNT.get() != 0, "stop before unlink");
+                    }
+                    Ok(())
+                })
+                .is_err()
+            );
+            assert!(!f.old.archive_path().exists() && !f.old.cache_path().exists());
+            assert_eq!(store(&f.db)?.removing(f.ids[0])?, stop == 3);
+            if stop == 3 {
+                fs::remove_file(f.old.snapshot_path())?;
+                let c = &f.db.conn;
+                c.execute(
+                    "UPDATE storage_journal SET at=at+1 WHERE event='released restored snapshot'",
+                    [],
+                )?;
+                assert!(f.run().is_err());
+                c.execute(
+                    "UPDATE storage_journal SET at=at-1 WHERE event='released restored snapshot'",
+                    [],
+                )?;
+            }
+            store(&f.db)?.sweep()?;
+            assert!(f.due()? && f.old.snapshot_dir().exists());
+            assert!(f.collect(&|_| bail!("offline"), |_| Ok(())).is_err());
+            f.run()?;
+            assert!(!f.due()? && !f.old.snapshot_dir().exists());
+        }
     }
     Ok(())
 }

@@ -3,9 +3,11 @@
 //! production retry basis, executable path or handback.
 mod activations;
 mod boundary;
+mod failure;
 mod rewards;
 
 use super::*;
+use crate::executor::InstructionError;
 use serde::de::{Deserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 use std::{io::Read, time::Duration};
 
@@ -48,14 +50,26 @@ struct Site {
     transaction: usize,
     instruction: u8,
     signature_sha256: Option<String>,
+    // Omitting this preserves historical successful-position bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chain_error: Option<InstructionError>,
 }
 
 impl Site {
     fn from_view(v: &V) -> Option<Self> {
         let m = &v["diagnostic"]["execution_mismatch"];
-        if v["state"] != "failed" || v["production"] != false || m["expected"] != "Success" {
+        if v["state"] != "failed" || v["production"] != false {
             return None;
         }
+        let instruction = m["actual"]["Error"]["InstructionError"]["instruction_index"]
+            .as_u64()?
+            .try_into()
+            .ok()?;
+        let chain_error = if m["expected"] == "Success" {
+            None
+        } else {
+            Some(failure::expected(m, instruction)?)
+        };
         let drain = v["receipt_sha256"].as_str()?;
         let order = v["spec_sha256"].as_str()?;
         let binding = sha(serde_json::to_vec(&(
@@ -72,10 +86,8 @@ impl Site {
             binding,
             slot: m["slot"].as_u64()?,
             transaction: m["transaction"].as_u64()?.try_into().ok()?,
-            instruction: m["actual"]["Error"]["InstructionError"]["instruction_index"]
-                .as_u64()?
-                .try_into()
-                .ok()?,
+            instruction,
+            chain_error,
             signature_sha256: m["signature_sha256"].as_str().map(str::to_owned),
         })
     }
@@ -101,6 +113,12 @@ struct Observation {
         deserialize_with = "read_digest"
     )]
     instruction_data_sha256: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_digest"
+    )]
+    ordered_accounts_sha256: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -165,9 +183,9 @@ fn valid_key(s: &str) -> bool {
 
 // Match the worker's digest of every ordered (message index, public key)
 // pair, including repeats. The historical SDK resolves only static keys.
-fn deployment_accounts(message: &V, ix: &V) -> Option<String> {
+fn ordered_accounts(message: &V, ix: &V, minimum: usize) -> Option<String> {
     let indices = ix["accounts"].as_array()?;
-    if !(8..=1232).contains(&indices.len()) {
+    if !(minimum..=1232).contains(&indices.len()) {
         return None;
     }
     let mut data = Vec::with_capacity(indices.len() * 33);
@@ -187,7 +205,8 @@ fn deployment_accounts(message: &V, ix: &V) -> Option<String> {
 impl Observation {
     fn matches_loader(&self, view: &V) -> bool {
         let worker = &view["diagnostic"]["worker_execution"]["matched"];
-        self.top_level_program == goal::UPGRADEABLE_LOADER
+        self.site.chain_error.is_none()
+            && self.top_level_program == goal::UPGRADEABLE_LOADER
             && worker["error"] == "InvalidAccountData"
             && worker["bank_slot"] == self.site.slot
             && worker["parent_slot"] == self.parent_slot
@@ -201,14 +220,16 @@ impl Observation {
         let d = &v["diagnostic"];
         let w = &d["worker_execution"]["matched"];
         let digest = self.instruction_data_sha256.as_deref()?;
-        let loader = w["error"] == "InvalidAccountData"
+        let failed_on_chain = self.site.chain_error.is_some();
+        let loader = !failed_on_chain
+            && w["error"] == "InvalidAccountData"
             && self.top_level_program == goal::UPGRADEABLE_LOADER;
         let ed25519 = w["error"] == "UnsupportedProgramId" && self.top_level_program == ED25519;
         if w["slot"] != self.site.slot
             || w["entry"] != d["execution_mismatch"]["entry"]
             || w["signature_sha256"].as_str()? != self.site.signature_sha256.as_deref()?
             || w["instruction_index"] != self.site.instruction
-            || (!loader && !ed25519 && w["error"] != "ProgramFailedToComplete")
+            || (!failed_on_chain && !loader && !ed25519 && w["error"] != "ProgramFailedToComplete")
             || w["error"] != d["execution_mismatch"]["actual"]["Error"]["InstructionError"]["error"]
         {
             return None;
@@ -219,6 +240,14 @@ impl Observation {
             "matches_worker_data": w["instruction_data_sha256"].as_str()? == digest,
             "matches_worker_program": w["program_id"].as_str()? == program,
         });
+        if failed_on_chain {
+            if w["bank_slot"] != self.site.slot || w["parent_slot"] != self.parent_slot {
+                return None;
+            }
+            let accounts = self.ordered_accounts_sha256.as_deref()?;
+            comparison["matches_worker_accounts"] =
+                json!(hex32(&w["accounts_sha256"])? == accounts);
+        }
         // Project from the checked receipts only. Keep the prior VM projection
         // and the stored signed-position receipt byte-for-byte unchanged.
         if loader {
@@ -232,6 +261,10 @@ impl Observation {
 
     fn valid(&self, site: &Site) -> bool {
         self.site == *site
+            && (site.chain_error.is_none()
+                || (self.instruction_data_sha256.is_some()
+                    && self.ordered_accounts_sha256.is_some()
+                    && self.predecessor_vote.is_none()))
             && self.parent_slot < site.slot
             && valid_key(&self.top_level_program)
             && valid_key(&self.blockhash)
@@ -248,7 +281,9 @@ impl Observation {
         let reply = finalized(site.slot, data)?;
         let block = &reply["result"];
         let tx = block["transactions"].get(site.transaction)?;
-        if !tx["meta"].get("err")?.is_null() {
+        if let Some(error) = &site.chain_error {
+            failure::verify(tx, site.instruction, error)?;
+        } else if !tx["meta"].get("err")?.is_null() {
             return None;
         }
         let tx = &tx["transaction"];
@@ -274,7 +309,9 @@ impl Observation {
         let program = msg["accountKeys"][usize::from(idx)].as_str()?;
         let (instruction_data_sha256, loader) = inspect_instruction(
             &instruction["data"],
-            program == goal::UPGRADEABLE_LOADER && site.signature_sha256.is_some(),
+            site.chain_error.is_none()
+                && program == goal::UPGRADEABLE_LOADER
+                && site.signature_sha256.is_some(),
         )
         .map(|(digest, instruction)| (Some(digest), instruction))
         .unwrap_or_default();
@@ -284,10 +321,14 @@ impl Observation {
             parent_slot: block["parentSlot"].as_u64()?,
             response_sha256: sha(data),
             instruction_data_sha256,
+            ordered_accounts_sha256: site
+                .chain_error
+                .as_ref()
+                .and_then(|_| ordered_accounts(msg, instruction, 0)),
             predecessor_vote: None,
             loader_accounts: loader
                 .as_ref()
-                .and_then(|_| deployment_accounts(msg, instruction)),
+                .and_then(|_| ordered_accounts(msg, instruction, 8)),
             loader,
             site,
         };
@@ -296,7 +337,9 @@ impl Observation {
         }
         // Never let missing, conflicting or unreachable extra evidence
         // invalidate the position or schedule another position probe.
-        result.predecessor_vote = target.and_then(|t| t.compare(&result, reply, parent));
+        if result.site.chain_error.is_none() {
+            result.predecessor_vote = target.and_then(|t| t.compare(&result, reply, parent));
+        }
         Some(result)
     }
 }
@@ -475,6 +518,7 @@ pub(crate) fn confirmed_ed25519(c: &Connection, v: &V) -> Result<bool> {
     if let Some(site) = Site::from_view(v)
         && let Some((_, o)) = pinned::<Observation>(c, site.epoch, KIND, &site.key())?
         && o.valid(&site)
+        && site.chain_error.is_none()
         && o.top_level_program == ED25519
         && w["error"] == "UnsupportedProgramId"
         && w["bank_slot"] == site.slot
@@ -495,6 +539,7 @@ pub(crate) fn confirmed_vm_call(c: &Connection, v: &V) -> Result<bool> {
     if let Some(site) = Site::from_view(v)
         && let Some((_, o)) = pinned::<Observation>(c, site.epoch, KIND, &site.key())?
         && o.valid(&site)
+        && site.chain_error.is_none()
         && worker["error"] == "ProgramFailedToComplete"
         && worker["bank_slot"] == site.slot
         && worker["parent_slot"] == o.parent_slot
@@ -517,8 +562,12 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
     {
         let mut extra = json!({"slot":site.slot,"transaction":site.transaction,"instruction":site.instruction,
             "top_level_program":o.top_level_program, "blockhash":o.blockhash, "parent_slot":o.parent_slot,
-            "chain_success":true, "signature_matched":site.signature_sha256.is_some(),
+            "chain_success":site.chain_error.is_none(), "signature_matched":site.signature_sha256.is_some(),
             "receipt_sha256":digest,"retry_authorized":false});
+        if let Some(error) = &site.chain_error {
+            extra["chain_error"] = json!({"InstructionError":[site.instruction, error]});
+            extra["legacy_signatures_verified"] = json!(true);
+        }
         let used = serde_json::to_vec(v)?.len() + serde_json::to_vec(&extra)?.len() + 32;
         if used <= DIAGNOSTIC_LIMIT {
             if let Some(comparison) = o.instruction_comparison(v)
@@ -650,6 +699,7 @@ impl Probes {
             Activations(activations::Query),
         }
         let (key, task) = match v.get("finalized_position") {
+            Some(_) if site.chain_error.is_some() => return Ok(()),
             Some(position) if position["top_level_program"] == goal::UPGRADEABLE_LOADER => {
                 let Some((digest, prior)) =
                     pinned::<Observation>(c, site.epoch, KIND, &site.key())?
@@ -726,7 +776,7 @@ mod tests {
         (view, rpc)
     }
 
-    fn compare(v: &V, data: &V) -> Option<Observation> {
+    pub(super) fn compare(v: &V, data: &V) -> Option<Observation> {
         let site = Site::from_view(v)?;
         let target = boundary::Target::from_view(v, &site);
         Observation::parse(site, &serde_json::to_vec(data).ok()?, target, |_| None)
@@ -789,7 +839,7 @@ mod tests {
         assert!(compare(&with_hash, &reply).is_none());
     }
 
-    fn ready(v: &V, reply: &V) -> Result<Probes> {
+    pub(super) fn ready(v: &V, reply: &V) -> Result<Probes> {
         let obs = compare(v, reply).unwrap();
         let site = obs.site.clone();
         let handle = thread::spawn(move || Some(Measurement::Position(Box::new(obs))));

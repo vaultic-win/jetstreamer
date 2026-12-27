@@ -335,9 +335,25 @@ impl Store<'_> {
         if set.repair.is_some() {
             return self.rebind_repair_snapshot(e, replay.id, file);
         }
+        ensure!(idle(e), "unrelated pre-replay snapshot");
+        self.bind_pre_replay(&a, e, &e.artifacts, replay, file)
+    }
+
+    // The diagnostic passes the current assignment. A restart has already
+    // detached its original triplet, so its caller must supply the exact
+    // assignment from the supersession and failed operation instead.
+    fn bind_pre_replay(
+        &self,
+        a: &Artifact,
+        e: &Epoch,
+        ids: &[Uuid],
+        replay: &Order,
+        file: &mut FileProof,
+    ) -> Result<()> {
         let consumer = format!("replay-{}-{}", e.epoch, e.attempt);
         ensure!(
-            idle(e)
+            ids.len() == 3
+                && a.id == ids[0]
                 && a.phase == Cleared
                 && a.epoch == e.epoch
                 && a.creator == format!("e{}-a{}", e.epoch, e.attempt)
@@ -345,23 +361,210 @@ impl Store<'_> {
                 && a.kind == Kind::Snapshot
                 && a.epoch_dir.is_some()
                 && a.lane.is_none()
-                && qualified_pin(&a, &consumer)
+                && qualified_pin(a, &consumer)
                 && matches!(replay.action, Action::Replay)
                 && replay.node == self.node
                 && replay.attempt == e.attempt
                 && replay.plan.epoch == e.epoch
                 && replay.plan.snapshot_path() == file.path
-                && replay.plan.cache_path() == self.recorded_path(e.artifacts[1])?
-                && replay.plan.output_dir() == self.recorded_path(e.artifacts[2])?
-                && self.snapshot_matches(&a, file),
+                && replay.plan.cache_path() == self.recorded_path(ids[1])?
+                && replay.plan.output_dir() == self.recorded_path(ids[2])?
+                && self.snapshot_matches(a, file),
             "unrelated pre-replay snapshot"
         );
-        self.check_pre_replay_return(&a, replay, file, &consumer)?;
-        self.verify_dir(&a)?;
-        self.check_tree(&a)?;
+        self.check_pre_replay_return(a, replay, file, &consumer)?;
+        self.verify_dir(a)?;
+        self.check_tree(a)?;
         let identity = (&fs::symlink_metadata(&file.path)?).into();
-        self.check_tree(&a)?;
+        self.check_tree(a)?;
         file.identity = identity;
+        Ok(())
+    }
+
+    /// Check a superseded snapshot without changing its pin or its old
+    /// acquisition receipt. Repair loans still need their own original pin.
+    /// Only the first ordinary replay can have a pre-replay return instead.
+    pub(crate) fn checked_retry_return(
+        &self,
+        db: &State,
+        e: &Epoch,
+        ids: &[Uuid; 3],
+        replay: &Order,
+    ) -> Result<Option<FileProof>> {
+        let a = self.load(ids[0])?;
+        if a.set
+            .as_ref()
+            .context("missing restored snapshot set")?
+            .repair
+            .is_some()
+        {
+            self.checked_repair_return(ids[0], replay.id)?;
+            return Ok(None);
+        }
+        let file = self.returned_first_input(db, e, ids, replay, &a)?;
+        // This runs on the paced storage thread. Re-read the whole archive
+        // (including every part digest) under its scan/cancellation budget.
+        ensure!(
+            self.snapshot_tree(&a)? == a.manifest,
+            "changed returned snapshot"
+        );
+        self.check_tree(&a)?;
+        Ok(Some(file))
+    }
+
+    pub(crate) fn confirm_retry_return(
+        &self,
+        db: &State,
+        e: &Epoch,
+        ids: &[Uuid; 3],
+        replay: &Order,
+        expected: &FileProof,
+    ) -> Result<()> {
+        let a = self.load(ids[0])?;
+        ensure!(
+            self.returned_first_input(db, e, ids, replay, &a)? == *expected,
+            "returned snapshot changed during cache review"
+        );
+        Ok(())
+    }
+
+    fn returned_first_input(
+        &self,
+        db: &State,
+        e: &Epoch,
+        ids: &[Uuid; 3],
+        replay: &Order,
+        a: &Artifact,
+    ) -> Result<FileProof> {
+        ensure!(
+            e.attempt == 1
+                && !crate::replay::modern_epoch(e.epoch)
+                && replay.plan.bootstrap_handoff.is_none()
+                && matches!(e.phase, Stage::Reconcile | Stage::Planned)
+                && e.artifacts.is_empty()
+                && db.epoch(e.epoch)? == *e
+                && !self.db.query_row::<bool, _, _>(
+                    "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=?1 AND
+                     (result IS NULL OR kind NOT IN ('preflight','acquire','warmup','diagnostic')
+                      OR (kind='warmup' AND id<>?2)))",
+                    params![e.epoch, replay.id.to_string()],
+                    |row| row.get(0),
+                )?,
+            "not the sole superseded first replay"
+        );
+        let mut file = diagnostic::acquired_snapshot(db, e, replay)?;
+        self.bind_pre_replay(a, e, ids, replay, &mut file)?;
+        self.cleared_before(a, replay.issued)?;
+        Ok(file)
+    }
+
+    // A fresh spill must not hide an unfinished predecessor. Use the same
+    // complete key reconstruction as final compaction for every rotation.
+    pub(in crate::storage) fn cleared_before(
+        &self,
+        a: &Artifact,
+        cutoff: i64,
+    ) -> Result<BTreeMap<Uuid, usize>> {
+        let mut sets = BTreeMap::new();
+        crate::storage::forget::cleared_sets(self.db, &self.node, a, &mut sets)?;
+        ensure!(!sets.is_empty(), "missing cleared snapshot history");
+        for (set, count) in &sets {
+            ensure!(
+                *count >= 2
+                    && self.db.query_row::<usize, _, _>(
+                        "SELECT count(*) FROM storage_objects WHERE set_id=?1
+                 AND absent_at BETWEEN 1 AND ?2 AND uploaded_at BETWEEN 1 AND absent_at",
+                        params![set.to_string(), cutoff],
+                        |row| row.get(0)
+                    )? == *count,
+                "unconfirmed pre-replay scratch cleanup"
+            );
+        }
+        Ok(sets)
+    }
+
+    // This is a read-only review of a closed loan. The original ticket
+    // cannot be reopened to authorize a second transfer.
+    pub(in crate::storage) fn landed_return(
+        &self,
+        a: &Artifact,
+        replay: &Order,
+        ids: &[Uuid; 3],
+        drain: &str,
+    ) -> Result<()> {
+        let n = a.epoch;
+        let consumer = format!("replay-{n}-1");
+        let file =
+            diagnostic::acquired_for_attempt(self.db, n, 1, replay.plan.snapshot.size, replay)?;
+        ensure!(
+            a.id == ids[0]
+                && a.kind == Kind::Snapshot
+                && a.epoch_dir.is_some()
+                && replay.attempt == 1
+                && replay.plan.epoch == n
+                && replay.node == self.node
+                && matches!(replay.action, Action::Replay)
+                && !crate::replay::modern_epoch(n)
+                && replay.plan.bootstrap_handoff.is_none()
+                && a.creator == format!("e{n}-a1")
+                && a.released.contains(&a.creator)
+                && self.snapshot_matches(a, &file)
+                && !a.released.contains(&consumer)
+                && a.consumers.contains(&consumer)
+                && a.proofs.len() == 3
+                && a.proofs.contains_key(&Gate::Drained)
+                && a.proofs.contains_key(&Gate::RestartQualified)
+                && a.proofs.get(&Gate::SafeForScratch) == a.proofs.get(&Gate::RestartQualified)
+                && a.proofs.values().all(|v| check_hash(v).is_ok()),
+            "unrelated superseded snapshot return"
+        );
+        let set = a.set.as_ref().context("missing returned snapshot")?;
+        let Some(pin) = &set.repair else {
+            if a.phase == Cleared {
+                self.check_pre_replay_return(a, replay, &file, &consumer)?;
+            } else {
+                // Recovery rechecks the installation. The original pin was
+                // the journal head before the immutable removal intent.
+                self.checked_snapshot_installation(a, replay, &file)?;
+            }
+            self.cleared_before(a, replay.issued)?;
+            return Ok(());
+        };
+        let (released, durable) = self.checked_snapshot_installation(a, replay, &file)?;
+        let (controller, source, _): (String, String, String) = serde_json::from_str(&released)?;
+        let at = a
+            .version
+            .checked_sub(u64::from(a.phase == Removing))
+            .context("missing restore version")?;
+        let raw:String=self.db.query_row(
+            "SELECT i.proof FROM storage_journal i
+             JOIN storage_journal r ON r.id=i.id AND r.version=?2 AND r.event='released restored snapshot'
+             JOIN storage_journal d ON d.id=i.id AND d.version=r.version-1 AND d.event='all scratch keys confirmed absent'
+             JOIN tickets t ON t.id=?5 AND t.epoch=?6 AND t.result IS NOT NULL
+             WHERE i.id=?1 AND i.event='local removal intent' AND i.version < d.version
+               AND r.proof=?3 AND d.proof=?4 AND json_extract(t.request,'$.attempt')=1
+             ORDER BY i.version DESC LIMIT 1",
+            params![a.id.to_string(),at,released,durable,pin.ticket,n],|r|r.get(0))?;
+        let (prior, _, mut proofs): (String, Option<u64>, BTreeMap<Gate, String>) =
+            serde_json::from_str(&raw)?;
+        ensure!(
+            pin.matches(a)
+                && pin.original == replay.id
+                && pin.artifacts == *ids
+                && pin.drain == drain
+                && pin.input == sha(&serde_json::to_vec(&file)?)
+                && pin.manifest == source
+                && prior == source
+                && set.accepted(&controller)
+                && a.released.contains(&controller)
+                && proofs.remove(&Gate::NoStagedUsers) == Some(sha(&serde_json::to_vec(pin)?))
+                && proofs == a.proofs,
+            "changed superseded repair loan"
+        );
+        let landed: i64 = self
+            .db
+            .query_row("SELECT at FROM landings WHERE epoch=?", [n], |r| r.get(0))?;
+        self.cleared_before(a, landed)?;
         Ok(())
     }
 
@@ -736,6 +939,82 @@ impl Batch {
         db.transaction(|c| state::put(c, WIDTH, &(self.id, next)))?;
         result?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+impl Store<'_> {
+    // Exercise a real repair parking/return round trip against the in-memory
+    // scratch backend while the failed ticket still owns its replay input.
+    pub(crate) fn test_return_loan(
+        &mut self,
+        e: &Epoch,
+        replay: &Order,
+        ticket: String,
+        drain: String,
+    ) -> Result<()> {
+        use crate::storage::tests::{Backend, reserve};
+        self.probe = Some(|_| Ok(()));
+        let id = e.artifacts[0];
+        let file = diagnostic::acquired_for_attempt(
+            self.db,
+            e.epoch,
+            e.attempt,
+            e.snapshot_bytes,
+            replay,
+        )?;
+        let a = self.load(id)?;
+        let pin = Pin {
+            ticket,
+            original: replay.id,
+            attempt: e.attempt,
+            epoch: e.epoch,
+            artifacts: e.artifacts.as_slice().try_into()?,
+            drain,
+            input: sha(&serde_json::to_vec(&file)?),
+            manifest: a.manifest.digest()?,
+            generation: replay.generation,
+        };
+        let mut scope = Backend::new().scope().clone();
+        scope.node.clone_from(&self.node);
+        let b = Backend::for_scope(scope);
+        let cursor = a.proofs[&Gate::RestartQualified].clone();
+        self.repair_batch = Some(Permit {
+            id,
+            until: now() + 60,
+            end: Instant::now() + Duration::from_secs(60),
+            parts: archive::BATCH,
+        });
+        self.parts_left.set(Some(archive::BATCH));
+        let mut a = self.reserve_automatic(id, cursor, reserve(), &b, Some(pin))?;
+        for _ in 0..6 {
+            self.parts_left.set(Some(archive::BATCH));
+            match self.resume(&mut a, &b) {
+                Err(error) if error.is::<scratch::BatchComplete>() => continue,
+                result => {
+                    result?;
+                    break;
+                }
+            }
+        }
+        self.parts_left.set(None);
+        self.repair_batch = None;
+        assert_eq!(a.phase, RemoteOnly);
+        let set = a.set.as_ref().unwrap().id()?;
+        self.restore(id, set, reserve(), &b)?;
+        let consumer = format!("controller-{set}");
+        let receipt = state::evidence(
+            self.db,
+            e.epoch,
+            "storage-restore-installed",
+            &json!({
+            "consumer":consumer,"epoch_version":e.version,"set":set,"artifact":id,
+            "installed":self.load(id)?.manifest.digest()?,"node":self.node}),
+        )?;
+        self.accept_restore(id, set, &consumer, &receipt, &b)?;
+        release_cleared(self, &self.sweep()?)?;
+        assert_eq!(b.object_count(), 0);
+        self.checked_repair_return(id, replay.id)
     }
 }
 

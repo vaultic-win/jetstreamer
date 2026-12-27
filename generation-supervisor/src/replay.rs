@@ -34,8 +34,8 @@ pub use files::{BootstrapHandoff, Bound, FileProof};
 use files::{absolute, ensure_private, utf8};
 pub(crate) use source::audit_tail;
 pub use source::{
-    AGAVE_V3, PrivateTail, ReplayTemplate, Snapshot, audit_cohort, example_template, modern_epoch,
-    runtime,
+    AGAVE_V3, PrivateTail, ReplayTemplate, Snapshot, WorkerRepair, audit_cohort, example_template,
+    modern_epoch, runtime,
 };
 
 const SLOTS: u64 = 432_000;

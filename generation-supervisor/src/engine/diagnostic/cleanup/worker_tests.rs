@@ -390,3 +390,46 @@ fn trace_then_worker_requires_the_exact_retired_chain() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn production_repair_requires_matching_drained_observation_even_after_cleanup() -> Result<()> {
+    let (_tmp, db, mut e, ticket, original, previous, mut result) = campaign()?;
+    let mut fix = replay::WorkerRepair {
+        worker: replay::Bound {
+            path: db.dir.join("replacement"),
+            sha256: sha("qualified"),
+        },
+        base_worker_sha256: original.plan.worker.sha256.clone(),
+        source_revision: "a".repeat(40),
+        ticket_sha256: ticket_digest(&db, e.epoch, &ticket)?,
+        failure_sha256: repair::lane_incident(&db, e.epoch, &ticket)?.unwrap()["failure_sha256"]
+            .as_str()
+            .unwrap()
+            .into(),
+        diagnostic_drain_sha256: sha("unknown"),
+    };
+    let valid = |e: &Epoch, fix: &replay::WorkerRepair| {
+        check_worker_drain(&db, e, &ticket, original.id, fix)
+    };
+    assert!(valid(&e, &fix).is_err());
+    reserve(&db, &mut e, &ticket, original.id, &previous)?;
+    private(&previous.plan.root)?;
+    created(&previous)?;
+    publish(
+        &previous.dir.join("order.json"),
+        &serde_json::to_vec(&previous)?,
+    )?;
+    mismatch(&mut result, &previous, false)?;
+    assert!(valid(&e, &fix).is_err());
+    finish(&db, &mut e, &previous, Some(&result))?;
+    assert!(valid(&e, &fix).is_err());
+    fix.diagnostic_drain_sha256 = load(&db.conn, &e)?.unwrap().receipt.unwrap();
+    valid(&e, &fix)?;
+    retire(&db, &previous, i64::MAX, || Ok(()))?;
+    valid(&e, &fix)?;
+    assert!(check_worker_drain(&db, &e, &ticket, Uuid::new_v4(), &fix).is_err());
+    assert!(check_worker_drain(&db, &e, "unrelated", original.id, &fix).is_err());
+    fix.base_worker_sha256 = sha("other");
+    assert!(valid(&e, &fix).is_err());
+    Ok(())
+}
