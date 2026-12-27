@@ -173,7 +173,9 @@ impl DiagnosticCache<'_> {
         let cache = || open_dir(&self.root()?, "state");
         let inventory = || Inventory::inspect(&cache()?, unsafe { libc::geteuid() }, &layout);
         let mut tree = inventory()?;
-        let (targets, mut progress) = self.targets(&tree, &layout, previous.is_some())?;
+        let ledger = self.ledger()?;
+        let (targets, mut progress) =
+            self.targets(&tree, &layout, previous.is_some(), ledger.as_ref())?;
         let mut chain = vec![[0u8; 32]; targets.len() + 1];
         for (i, t) in targets.iter().enumerate().rev() {
             let mut entry = tree.manifest.0[t.file].clone();
@@ -203,9 +205,17 @@ impl DiagnosticCache<'_> {
         unused(&tree.manifest)?;
         let dir = cache()?;
         tree.revalidate(&dir, &layout)?;
+        ensure!(
+            self.ledger()? == ledger,
+            "diagnostic ledger changed during census"
+        );
         let mut dirty = BTreeMap::new();
         for (batch, chunk) in targets.chunks(BATCH).enumerate() {
             fence()?;
+            ensure!(
+                self.ledger()? == ledger,
+                "diagnostic ledger changed during sweep"
+            );
             let start = batch * BATCH;
             progress.remaining = targets.len() - start;
             progress.suffixes = chain[start..=start + chunk.len()]
@@ -235,7 +245,11 @@ impl DiagnosticCache<'_> {
         drop(dir);
         drop(tree);
         fence()?;
-        let (left, after) = self.targets(&inventory()?, &layout, true)?;
+        ensure!(
+            self.ledger()? == ledger,
+            "diagnostic ledger changed after sweep"
+        );
+        let (left, after) = self.targets(&inventory()?, &layout, true, ledger.as_ref())?;
         ensure!(
             left.is_empty() && after.preserved == progress.preserved,
             "diagnostic workspace changed during retirement"
@@ -285,11 +299,31 @@ impl Inventory {
 }
 
 impl DiagnosticCache<'_> {
+    // A private diagnostic has no registered output. Its destination is
+    // <workspace>/ledger. Bind the node's receipt tree to that exact directory
+    // without retaining an open handle across the process census.
+    fn ledger(&self) -> Result<Option<Identity>> {
+        let root = self.root()?;
+        if !present(&root, "ledger")? {
+            return Ok(None);
+        }
+        let ledger = open_dir(&root, "ledger")?;
+        let m = ledger.metadata()?;
+        ensure!(
+            m.uid() == unsafe { libc::geteuid() }
+                && m.gid() == root.metadata()?.gid()
+                && m.mode() & 0o7777 == 0o700,
+            "untrusted diagnostic ledger"
+        );
+        Ok(Some(identity(&ledger)?))
+    }
+
     fn targets(
         &self,
         tree: &Inventory,
         layout: &Layout,
         resuming: bool,
+        ledger: Option<&Identity>,
     ) -> Result<(Vec<Target>, AccountSweep)> {
         let mut done = AccountSweep {
             accounts: 0,
@@ -331,10 +365,53 @@ impl DiagnosticCache<'_> {
         let mut alias_count = 0;
         let mut farm_count = 0;
         let mut preserved = Sha256::new();
+        // private_epoch_scope creates these six directories and the empty
+        // E1000 lease before restore. Never select any of them for removal.
+        // A cache without a ledger must still pass the original exact layout.
+        let mut scope_dirs = BTreeSet::new();
+        let mut lease = None;
+        if let Some(out) = ledger {
+            let scope = format!(
+                "destination-{:x}",
+                Sha256::digest(self.path.join("ledger").as_os_str().as_bytes())
+            );
+            let batches = format!("{scope}/evidence/archive-batches");
+            scope_dirs.extend([
+                scope.clone(),
+                format!("{scope}/locks"),
+                format!("{scope}/work"),
+                format!("{scope}/evidence"),
+                format!("{batches}/destination-{:016x}-{:016x}", out.dev, out.inode),
+                batches,
+            ]);
+            lease = Some(format!("{scope}/locks/epoch-1000.lock"));
+            preserved.update(serde_json::to_vec(out)?);
+        }
         let mut saw_restart = false;
         for (i, item) in entries.iter().enumerate() {
             let path = item.path.as_str();
             ensure!(item.gid == gid, "diagnostic group changed");
+            if scope_dirs.remove(path) {
+                ensure!(
+                    item.directory && item.mode == 0o700,
+                    "invalid diagnostic destination directory"
+                );
+                preserved.update(serde_json::to_vec(item)?);
+                continue;
+            }
+            if lease.as_deref() == Some(path) {
+                ensure!(
+                    !item.directory
+                        && item.mode == 0o600
+                        && item.size == 0
+                        && item.allocated == 0
+                        && tree.links[i] == 1,
+                    "invalid diagnostic epoch lease"
+                );
+                lease = None;
+                preserved.update(serde_json::to_vec(item)?);
+                continue;
+            }
             if item.directory {
                 let mode = if path == layout.snapshots || path == layout.bank {
                     0o755
@@ -423,6 +500,8 @@ impl DiagnosticCache<'_> {
         }
         ensure!(
             dirs.is_empty()
+                && scope_dirs.is_empty()
+                && lease.is_none()
                 && proof.is_empty()
                 && tree.pointer.is_some()
                 && alias_count == farm_count
