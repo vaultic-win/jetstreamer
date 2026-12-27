@@ -651,16 +651,44 @@ fn idle_after_gcs_refresh(
     {
         return Ok(false);
     }
-    Ok(
-        state::get::<serde_json::Value>(c, "recovery_gcs")?.is_some_and(|result| {
-            result["authenticated"] == true
-                && result["metadata_only"] == true
-                && result["pins_sha256"] == crate::auth::PINS_SHA
-                && result["objects"]
-                    .as_object()
-                    .is_some_and(|objects| objects.len() == 3)
-        }),
-    )
+    // Recovery uses the default SDK. It says nothing about a custom SDK,
+    // a missing account, or whether the next intake object is accessible.
+    let Some(home) = std::env::home_dir() else {
+        return Ok(false);
+    };
+    let Some(sdk) = state::get::<crate::replay::Gcloud>(c, "gcloud")? else {
+        return Ok(false);
+    };
+    if sdk.executable != std::path::Path::new("/home/linuxbrew/.linuxbrew/bin/gcloud")
+        || sdk.config != home.join(".config/gcloud")
+    {
+        return Ok(false);
+    }
+    let Some(result) = state::get::<serde_json::Value>(c, "recovery_gcs")? else {
+        return Ok(false);
+    };
+    if result["epoch"] != 264
+        || result["authenticated"] != true
+        || result["metadata_only"] != true
+        || result["pins_sha256"] != crate::auth::PINS_SHA
+        || !result["objects"]
+            .as_object()
+            .is_some_and(|objects| objects.len() == 3)
+    {
+        return Ok(false);
+    }
+    // Startup retains the last successful probe. Its event must follow
+    // recovery_started, even when the controller restarted in the same second.
+    // Bound the backwards scan on every redraw and retain the warning on a miss.
+    let digest = state::sha(serde_json::to_vec(&result)?);
+    let expected = serde_json::json!({"accepted":true,"sha":digest}).to_string();
+    Ok(c.query_row(
+        "SELECT coalesce((SELECT epoch=264 AND kind='recovery_gcs_checked' AND data=?1
+          FROM events WHERE seq > (SELECT max(seq) FROM events) - 10000
+          AND kind IN ('recovery_started','recovery_gcs_checked') ORDER BY seq DESC LIMIT 1),0)",
+        [expected],
+        |r| r.get(0),
+    )?)
 }
 
 impl View {
@@ -803,7 +831,7 @@ impl View {
                 };
                 if let Some(reason) = serde_json::from_str::<Option<String>>(&value)? {
                     if name == "gcloud_error"
-                        && crate::auth::needs_sign_in(&reason)
+                        && reason == crate::auth::classify(b"login required")
                         && controller.is_some()
                         && controller == progress_generation
                         && idle_after_gcs_refresh(&tx, &routes, &epochs, state::now())?
@@ -3589,9 +3617,41 @@ mod tests {
         db.save(&mut e, "repair")?;
         let shown = || -> Result<bool> { Ok(View::read(&reader)?.gates.contains(&gate)) };
         assert!(shown()?);
-        let good = serde_json::json!({"authenticated":true,"metadata_only":true,
+        let mut login = crate::replay::Gcloud {
+            executable: "/home/linuxbrew/.linuxbrew/bin/gcloud".into(),
+            config: std::env::home_dir().unwrap().join(".config/gcloud"),
+            account: "test@example.org".into(),
+            billing_project: None,
+        };
+        state::put(c, "gcloud", &login)?;
+        let good = serde_json::json!({"epoch":264,"authenticated":true,"metadata_only":true,
             "pins_sha256":crate::auth::PINS_SHA,"objects":{"1":{},"2":{},"3":{}}});
         state::put(c, "recovery_gcs", &good)?;
+        let checked =
+            serde_json::json!({"accepted":true,"sha":state::sha(serde_json::to_vec(&good)?)});
+        assert!(shown()?);
+        state::event(c, Some(264), "recovery_gcs_checked", &checked)?;
+        assert!(!shown()?);
+        state::event(
+            c,
+            None,
+            "recovery_started",
+            &serde_json::json!({"generation":db.generation}),
+        )?;
+        assert!(shown()?);
+        state::event(
+            c,
+            Some(264),
+            "recovery_gcs_checked",
+            &serde_json::json!({"accepted":true,"sha":"other"}),
+        )?;
+        assert!(shown()?);
+        state::event(c, Some(264), "recovery_gcs_checked", &checked)?;
+        login.config.push("other");
+        state::put(c, "gcloud", &login)?;
+        assert!(shown()?);
+        login.config.pop();
+        state::put(c, "gcloud", &login)?;
         let writes = reader.conn.total_changes();
         assert!(!shown()?);
         assert!(!text(&reader, false)?.contains("sign-in required"));
