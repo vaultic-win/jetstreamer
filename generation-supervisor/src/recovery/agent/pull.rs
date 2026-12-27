@@ -717,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires authenticated inventory and host sandbox"]
+    #[ignore = "requires a loaded SSH identity, authenticated inventory and host sandbox"]
     fn live_worker_checks_without_publication() -> Result<()> {
         rehearse_merge(Focus::FeatureAccounts18)
     }

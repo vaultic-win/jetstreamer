@@ -143,6 +143,36 @@ mod tests {
     }
 
     #[test]
+    fn large_prompt_fits_only_after_this_thread_acknowledges_history() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let id = Uuid::new_v4();
+        let mut next = retry();
+        next["evidence"]["request"]["details"] = json!("r".repeat(125 * 1024));
+        next["evidence"]["history"]["messages"][0]["body"]["message"]["details"] =
+            json!("h".repeat(95 * 1024));
+        assert!(safe(&next.to_string()));
+        assert!(!allowed(&next.to_string()));
+        let send = |thread, p| Injection::new(home.path(), thread, "goal", &Value::Null, p, |_| {});
+        assert!(send(id, next.clone()).is_err());
+        send(id, prompt("first", 1, json!([])))?.acknowledge();
+        assert!(send(Uuid::new_v4(), next.clone()).is_err());
+        let sent = send(id, next.clone())?;
+        assert!(allowed(&sent.text));
+        let body: Value = serde_json::from_str(&sent.text)?;
+        assert_eq!(body["evidence"]["request"], next["evidence"]["request"]);
+        assert_eq!(
+            body["evidence"]["history"]["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        next["evidence"]["request"]["details"] = json!("authorization: denied");
+        assert!(send(id, next).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn provider_retry_binds_the_supplement_after_history_trim() -> Result<()> {
         let home = tempfile::tempdir()?;
         let id = Uuid::new_v4();

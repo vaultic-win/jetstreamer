@@ -992,7 +992,9 @@ pub(crate) fn run(
         "handover_guidance":HANDOVER,"prior_handover":prior,
         "focus":focus,"available_focus":choices,"target":file,"source_excerpt":snippet,"reference_revision":cfg.revision,
         "read_only_references":sources,"replay_evidence":note,"evidence":context,"cleanup":session::CLEANUP});
-    if !input::allowed(&prompt.to_string()) {
+    // Screen all fields before opening the thread, even those it has already
+    // seen. Injection applies the size limit to the actual outgoing message.
+    if !safe(&prompt.to_string()) {
         return Err(Failure::Source);
     }
     let mut server =
