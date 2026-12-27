@@ -380,3 +380,179 @@ fn diagnostic_census_requires_exact_parent_and_both_identities() -> Result<()> {
     }
     Ok(())
 }
+
+impl Fixture {
+    // Model the node's private_epoch_scope and cohort_batch_receipt_directory
+    // independently of the retirement code, using the real ledger identity.
+    fn add_destination(&self) -> Result<(PathBuf, PathBuf)> {
+        let ledger = self.root.join("ledger");
+        fs::create_dir(&ledger)?;
+        mode(&ledger, 0o700)?;
+        let m = ledger.metadata()?;
+        let scope = self.state.join(format!(
+            "destination-{:x}",
+            Sha256::digest(ledger.as_os_str().as_bytes())
+        ));
+        let receipt = scope.join(format!(
+            "evidence/archive-batches/destination-{:016x}-{:016x}",
+            m.dev(),
+            m.ino()
+        ));
+        for d in [
+            scope.clone(),
+            scope.join("work"),
+            scope.join("locks"),
+            scope.join("evidence"),
+            scope.join("evidence/archive-batches"),
+            receipt.clone(),
+        ] {
+            fs::create_dir(&d)?;
+            mode(&d, 0o700)?;
+        }
+        write(&scope.join("locks/epoch-1000.lock"), "")?;
+        Ok((scope, receipt))
+    }
+}
+
+#[test]
+fn diagnostic_destination_survives_census_partial_sweep_and_restart() -> Result<()> {
+    let f = Fixture::new(2)?;
+    let (scope, receipt) = f.add_destination()?;
+    let lock = scope.join("locks/epoch-1000.lock");
+    let before = [
+        scope.metadata()?.ino(),
+        receipt.metadata()?.ino(),
+        lock.metadata()?.ino(),
+    ];
+    let mut first = None;
+    let stopped = f.cache().prune_checked(
+        None,
+        |j| {
+            first = Some(j.clone());
+            bail!("simulated stop")
+        },
+        || Ok(()),
+        |m| f.scan(m),
+    );
+    assert_eq!(stopped.unwrap_err().to_string(), "simulated stop");
+    let first = first.unwrap();
+    let result = f
+        .cache()
+        .prune_checked(Some(&first), |_| Ok(()), || Ok(()), |m| f.scan(m))?;
+    assert!(result.finished());
+    assert_eq!(result.preserved, first.preserved);
+    assert_eq!((result.accounts, result.indexes), (2, 2));
+    assert_eq!(
+        [
+            scope.metadata()?.ino(),
+            receipt.metadata()?.ino(),
+            lock.metadata()?.ino()
+        ],
+        before
+    );
+    assert!(fs::read_dir(receipt)?.next().is_none());
+    assert!(fs::read_dir(scope.join("work"))?.next().is_none());
+    assert_eq!(lock.metadata()?.len(), 0);
+    assert!(!f.before().exists() && !f.pair().exists());
+    Ok(())
+}
+
+#[test]
+fn foreign_or_used_destination_fails_before_census_or_journal() -> Result<()> {
+    for fault in 0..15 {
+        let f = Fixture::new(1)?;
+        let (scope, receipt) = f.add_destination()?;
+        let lease = scope.join("locks/epoch-1000.lock");
+        let ledger = f.root.join("ledger");
+        match fault {
+            0 => fs::rename(
+                &scope,
+                f.state.join(format!("destination-{}", "a".repeat(64))),
+            )?,
+            1 => fs::rename(
+                &receipt,
+                receipt.with_file_name("destination-0000000000000000-0000000000000000"),
+            )?,
+            2 => write(&receipt.join("batch.json"), "committed")?,
+            3 => write(&scope.join("work/job"), "busy")?,
+            4 => fs::create_dir(scope.join("work/other"))?,
+            5 => mode(&scope.join("evidence"), 0o755)?,
+            6 => fs::remove_file(&lease)?,
+            7 => fs::rename(&lease, lease.with_file_name("epoch-999.lock"))?,
+            8 => write(&lease, "busy")?,
+            9 => mode(&lease, 0o640)?,
+            10 => fs::hard_link(&lease, f.root.join("extra"))?,
+            11 => fs::remove_dir(&receipt)?,
+            12 => mode(&ledger, 0o755)?,
+            13 => {
+                fs::rename(&ledger, f.root.join("old"))?;
+                symlink(f.root.join("old"), &ledger)?;
+            }
+            _ => fs::remove_dir(&ledger)?,
+        }
+        assert!(
+            f.cache()
+                .prune_checked(None, |_| panic!(), || Ok(()), |_| panic!())
+                .is_err(),
+            "fault {fault}"
+        );
+        assert!(f.before().exists() && f.pair().exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn census_and_resume_reject_changed_diagnostic_destination() -> Result<()> {
+    for fault in 0..3 {
+        let f = Fixture::new(1)?;
+        let (scope, _) = f.add_destination()?;
+        let swap = |p: &Path| -> Result<()> {
+            fs::rename(p, f.root.join("original"))?;
+            if p.ends_with("ledger") {
+                fs::create_dir(p)?;
+                mode(p, 0o700)
+            } else {
+                write(p, "")
+            }
+        };
+        let lease = scope.join("locks/epoch-1000.lock");
+        if fault == 2 {
+            let mut checkpoint = None;
+            let result = f.cache().prune_checked(
+                None,
+                |j| {
+                    checkpoint = Some(j.clone());
+                    bail!("interrupted")
+                },
+                || Ok(()),
+                |m| f.scan(m),
+            );
+            assert!(result.is_err());
+            swap(&lease)?;
+            assert!(
+                f.cache()
+                    .prune_checked(
+                        Some(&checkpoint.unwrap()),
+                        |_| panic!(),
+                        || Ok(()),
+                        |_| panic!()
+                    )
+                    .is_err()
+            );
+        } else {
+            let ledger = f.root.join("ledger");
+            let result = f.cache().prune_checked(
+                None,
+                |_| panic!(),
+                || Ok(()),
+                |m| {
+                    f.scan(m)?;
+                    swap(if fault == 0 { &ledger } else { &lease })
+                },
+            );
+            assert!(result.is_err());
+        }
+        assert!(f.before().exists() && f.pair().exists());
+    }
+    Ok(())
+}
