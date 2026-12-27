@@ -318,3 +318,109 @@ boundaries, readback, public playback, marker, status retirement and durable
 landing. Verify physical retirement afterwards, including both distinct
 mismatch files and their retained digests. Never manually remove prior
 attempt files.
+
+## Review the fifth attempt proof program mismatch
+
+Attempt 5 crossed the Vote failure and stopped in warmup at slot
+431998931, entry 1082, transaction 1021. The previous entry applied.
+The input counter reached 431998947. No archive data was generated.
+The four generic warmup failures exhausted the automatic repair budget.
+Keep the closed ticket, its decision against retrying, and the limit of
+three. The following procedure requires a separate operator decision.
+
+1. Follow the [proof program qualification](../jetstreamer-node/snapshot-compat/proof/README.md).
+   Independently compare the signed transaction with the ledger, the
+   historical feature accounts with the restored feature checks, and both
+   probe transcripts. Recheck the Vote and loader regressions. Qualify
+   the replacement producer, its provenance and reader plan. Preserve
+   the E1000-only assignment, all other readers, the existing lease or
+   a compatible extension, conditional writes and the live capture hold.
+2. Check GCS, the authenticated STATUS predecessor, disk budgets, all
+   five attempts and physical drains. With maintenance authority pause
+   and cleanly stop the sole follower. Exclude restart and competing
+   readers. Preserve all fifteen storage claims and the original evidence.
+   Independently verify the complete A5 acquisition digest and run the
+   replacement header probe on that same inode. Keep the campaign paused.
+3. Capture the observation once into a fresh private file. Its
+   `observed_at` is the exit time. Record the inspection time separately.
+
+```sh
+(umask 077 && set -C && "$GS" --state "$STATE" inspect-proof-restore \
+  --config "$A5_CONFIG" --sha256 "$A5_CONFIG_SHA" \
+  --ticket E1000-A5-d8df0644-00ad-4f12-9ca8-77631131979b \
+  --replacement "$NEXT_CONFIG" --replacement-sha256 "$NEXT_SHA" > "$OBSERVATION")
+```
+
+Review the [exact typed fields](src/engine/diagnostic/approval/proof.rs).
+Require `retry_authorized=false`, the same stopped generation and boot,
+the original failed ticket and status, and a disjoint GCS attempt 6.
+
+* Use `generation-supervisor-proof-restore-qualification-v1` with distinct
+  file pins for the header, test transcript, independent evidence and both
+  probes. Verify the old InvalidInstructionData result, successful new
+  execution at 2600 compute units, disable slot 347760000 and reactivation
+  slot 424224000. Require at least 440 passing tests, clean exit and full
+  drain. Only a fresh replay can verify the restored Bank.
+* Bind the original and replacement configurations, exact observation,
+  qualification, campaign, boot, generation, epoch and ticket in a
+  `generation-supervisor-proof-restore-approval-v1` review. Require
+  `one_time_handback=true`, independently authenticate the review digest
+  and limit its validity to one hour.
+
+```sh
+"$GS" --state "$STATE" approve-proof-restore --review "$REVIEW" --sha256 "$REVIEW_SHA"
+```
+
+This records a separate disposition, preserves the failed attempt and
+prepares one replacement. It leaves the follower stopped. Use
+`--finish-binding` only after confirming an interrupted export of that
+exact committed decision. A writer generation spent before commit
+requires a fresh inspection.
+
+### Retire disposable A5 account files if needed
+
+The replacement must acquire and restore its own snapshot. Verify that
+nothing depends on the old accounts or indexes before authorizing any
+removal. Hold exclusive maintenance custody across inventory and review.
+The inventory takes the writer lease and advances the generation.
+
+```sh
+(umask 077 && set -C && "$GS" --state "$STATE" plan-proof-cache \
+  --review "$REVIEW" --sha256 "$REVIEW_SHA" > "$PLAN")
+```
+
+Independently check the [inventory and cursor](src/engine/diagnostic/approval/proof/accounts.rs).
+Count each inode once. Check all hard links, mounts, users and open
+descriptors, including privileged readers. Only the A5 account files in
+`scratch/accounts-run`, its `run` and bootstrap snapshot directories, and
+numeric indexes and `accounts_index_restart` in `scratch/accounts-index`
+are eligible. Keep all directories, snapshot inputs, Bank metadata, links
+to the account directory, loader markers, output, compact indexes,
+STATUS and diagnostic evidence. No storage claim is released.
+
+The separate `generation-supervisor-proof-cache-approval-v1` document
+must contain the complete `plan`, `issued_at` and `valid_until` in Unix
+seconds at most one hour apart, and both
+`remove_only_disposable_accounts_and_indexes` and
+`retain_snapshot_bank_output_and_evidence` set to true. Verify its digest
+independently. No other writer may advance the reviewed generation.
+
+```sh
+"$GS" --state "$STATE" retire-proof-cache \
+  --approval "$CACHE_APPROVAL" --sha256 "$CACHE_APPROVAL_SHA"
+```
+
+On interruption keep the controller stopped. Inspect the durable cursor
+and original inventory before requesting a new plan and approval under
+the same boot and current ownership. Recovery checks the surviving files
+against the recorded removal order. Never clear the cursor manually.
+
+Verify the final event, zero remaining names, unchanged retained files,
+actual free blocks and process drain. Require at least 2480397439527 bytes
+free on the original plan for a cold start, plus any concurrent growth or
+higher forecast. Give no credit for planned removals. Recheck GCS, lease,
+binding, resources and authenticated inventory with a single paused
+follower before separately authorizing resume. Check replay through the
+failed transaction and epoch boundary, then require full verification,
+authenticated readback, playback, canonical marker, status retirement,
+durable landing and physical cleanup.

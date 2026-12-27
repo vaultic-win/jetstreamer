@@ -7,6 +7,10 @@ mod rooted;
 mod sbpf;
 use document::Document;
 pub use rooted::{approve_rooted_restore, inspect_rooted_restore};
+pub(crate) use sbpf::vote::proof::checked_cache_journal;
+pub use sbpf::vote::proof::{
+    approve_proof_restore, inspect_proof_restore, plan_proof_cache, retire_proof_cache,
+};
 pub use sbpf::vote::{approve_vote_restore, inspect_vote_restore};
 pub(super) use sbpf::vote::{check_stopped_accounts, locked_stopped_accounts};
 pub use sbpf::{approve_sbpf_restore, inspect_sbpf_restore};
@@ -138,11 +142,24 @@ fn disposition(
         "Recheck reviewed restore replacement before dispatch",
     )?;
     record(c, e, "repair_complete")?;
+    finish_disposition(db, pin, (cfg, release), e, replacement, &review)
+}
+
+// Both the open-ticket and closed-review paths preserve the failed
+// assignments. Neither path gives a running process deletion authority.
+fn finish_disposition(
+    db: &State,
+    pin: &r2::Bound,
+    (cfg, release): (&Config, &Release),
+    e: &mut Epoch,
+    replacement: &r2::Bound,
+    review: &str,
+) -> Result<()> {
+    let c = &db.conn;
+    let n = e.epoch;
     let retry = repair::pending_retry(c, n)?.context("missing retry receipt")?;
     repair::replay_restart(db, e, &retry)?;
     retain_failed(c, e, repair::RETRY)?;
-    // An operator's approval of a new attempt does not release any
-    // failed-attempt bytes. Retire these only on verified landing.
     put(c, &format!("preserve-retry:{retry}"), &true)?;
     e.restart_after = 0;
     record(c, e, "repair_disposition")?;

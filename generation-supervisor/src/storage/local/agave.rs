@@ -3,6 +3,7 @@
 //! can still require a link-free tree. Inventory alone never authorizes
 //! disposal. A separate diagnostic protocol governs pre-landing scratch.
 mod diagnostic;
+pub(in crate::storage) mod reviewed;
 use super::*;
 pub(crate) use diagnostic::{AccountSweep, DiagnosticCache};
 

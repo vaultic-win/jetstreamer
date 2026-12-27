@@ -36,6 +36,7 @@ mod landing_links;
 mod live_retire;
 pub(crate) mod local_playback;
 mod mismatch;
+pub(crate) mod proof_dump;
 pub(crate) mod public_playback;
 pub(crate) mod relief;
 mod routes;
@@ -52,9 +53,10 @@ pub use diagnostic::follow::{
     prepare_diagnostic_handoff,
 };
 pub use diagnostic::{
-    approve_restore, approve_rooted_restore, approve_sbpf_restore, approve_vote_restore,
-    check_diagnostic_ticket, check_restore_request, inspect_restore, inspect_rooted_restore,
-    inspect_sbpf_restore, inspect_vote_restore, plan_restore,
+    approve_proof_restore, approve_restore, approve_rooted_restore, approve_sbpf_restore,
+    approve_vote_restore, check_diagnostic_ticket, check_restore_request, inspect_proof_restore,
+    inspect_restore, inspect_rooted_restore, inspect_sbpf_restore, inspect_vote_restore,
+    plan_proof_cache, plan_restore, retire_proof_cache,
 };
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;
@@ -3751,6 +3753,9 @@ pub struct Options {
     pub resume: bool,
 }
 pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
+    if db.config.first == 1000 {
+        diagnostic::checked_cache_journal(&db.conn)?;
+    }
     if diagnostic::follow::restricted(db)? {
         ensure!(
             options.follow

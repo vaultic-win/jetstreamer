@@ -1,5 +1,7 @@
 //! One reviewed transition from the drained Vote program mismatch to A5.
 //! Keep every earlier attempt and its independently authenticated disposition.
+#[path = "proof.rs"]
+pub(in crate::engine::diagnostic::approval) mod proof;
 use super::super::*;
 use super::{
     BYTES, DiagnosticHandoff, GENERATION, N, Replacement, SLOT, SNAPSHOT, offline, release,
@@ -48,7 +50,7 @@ struct History {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Observation {
+struct Observation<H = History> {
     schema: String,
     campaign: Uuid,
     boot: String,
@@ -58,7 +60,7 @@ struct Observation {
     ticket: String,
     ticket_sha256: String,
     config_sha256: String,
-    history: History,
+    history: H,
     replay_failure_sha256: String,
     dump_sha256: String,
     artifacts: [Uuid; 3],
@@ -81,7 +83,7 @@ struct Observation {
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-struct Review {
+struct Review<H = History> {
     schema: String,
     campaign: Uuid,
     boot: String,
@@ -91,7 +93,7 @@ struct Review {
     original: r2::Bound,
     replacement: r2::Bound,
     qualification: r2::Bound,
-    observation: Observation,
+    observation: Observation<H>,
     one_time_handback: bool,
     issued_at: i64,
     valid_until: i64,
@@ -768,7 +770,12 @@ fn lock_retained<'a>(
     );
     empty_output(&order)?;
     vote_dump::verify(&order.plan.root)?;
-    let held = acquired_snapshot(db, &db.epoch(N)?, &order)?;
+    // This older handoff can also be rechecked from a later attempt.
+    let mut epoch = db.epoch(N)?;
+    epoch.attempt = 4;
+    epoch.artifacts = artifacts.to_vec();
+    epoch.snapshot_bytes = BYTES;
+    let held = acquired_snapshot(db, &epoch, &order)?;
     ensure!(
         held.sha256 == SNAPSHOT
             && held.bytes == BYTES

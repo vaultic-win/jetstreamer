@@ -9,6 +9,8 @@ use crate::{
 use incident::Incident;
 use state::{get, put};
 
+pub(super) mod proof;
+
 pub(crate) const RETRY: &str = "verified_lane_retry";
 
 pub(super) fn claimed(db: &State, id: &str) -> Result<bool> {
@@ -210,6 +212,9 @@ fn check_pending(c: &Connection, e: &Epoch, receipt: &str, scope: &str) -> Resul
     let g: Grant = serde_json::from_value(proof["grant"].clone())?;
     let failure = evidence(c, e.epoch, "repair_failure", &t.evidence)?;
     let prior: [Uuid; 3] = serde_json::from_value(failure["artifacts"].clone())?;
+    if proof::subject(&t) {
+        proof::check_pending(c, e, receipt)?;
+    }
     // The reviewed sBPF and Vote corrections also protect each older
     // assignment, including after a restart with a pending dispatch.
     if t.epoch == 1000
@@ -283,6 +288,9 @@ pub(crate) fn replay_restart(db: &State, e: &Epoch, receipt: &str) -> Result<Val
     let proof = evidence(c, n, "lane_retry", receipt)?;
     let t = lookup(c, proof["ticket"].as_str().context("missing retry ticket")?)?;
     let g: Grant = serde_json::from_value(proof["grant"].clone())?;
+    if proof::subject(&t) {
+        return proof::restart_failure(db, e, receipt);
+    }
     let out = g.outcome(&t);
     let turn = |role: &str| -> Result<Value> {
         let raw: String = c.query_row(

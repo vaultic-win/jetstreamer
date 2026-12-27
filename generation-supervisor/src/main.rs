@@ -593,6 +593,45 @@ enum Cmd {
         #[arg(long)]
         finish_binding: bool,
     },
+    /// Inspect the E1000 closed fifth-attempt execution mismatch and a proposed proof program correction. Read-only.
+    InspectProofRestore {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long)]
+        replacement: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        replacement_sha256: String,
+    },
+    /// Apply a reviewed E1000 closed fifth-attempt proof program handback offline. Remain paused.
+    ApproveProofRestore {
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        /// Finish only the matching interrupted binding.
+        #[arg(long)]
+        finish_binding: bool,
+    },
+    /// Census A5 account scratch with the writer lease. Advances generation, removes nothing.
+    PlanProofCache {
+        /// Already committed proof restore review.
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
+    /// Retire only the reviewed superseded A5 account scratch, while stopped and paused.
+    RetireProofCache {
+        /// Separate short-lived approval bound to plan-proof-cache output.
+        #[arg(long)]
+        approval: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
     /// Apply one independently reviewed restore handback offline. Leaves the campaign paused.
     ApproveRestore {
         #[arg(long)]
@@ -1233,6 +1272,59 @@ fn main() -> Result<()> {
             finish_binding,
         } => {
             engine::approve_vote_restore(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: review,
+                    sha256,
+                },
+                finish_binding,
+            )?;
+            println!("Reviewed E1000 replacement bound. Campaign paused. Verify before resuming.");
+            Ok(())
+        }
+        Cmd::InspectProofRestore {
+            config,
+            sha256,
+            ticket,
+            replacement,
+            replacement_sha256,
+        } => {
+            use generation_supervisor::r2::Bound;
+            let db = State::open(&dir, None, false)?;
+            let observation = engine::inspect_proof_restore(
+                &db,
+                &Bound {
+                    path: config,
+                    sha256,
+                },
+                &ticket,
+                &Bound {
+                    path: replacement,
+                    sha256: replacement_sha256,
+                },
+            )?;
+            print(&observation)
+        }
+        Cmd::PlanProofCache { review, sha256 } => print(&engine::plan_proof_cache(
+            &dir,
+            &generation_supervisor::r2::Bound {
+                path: review,
+                sha256,
+            },
+        )?),
+        Cmd::RetireProofCache { approval, sha256 } => print(&engine::retire_proof_cache(
+            &dir,
+            &generation_supervisor::r2::Bound {
+                path: approval,
+                sha256,
+            },
+        )?),
+        Cmd::ApproveProofRestore {
+            review,
+            sha256,
+            finish_binding,
+        } => {
+            engine::approve_proof_restore(
                 &dir,
                 &generation_supervisor::r2::Bound {
                     path: review,
@@ -2128,6 +2220,67 @@ mod commands {
         assert!(matches!(
             Cli::try_parse_from(approve).unwrap().command,
             Cmd::ApproveVoteRestore {
+                finish_binding: false,
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(approve.into_iter().chain(["--finish-binding"])).is_ok());
+        for args in [&command[..], &approve[..]] {
+            assert!(Cli::try_parse_from(&args[..args.len() - 1]).is_err());
+            assert!(Cli::try_parse_from(args.iter().copied().chain(["--resume"])).is_err());
+        }
+        assert!(Cli::try_parse_from(command.into_iter().chain(["--finish-binding"])).is_err());
+    }
+
+    #[test]
+    fn proof_cache_plan_and_disposal_need_separate_pins() {
+        let hash = "a".repeat(64);
+        for (command, flag, other) in [
+            ("plan-proof-cache", "--review", "--approval"),
+            ("retire-proof-cache", "--approval", "--review"),
+        ] {
+            let args = ["gs", command, flag, "/private", "--sha256", &hash];
+            assert!(Cli::try_parse_from(args).is_ok());
+            assert!(Cli::try_parse_from(&args[..5]).is_err());
+            assert!(Cli::try_parse_from(args.into_iter().chain(["--resume"])).is_err());
+            assert!(
+                Cli::try_parse_from(["gs", command, other, "/private", "--sha256", &hash]).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn proof_inspection_never_binds_or_resumes() {
+        let hash = "a".repeat(64);
+        let command = [
+            "gs",
+            "inspect-proof-restore",
+            "--config",
+            "/config",
+            "--sha256",
+            &hash,
+            "--ticket",
+            "id",
+            "--replacement",
+            "/new",
+            "--replacement-sha256",
+            &hash,
+        ];
+        let approve = [
+            "gs",
+            "approve-proof-restore",
+            "--review",
+            "/review",
+            "--sha256",
+            &hash,
+        ];
+        assert!(matches!(
+            Cli::try_parse_from(command).unwrap().command,
+            Cmd::InspectProofRestore { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(approve).unwrap().command,
+            Cmd::ApproveProofRestore {
                 finish_binding: false,
                 ..
             }

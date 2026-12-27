@@ -5,9 +5,11 @@ use super::*;
 use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
 mod approval;
+pub(crate) use approval::checked_cache_journal;
 pub use approval::{
-    approve_restore, approve_rooted_restore, approve_sbpf_restore, approve_vote_restore,
-    inspect_rooted_restore, inspect_sbpf_restore, inspect_vote_restore,
+    approve_proof_restore, approve_restore, approve_rooted_restore, approve_sbpf_restore,
+    approve_vote_restore, inspect_proof_restore, inspect_rooted_restore, inspect_sbpf_restore,
+    inspect_vote_restore, plan_proof_cache, retire_proof_cache,
 };
 mod capture;
 pub(crate) use capture::previous_failure;

@@ -26,6 +26,7 @@ use std::{
 use uuid::Uuid;
 
 mod handback;
+pub(crate) use handback::proof::{proof_disposition, proof_incident, proof_restart};
 pub(crate) use handback::{diagnostic_source, operator_restart};
 mod incident;
 mod marker;
@@ -854,7 +855,8 @@ fn stopped(db: &State, epoch: u64, id: &str, delivery: bool) -> Option<Stopped> 
 }
 
 // Validate the original operation independently of whether its ticket is
-// still open. Only the read-only retry display also uses this for old tickets.
+// still open. The read-only retry display and the pinned closed A5 review
+// use this for old tickets without reopening the ordinary retry path.
 fn checked_stop(db: &State, t: Ticket, delivery: bool) -> Option<Stopped> {
     let c = &db.conn;
     let epoch = t.epoch;

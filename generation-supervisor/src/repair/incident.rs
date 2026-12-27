@@ -39,8 +39,13 @@ pub(crate) fn replay_incident(db: &State, epoch: u64, ticket: &str) -> Result<Op
     let Some(case) = stopped_replay(db, epoch, ticket) else {
         return Ok(None);
     };
+    Ok(Some(replay_projection(db, &case)?))
+}
+
+pub(super) fn replay_projection(db: &State, case: &Stopped) -> Result<Value> {
     let t = &case.ticket;
-    let (order, r, diagnostic, drain_sha) = checked_replay(db, &case)?;
+    let epoch = t.epoch;
+    let (order, r, diagnostic, drain_sha) = checked_replay(db, case)?;
     let result_sha = sha(&case.result);
     let sample: state::Sample = serde_json::from_value(case.failure["sample"].clone())?;
     // This describes the authenticated result only. A missing excerpt does
@@ -104,7 +109,7 @@ pub(crate) fn replay_incident(db: &State, epoch: u64, ticket: &str) -> Result<Op
         view["base_parent_sha256"] = json!(order.plan.node.sha256);
         view["trace_source_revision"] = json!(sender.source_revision);
     }
-    Ok(Some(view))
+    Ok(view)
 }
 
 /// A stopped delivery uses the same signed guardian and drain as replay.

@@ -110,10 +110,12 @@ pub(in crate::engine::diagnostic) fn check_rooted(
 // Match the deployed third attempt before permitting a distinct VM and provenance.
 const ROOTED: &str = "3cb082d777e5f9601df51aa4c21559defd3ae70b61f766ffec0925a88b5bda85";
 const ROOTED_SBPF: &str = "adfd6484de694851477f79b9800f46832a76e6dde76d9d159f9c1b93d42e4a7d";
+const VOTE_NODE: &str = "0d02dc04809f59aba7fc99f914268987bf38a1ea18608c1dcf6316b6d76d5e4a";
 const INITIAL: &str = "31c34f689866ab6d6c16201836a536908d477e56d6ae945291be076900b4e74c";
 
 #[derive(Clone, Copy)]
 enum Upgrade {
+    Proof,
     Sbpf,
     Vote,
 }
@@ -122,6 +124,7 @@ impl Upgrade {
     fn source(self) -> (u64, &'static str, &'static str) {
         match self {
             Self::Sbpf => (3, ROOTED, "95cf9e73f867d858f449cf39829cee60c767e999"),
+            Self::Proof => (5, VOTE_NODE, "84ae5f19428f6e533f177647f421a688d102a9e1"),
             Self::Vote => (4, ROOTED_SBPF, "ad4223bd8486068f6ab60d0a9680ac6a8af58493"),
         }
     }
@@ -150,15 +153,16 @@ impl Upgrade {
             .get(&n)
             .context("missing E1000 replacement reader plan")?;
         allowed.replay.readers.insert(n, reader.clone());
-        if matches!(self, Self::Vote) {
+        if matches!(self, Self::Vote | Self::Proof) {
             let fresh = next
                 .replay
                 .nodes
                 .get(&n)
-                .context("missing E1000 vote runtime")?;
+                .context("missing E1000 replacement runtime")?;
             ensure!(
                 ![INITIAL, ROOTED, ROOTED_SBPF, &current.replay.node.sha256]
-                    .contains(&fresh.sha256.as_str()),
+                    .contains(&fresh.sha256.as_str())
+                    && (!matches!(self, Self::Proof) || fresh.sha256 != VOTE_NODE),
                 "previous E1000 image cannot be reused"
             );
         }
@@ -214,6 +218,17 @@ pub(in crate::engine::diagnostic) fn check_vote(
     retained: &replay::FileProof,
 ) -> Result<Value> {
     Upgrade::Vote.validate(db, current, proposed, n, attempt, retained)
+}
+
+pub(in crate::engine::diagnostic) fn check_proof(
+    db: &State,
+    current: &Config,
+    proposed: &r2::Bound,
+    n: u64,
+    attempt: u64,
+    retained: &replay::FileProof,
+) -> Result<Value> {
+    Upgrade::Proof.validate(db, current, proposed, n, attempt, retained)
 }
 
 fn checked_reader(

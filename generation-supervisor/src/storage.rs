@@ -63,6 +63,7 @@ mod held_jets;
 pub use held_jets::{JetImportStep, compact_held, import_held_inputs, import_held_jets};
 mod lanes;
 pub(crate) mod local;
+pub(crate) use local::agave::reviewed::{Cursor as CacheCursor, SweepPlan};
 mod parallel;
 pub(crate) use lanes::awaiting_return;
 pub use lanes::{Offload, inspect_lane, migrate_lanes};

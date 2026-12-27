@@ -254,3 +254,48 @@ fn vote_scope_requires_only_the_approved_a4_predecessor() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn proof_correction_requires_the_retained_vote_runtime() -> Result<()> {
+    let base = json!({"path":"/old","sha256":sha("old")});
+    let old: Config = serde_json::from_value(json!({
+        "destination":{"account":"1".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
+        "assigned":[1000],"rules":base,"ownership":base,"uploader":base,
+        "replay":{"node":base,"reader":base,"threads":2,"root":"/root","genesis":"/genesis",
+            "nodes":{"1000":{"path":"/a5","sha256":VOTE_NODE}},
+            "readers":{"1000":base},"manifests":{}}
+    }))?;
+    let mut next = old.clone();
+    for (map, key) in [
+        (&mut next.replay.nodes, "proof-runtime"),
+        (&mut next.replay.readers, "proof-reader"),
+    ] {
+        map.insert(
+            EPOCH,
+            replay::Bound {
+                path: format!("/{key}").into(),
+                sha256: sha(key),
+            },
+        );
+    }
+    let check =
+        |from: &Config, to: &Config| scoped(&Upgrade::Proof.reader(from, to, EPOCH, 5)?, to, EPOCH);
+    check(&old, &next)?;
+    for (epoch, attempt) in [(999, 5), (1001, 5), (1000, 4), (1000, 6)] {
+        assert!(Upgrade::Proof.reader(&old, &next, epoch, attempt).is_err());
+    }
+    for hash in [
+        INITIAL,
+        ROOTED,
+        ROOTED_SBPF,
+        VOTE_NODE,
+        &old.replay.node.sha256,
+    ] {
+        let mut changed = next.clone();
+        changed.replay.nodes.get_mut(&EPOCH).unwrap().sha256 = hash.into();
+        assert!(check(&old, &changed).is_err());
+        assert!(check(&changed, &next).is_err());
+    }
+    assert!(Upgrade::Vote.reader(&old, &next, EPOCH, 4).is_err());
+    Ok(())
+}

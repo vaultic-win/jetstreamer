@@ -49,6 +49,12 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
         format!("gate:retirement:{n}"),
         format!("gate:agave_cache:{n}"),
     ];
+    if n == 1000 {
+        // The journal and its events have the same lifetime. Require the
+        // terminal cursor before compacting them in this landing transaction.
+        crate::engine::diagnostic::checked_cache_journal(c)?;
+        keys.push("proof-cache:1000:5".into());
+    }
     if n == 256 {
         keys.push("transport:256".into());
     }
@@ -176,6 +182,39 @@ mod tests {
         put(&c, "generation", &8)?;
         put(&c, "archive:25", &true)?;
         Ok(c)
+    }
+
+    #[test]
+    fn e1000_sweep_and_events_retire_together_only_after_completion() -> Result<()> {
+        let mut db = fixture()?;
+        db.execute_batch("CREATE TABLE events(seq INTEGER PRIMARY KEY,at,epoch,kind,data);")?;
+        let c = db.transaction()?;
+        let key = "proof-cache:1000:5";
+        let check = crate::engine::diagnostic::checked_cache_journal;
+        check(&c)?;
+        prune(&c, 1000)?;
+        let subject = json!({"campaign":uuid::Uuid::new_v4(),"boot":"test","epoch_version":7622,
+          "handback":{"path":"/review","sha256":sha("review")},"retry":sha("retry"),
+          "cache":"5be665a3-feda-4e11-ab7a-dc3fb7094138",
+          "operation":"518289be-325d-4175-a5e4-b60e2d21b846",
+          "drain":crate::engine::proof_dump::DRAIN,
+          "predecessor":"b81ab3a2f896dd525231ca72471dbb6821ad94b931de745bdaa9fd388cb9e237",
+          "inventory":{"accounts":2,"indexes":1,"names":4,"allocated":32768,
+             "targets":sha("t"),"directories":sha("d"),"preserved":sha("p")}});
+        let cursor = json!({"plan":subject["inventory"],"remaining":0,"directories":[null,null,null,null],
+          "first_changed":null,"prefixes":[{"hash":sha("t"),"partial":false,"touched":0}]});
+        put(&c, key, &json!({"subject":subject,"cursor":cursor}))?;
+        crate::state::event(&c, Some(1000), "proof_accounts_removing", &subject)?;
+        assert!(prune(&c, 1000).is_err());
+        let end = json!({"cache":subject["cache"],"operation":subject["operation"],"retry":subject["retry"],"drain":subject["drain"],
+            "inventory":subject["inventory"],"remaining_target_names":0,"artifact_released":false,"status_retired":false,"replay_started":false});
+        crate::state::event(&c, Some(1000), "proof_accounts_removed", &end)?;
+        check(&c)?;
+        prune(&c, 1000)?;
+        assert!(get::<Value>(&c, key)?.is_none());
+        c.execute("DELETE FROM events WHERE epoch=1000", [])?;
+        check(&c)?;
+        Ok(())
     }
 
     #[test]

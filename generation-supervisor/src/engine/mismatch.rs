@@ -27,6 +27,7 @@ pub(super) fn for_order(digest: &str) -> Option<&'static Pins> {
     match digest {
         sbpf_dump::ORDER => Some(&sbpf_dump::PINS),
         vote_dump::ORDER => Some(&vote_dump::PINS),
+        proof_dump::ORDER => Some(&proof_dump::PINS),
         _ => None,
     }
 }
@@ -187,6 +188,17 @@ impl Pins {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let out: repair::Outcome = serde_json::from_str(&result)?;
+        // A5 reached Attention with a final, non-retry review. Its
+        // independently granted disposition leaves that outcome intact.
+        let authorized = if self.ticket == proof_dump::TICKET {
+            repair::proof_disposition(c, retry)?;
+            !out.retry && out.diagnosis == "review" && out.retry_from == Phase::Reconcile
+        } else {
+            out.retry
+                && out.diagnosis == repair::RETRY
+                && out.retry_from == Phase::Warmup
+                && g["reason"] == out.reason
+        };
         ensure!(
             row["epoch"] == N
                 && row["attempt"] == self.number
@@ -201,12 +213,9 @@ impl Pins {
                 && out.epoch == N
                 && out.attempt == self.number
                 && out.ticket == self.ticket
-                && out.retry
-                && out.diagnosis == repair::RETRY
-                && out.retry_from == Phase::Warmup
+                && authorized
                 && out.patch.is_none()
-                && out.proof.is_none()
-                && g["reason"] == out.reason,
+                && out.proof.is_none(),
             "unverified replay ticket disposition"
         );
         ensure!(
