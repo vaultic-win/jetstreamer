@@ -102,6 +102,14 @@ image. This profile adds `-vote-v1` after `-sbpf-v3`. It binds neither
 a live source nor any later epoch. Retain the approved reader and every
 boundary record. Change only the E1000 provenance and its plan references.
 
+### E1000 Vote proof profile
+
+For the proof build, use `"kind":"car-rooted-sbpf-vote-proof"` with the same
+E1000 slot and accounts hash. Supply the producer's clean 40-character Git
+revision and verified toolchain. The profile is
+`old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1`.
+Pin the new approval JSON separately from the earlier Vote input.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+#[path = "../proof/prepare.rs"]
+mod proof;
 #[path = "../vote/prepare.rs"]
 mod vote;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -199,13 +201,16 @@ fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [out, cache, vm, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE]".into(),
+            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY]]".into(),
         );
     };
-    let bls = match rest {
-        [] => None,
-        [flag, path] if flag == "--vote" => Some(Path::new(path)),
-        _ => return Err("expected --vote and the BLS signatures crate".into()),
+    let (bls, proof) = match rest {
+        [] => (None, None),
+        [flag, path] if flag == "--vote" => (Some(Path::new(path)), None),
+        [v, path, p, sdk] if v == "--vote" && p == "--proof" => {
+            (Some(Path::new(path)), Some(Path::new(sdk)))
+        }
+        _ => return Err("expected --vote BLS_CRATE before optional --proof SDK_DIRECTORY".into()),
     };
     let dir = Path::new(out);
     let parent = dir.parent().ok_or("missing parent")?;
@@ -272,6 +277,9 @@ fn main() -> Result<()> {
     fs::write(dir.join("Cargo.lock"), lock)?;
     if let Some(bls) = bls {
         vote::extend(dir, Path::new(cache), bls, &mut config)?;
+    }
+    if let Some(sdk) = proof {
+        proof::extend(dir, Path::new(cache), sdk, &mut config)?;
     }
     // Publish the configuration last. Never reuse an incomplete build directory.
     fs::write(dir.join("overlay.toml"), config)?;

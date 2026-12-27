@@ -352,3 +352,38 @@ fn restored_vote_graph_checks_all_four_mainnet_accounts() {
     }
     assert!(accepted(&features));
 }
+
+#[cfg(rooted_proof)]
+#[test]
+fn restored_proof_program_pins_both_activations() {
+    use solana_runtime::serde_snapshot::rooted::e1000_proof_active as accepted;
+    let mut features = Default::default();
+    assert!(!accepted(&features));
+    let disable = "zkdoVwnSFnSLtGJG7irJPEYUpmb4i7sGMGcnN6T9rnC"
+        .parse()
+        .unwrap();
+    let old = "zkesAyFB19sTkX8i9ReoKaMNDA4YNTPYJpZKPDt7FMW"
+        .parse()
+        .unwrap();
+    let enable = "zkexuyPRdyTVbZqEAREueqL2xvvoBhRgth9xGSc1tMN"
+        .parse()
+        .unwrap();
+    assert!(features.inactive().contains(&enable));
+    assert!(!features.inactive().contains(&old));
+    features.activate(&disable, 347_760_000);
+    features.activate(&old, 424_224_000);
+    assert!(!accepted(&features));
+    features.deactivate(&old);
+    features.activate(&enable, 424_224_000);
+    assert!(accepted(&features));
+    for (key, slot) in [(disable, 347_760_000), (enable, 424_224_000)] {
+        features.deactivate(&key);
+        assert!(!accepted(&features));
+        for off in [slot - 1, slot + 1] {
+            features.activate(&key, off);
+            assert!(!accepted(&features));
+        }
+        features.activate(&key, slot);
+        assert!(accepted(&features));
+    }
+}

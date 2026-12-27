@@ -381,6 +381,13 @@ fn main() {
         assert!(env::var_os("JETSTREAMER_ROOTED_SBPF").is_some());
         println!("cargo:rustc-cfg=rooted_vote");
     }
+    println!("cargo:rustc-check-cfg=cfg(rooted_proof)");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_ROOTED_PROOF");
+    if let Some(mode) = env::var_os("JETSTREAMER_ROOTED_PROOF") {
+        assert_eq!(mode, "1", "unexpected proof compatibility build mode");
+        assert!(env::var_os("JETSTREAMER_ROOTED_VOTE").is_some());
+        println!("cargo:rustc-cfg=rooted_proof");
+    }
     println!("cargo:rerun-if-env-changed=RUSTC");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../Cargo.lock");

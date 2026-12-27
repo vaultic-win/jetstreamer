@@ -7185,6 +7185,8 @@ fn archive_generation_profile() -> String {
     let route = format!("{route}-sbpf-v3");
     #[cfg(rooted_vote)]
     let route = format!("{route}-vote-v1");
+    #[cfg(rooted_proof)]
+    let route = format!("{route}-proof-v1");
     format!(
         "jetstreamer-node/{}/{route}@{}",
         env!("CARGO_PKG_VERSION"),
@@ -9443,6 +9445,10 @@ fn load_bank_from_snapshot_archive(
     #[cfg(rooted_sbpf)]
     if rooted && !solana_runtime::serde_snapshot::rooted::e1000_sbpf_active(&bank.feature_set) {
         return Err("unexpected rooted sBPF feature activation".into());
+    }
+    #[cfg(rooted_proof)]
+    if rooted && !solana_runtime::serde_snapshot::rooted::e1000_proof_active(&bank.feature_set) {
+        return Err("unexpected E1000 proof program feature activations".into());
     }
     #[cfg(rooted_vote)]
     if rooted {

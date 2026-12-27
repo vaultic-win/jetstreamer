@@ -83,6 +83,16 @@ fn rooted_car_uses_the_historical_e1000_profile_only_when_requested() {
     );
     assert_eq!(
         vote,
+        sha(&encode_archive_provenance(&ArchiveProvenance::V1(sbpf_header.clone())).unwrap())
+    );
+    a["origin"]["kind"] = json!("car-rooted-sbpf-vote-proof");
+    let proof = compute(&a).unwrap();
+    assert_ne!(proof, vote);
+    sbpf_header.generation_profile = format!(
+        "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1@{REVISION}"
+    );
+    assert_eq!(
+        proof,
         sha(&encode_archive_provenance(&ArchiveProvenance::V1(sbpf_header)).unwrap())
     );
     a["origin"]["kind"] = json!("car");
@@ -110,11 +120,16 @@ fn rooted_car_requires_the_pinned_bank_and_clean_release_revision() {
         ("/build_revision", json!("0".repeat(40))),
         ("/build_revision", json!("A".repeat(40))),
     ] {
-        for route in ["car-rooted", "car-rooted-sbpf", "car-rooted-sbpf-vote"] {
+        for route in [
+            "car-rooted",
+            "car-rooted-sbpf",
+            "car-rooted-sbpf-vote",
+            "car-rooted-sbpf-vote-proof",
+        ] {
             let mut a = rooted_approval();
             a["origin"]["kind"] = json!(route);
             *a.pointer_mut(key).unwrap() = replacement.clone();
-            assert!(compute(&a).is_err(), "{key}");
+            assert!(compute(&a).is_err(), "{route} {key}");
         }
     }
     let mut a = rooted_approval();
@@ -127,6 +142,23 @@ fn rooted_car_requires_the_pinned_bank_and_clean_release_revision() {
     let changed = serde_json::to_vec(&a).unwrap();
     let original = serde_json::to_vec(&rooted_approval()).unwrap();
     assert!(recipe::digest(changed.as_slice(), &sha(&original)).is_err());
+}
+
+#[test]
+fn proof_origin_rejects_vote_approval_pin_and_unreviewed_fields() {
+    let mut a = rooted_approval();
+    a["origin"]["kind"] = json!("car-rooted-sbpf-vote");
+    let vote_pin = sha(&serde_json::to_vec(&a).unwrap());
+    a["origin"]["kind"] = json!("car-rooted-sbpf-vote-proof");
+    let proof_input = serde_json::to_vec(&a).unwrap();
+    assert!(recipe::digest(proof_input.as_slice(), &vote_pin).is_err());
+    for key in ["slot", "snapshot_hash"] {
+        let mut missing = a.clone();
+        missing["origin"].as_object_mut().unwrap().remove(key);
+        assert!(compute(&missing).is_err(), "{key}");
+    }
+    a["origin"]["first_epoch"] = json!(1000);
+    assert!(compute(&a).is_err());
 }
 
 #[test]
