@@ -614,6 +614,55 @@ struct View {
     failures: BTreeMap<u64, String>,
     missing: usize,
 }
+
+// Intake stops probing when no assigned epoch needs source work. Its last
+// refusal can then outlive a successful sign-in. Recovery checks a different
+// set of objects, so it must never clear an active intake gate or a retry.
+fn idle_after_gcs_refresh(
+    c: &rusqlite::Connection,
+    routes: &serde_json::Value,
+    epochs: &[Epoch],
+    now: i64,
+) -> Result<bool> {
+    let Some(assigned) = routes["assigned"].as_array() else {
+        return Ok(false);
+    };
+    if routes["binding_valid"] != true
+        || routes["execution_release_current"] != true
+        || assigned.is_empty()
+        || !assigned.iter().all(|n| {
+            epochs.iter().any(|e| {
+                n.as_u64() == Some(e.epoch) && matches!(e.phase, Phase::Repair | Phase::Landed)
+            })
+        })
+    {
+        return Ok(false);
+    }
+    let Some(retry) = state::get::<i64>(c, "gcloud_retry")? else {
+        return Ok(false);
+    };
+    let Some(checked) = state::get::<i64>(c, "recovery_gcs_at")? else {
+        return Ok(false);
+    };
+    if retry <= 0
+        || checked <= retry
+        || !(0..crate::auth::RENEWAL_INTERVAL.as_secs() as i64)
+            .contains(&now.saturating_sub(checked))
+    {
+        return Ok(false);
+    }
+    Ok(
+        state::get::<serde_json::Value>(c, "recovery_gcs")?.is_some_and(|result| {
+            result["authenticated"] == true
+                && result["metadata_only"] == true
+                && result["pins_sha256"] == crate::auth::PINS_SHA
+                && result["objects"]
+                    .as_object()
+                    .is_some_and(|objects| objects.len() == 3)
+        }),
+    )
+}
+
 impl View {
     fn track_readback(&mut self, old: &Self) {
         self.readback_at.clear();
@@ -685,25 +734,6 @@ impl View {
         // Corruption persists independently of controller generations, repair
         // tickets and intake. Only the numeric key belongs on a public screen.
         let corrupt_epochs = handoff::epochs(&tx)?;
-        let mut gates = vec![];
-        {
-            let mut stmt = tx.prepare(
-                "SELECT k,v FROM settings WHERE k GLOB 'gate:*' OR k='gcloud_error' ORDER BY k",
-            )?;
-            for row in
-                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            {
-                let (name, value) = row?;
-                let component = match name.strip_prefix("gate:") {
-                    Some("recovery") => "import checks",
-                    Some(component) => component,
-                    None => "gcloud",
-                };
-                if let Some(reason) = serde_json::from_str::<Option<String>>(&value)? {
-                    gates.push(format!("Gate {}   {}", label(component), label(&reason)));
-                }
-            }
-        }
         let plan = planner::latest(&tx)?;
         // Calendar queries use Plan::unfinished(). Keep the plan intact
         // when building the per-epoch index used by the lane tables.
@@ -757,6 +787,33 @@ impl View {
         // The worker's generation fences its progress only. An epoch that
         // left the import hold must immediately revert to its current lane.
         let progress_generation = state::get::<Option<i64>>(&tx, "recovery_generation")?.flatten();
+        let mut gates = vec![];
+        {
+            let mut stmt = tx.prepare(
+                "SELECT k,v FROM settings WHERE k GLOB 'gate:*' OR k='gcloud_error' ORDER BY k",
+            )?;
+            for row in
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            {
+                let (name, value) = row?;
+                let component = match name.strip_prefix("gate:") {
+                    Some("recovery") => "import checks",
+                    Some(component) => component,
+                    None => "gcloud",
+                };
+                if let Some(reason) = serde_json::from_str::<Option<String>>(&value)? {
+                    if name == "gcloud_error"
+                        && crate::auth::needs_sign_in(&reason)
+                        && controller.is_some()
+                        && controller == progress_generation
+                        && idle_after_gcs_refresh(&tx, &routes, &epochs, state::now())?
+                    {
+                        continue;
+                    }
+                    gates.push(format!("Gate {}   {}", label(component), label(&reason)));
+                }
+            }
+        }
         if controller.is_some() && progress_generation == controller {
             let mut stmt = tx.prepare(
                 "SELECT e.epoch,s.v FROM epochs e
@@ -3508,6 +3565,109 @@ mod tests {
         assert_eq!(reader.conn.total_changes(), before);
         Ok(())
     }
+    #[test]
+    fn idle_intake_does_not_keep_requesting_login_after_recovery_authenticates() -> Result<()> {
+        let (_dir, db, reader) = sample()?;
+        let _active = engine::register(&db, true)?;
+        let c = &db.conn;
+        let now = state::now();
+        let message = crate::auth::classify(b"login required");
+        let gate = format!("Gate gcloud   {message}");
+        state::put(c, "gcloud_error", &message)?;
+        state::put(c, "gcloud_retry", &(now - 120))?;
+        state::put(c, "gcloud_failures", &19)?;
+        state::put(c, "recovery_generation", &db.generation)?;
+        state::put(c, "recovery_gcs_at", &(now - 10))?;
+        let routes = serde_json::json!({"controller_generation":db.generation,
+            "binding_valid":true,"execution_release_current":true,"assigned":[201,202]});
+        state::put(c, "routes", &routes)?;
+        let mut e = db.epoch(201)?;
+        e.phase = Phase::Landed;
+        db.save(&mut e, "landed")?;
+        let mut e = db.epoch(202)?;
+        e.phase = Phase::Repair;
+        db.save(&mut e, "repair")?;
+        let shown = || -> Result<bool> { Ok(View::read(&reader)?.gates.contains(&gate)) };
+        assert!(shown()?);
+        let good = serde_json::json!({"authenticated":true,"metadata_only":true,
+            "pins_sha256":crate::auth::PINS_SHA,"objects":{"1":{},"2":{},"3":{}}});
+        state::put(c, "recovery_gcs", &good)?;
+        let writes = reader.conn.total_changes();
+        assert!(!shown()?);
+        assert!(!text(&reader, false)?.contains("sign-in required"));
+        assert_eq!(reader.conn.total_changes(), writes);
+        assert_eq!(state::get::<String>(c, "gcloud_error")?, Some(message));
+        assert_eq!(state::get::<u32>(c, "gcloud_failures")?, Some(19));
+        for (key, value) in [
+            ("assigned", serde_json::json!([])),
+            ("assigned", serde_json::json!([202, 900])),
+            (
+                "controller_generation",
+                serde_json::json!(db.generation - 1),
+            ),
+            ("binding_valid", serde_json::json!(false)),
+            ("execution_release_current", serde_json::json!(false)),
+        ] {
+            let mut stale = routes.clone();
+            stale[key] = value;
+            state::put(c, "routes", &stale)?;
+            assert!(shown()?);
+        }
+        state::put(c, "routes", &routes)?;
+        for phase in [
+            Phase::Planned,
+            Phase::Preflight,
+            Phase::Acquire,
+            Phase::Warmup,
+            Phase::Generate,
+        ] {
+            e.phase = phase;
+            db.save(&mut e, "source")?;
+            assert!(shown()?);
+        }
+        e.phase = Phase::Repair;
+        db.save(&mut e, "repair")?;
+        for (field, value) in [
+            ("recovery_generation", db.generation - 1),
+            ("gcloud_retry", now),
+            ("gcloud_retry", 0),
+            ("recovery_gcs_at", now + 300),
+            ("recovery_gcs_at", now - 4000),
+        ] {
+            let old = state::get::<i64>(c, field)?.unwrap();
+            state::put(c, field, &value)?;
+            assert!(shown()?);
+            state::put(c, field, &old)?;
+        }
+        state::put(c, "gcloud_retry", &(now - 5000))?;
+        state::put(c, "recovery_gcs_at", &(now - 4000))?;
+        assert!(shown()?);
+        state::put(c, "recovery_gcs_at", &(now - 10))?;
+        assert!(!shown()?);
+        for (key, bad) in [
+            ("authenticated", serde_json::json!(false)),
+            ("metadata_only", serde_json::json!(false)),
+            ("pins_sha256", serde_json::json!("wrong")),
+            ("objects", serde_json::json!({})),
+        ] {
+            let mut result = good.clone();
+            result[key] = bad;
+            state::put(c, "recovery_gcs", &result)?;
+            assert!(shown()?);
+        }
+        state::put(c, "recovery_gcs", &good)?;
+        state::put(c, "gate:storage", &"missing lock")?;
+        assert_eq!(View::read(&reader)?.gates, ["Gate storage   missing lock"]);
+        state::put(c, "gcloud_error", &"GCS billing denied")?;
+        assert!(
+            View::read(&reader)?
+                .gates
+                .iter()
+                .any(|g| g.contains("billing denied"))
+        );
+        Ok(())
+    }
+
     #[test]
     fn current_storage_hold_supersedes_cached_route_without_changing_admission() -> Result<()> {
         let (_dir, db, reader) = sample()?;
