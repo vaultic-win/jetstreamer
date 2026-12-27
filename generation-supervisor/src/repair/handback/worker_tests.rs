@@ -89,6 +89,28 @@ fn committed_worker_survives_restart_only_with_its_ticket_and_dispatch() -> Resu
         "worker changed",
     )?;
     g.worker_repair_sha256 = Some(sha(serde_json::to_vec(&fix)?));
+    let summary = g.agent_basis(Some(&fix))?;
+    assert_eq!(summary["id"], g.id);
+    assert_eq!(
+        summary["worker_repair"],
+        json!({
+            "profile":"solana-v1.8.11 mainnet-feature-accounts-v1",
+            "worker_sha256":fix.worker.sha256, "base_worker_sha256":fix.base_worker_sha256,
+            "source_revision":fix.source_revision, "ticket_sha256":fix.ticket_sha256,
+            "failure_sha256":t.evidence, "diagnostic_drain_sha256":fix.diagnostic_drain_sha256
+        })
+    );
+    assert!(provider::safe(&summary.to_string()));
+    assert!(!summary.to_string().contains("/test"));
+    assert!(g.agent_basis(None).is_err());
+    let mut foreign = fix.clone();
+    foreign.diagnostic_drain_sha256 = sha("other");
+    assert!(g.agent_basis(Some(&foreign)).is_err());
+    let mut other = g.clone();
+    other.stage = "verification".into();
+    assert!(other.agent_basis(Some(&fix)).is_err());
+    other.worker_repair_sha256 = None;
+    assert_eq!(other.agent_basis(Some(&fix))?, other.basis());
     db.transaction(|c| {
         persist(&db, &t, &g)?;
         assert!(verify(&db).is_err());

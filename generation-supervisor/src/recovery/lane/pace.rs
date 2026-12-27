@@ -21,6 +21,33 @@ impl Pace {
 }
 
 impl Session {
+    // Binding a worker can happen just after a mature ticket went back to
+    // sleep. Shorten that wait once, without touching any retry decision.
+    pub(super) fn wake_worker(
+        &mut self,
+        db: &State,
+        n: u64,
+        ticket: &str,
+        fix: &crate::replay::WorkerRepair,
+    ) -> Result<()> {
+        if self.generation.is_some()
+            || self.review.is_some()
+            || self.failures != 0
+            || !matches!(
+                self.status.as_str(),
+                "continuing" | WAITING_FOR_EVIDENCE | "handback declined"
+            )
+            || self.worker_notice.as_ref() == Some(&fix.worker.sha256)
+            || engine::diagnostic::ticket_digest(db, n, ticket)? != fix.ticket_sha256
+        {
+            return Ok(());
+        }
+        self.worker_notice = Some(fix.worker.sha256.clone());
+        self.due = self.provider_resume;
+        self.pace = None;
+        Ok(())
+    }
+
     pub(super) fn next_excerpt(&self, n: u64, request: &V) -> Option<Focus> {
         let pace = self.pace.as_ref()?;
         let first = Focus::suggested(n, request)?;
@@ -172,6 +199,56 @@ mod tests {
     }
 
     const REV: Option<(&str, &str)> = Some(("agent", "release"));
+
+    #[test]
+    fn worker_binding_only_wakes_the_matching_idle_ticket_once() -> Result<()> {
+        let (_tmp, db, n, id) = engine::review_fixture(None)?;
+        let mut fix = crate::replay::WorkerRepair {
+            base_worker_sha256: sha("base"),
+            worker: crate::replay::Bound {
+                path: "/test/worker".into(),
+                sha256: sha("worker"),
+            },
+            source_revision: "a".repeat(40),
+            ticket_sha256: sha("other"),
+            failure_sha256: sha("failure"),
+            diagnostic_drain_sha256: sha("drain"),
+        };
+        let mut session = Session {
+            status: "continuing".into(),
+            provider_resume: now() + 30,
+            due: now() + 1800,
+            ..Default::default()
+        };
+        let queued = session.due;
+        let original = serde_json::to_value(&session)?;
+        assert!(original.get("worker_notice").is_none());
+        session.wake_worker(&db, n, &id, &fix)?;
+        assert_eq!(serde_json::to_value(&session)?, original);
+        fix.ticket_sha256 = engine::diagnostic::ticket_digest(&db, n, &id)?;
+        for change in [
+            json!({"status":INTERVENTION}),
+            json!({"status":WAITING_ON_DIAGNOSTIC}),
+            json!({"generation":db.generation}),
+            json!({"failures":2}),
+        ] {
+            let mut row = original.clone();
+            row.as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            let mut s: Session = serde_json::from_value(row.clone())?;
+            s.wake_worker(&db, n, &id, &fix)?;
+            assert_eq!(serde_json::to_value(s)?, row);
+        }
+        session.wake_worker(&db, n, &id, &fix)?;
+        assert_eq!(session.due, session.provider_resume);
+        session.due = queued;
+        let mut restored: Session = serde_json::from_value(serde_json::to_value(&session)?)?;
+        restored.wake_worker(&db, n, &id, &fix)?;
+        assert_eq!(restored.due, queued);
+        assert_eq!(restored.worker_notice, Some(fix.worker.sha256));
+        Ok(())
+    }
 
     #[test]
     fn older_viewers_keep_reading_all_new_session_targets() -> Result<()> {

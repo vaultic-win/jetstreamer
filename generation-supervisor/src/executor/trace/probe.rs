@@ -193,7 +193,8 @@ const TURBINE_RETURN_DATA_PROBE: &str = "--probe-worker-turbine-return-data-v1";
 const TURBINE_ED25519_PROBE: &str = "--probe-worker-turbine-ed25519-v1";
 
 const MAINNET_PROBE: &str = "--probe-worker-mainnet-features-v1";
-const MAINNET_REPLY: &[u8] = b"solana-v1.8.11 mainnet-feature-accounts-v1\n";
+pub(crate) const MAINNET_WORKER_REPLY: &str = "solana-v1.8.11 mainnet-feature-accounts-v1\n";
+const MAINNET_REPLY: &[u8] = MAINNET_WORKER_REPLY.as_bytes();
 const MAINNET_REJECTIONS: [&str; 12] = [
     "--probe-worker-trace-v1",
     "--probe-worker-elf-v1",

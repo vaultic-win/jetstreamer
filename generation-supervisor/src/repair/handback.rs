@@ -70,6 +70,30 @@ impl Grant {
         json!({"id":self.id,"reason":self.reason,"stage":self.stage,"restart_stage":self.restart_stage})
     }
 
+    // A different executable alone does not explain which correction the
+    // agent is reviewing. Project the exact enrollment checked by grant().
+    // Keep paths out of the conversation and the grant wire format unchanged.
+    fn agent_basis(&self, repair: Option<&replay::WorkerRepair>) -> Result<Value> {
+        let mut basis = self.basis();
+        if let Some(pin) = &self.worker_repair_sha256 {
+            let fix = repair.context("missing enrolled worker")?;
+            ensure!(
+                self.stage == "replay" && pin == &sha(serde_json::to_vec(fix)?),
+                "changed worker enrollment"
+            );
+            basis["worker_repair"] = json!({
+                "profile": crate::executor::MAINNET_WORKER_REPLY.trim_end(),
+                "source_revision":fix.source_revision,
+                "worker_sha256":fix.worker.sha256,
+                "base_worker_sha256":fix.base_worker_sha256,
+                "ticket_sha256":fix.ticket_sha256,
+                "failure_sha256":fix.failure_sha256,
+                "diagnostic_drain_sha256":fix.diagnostic_drain_sha256,
+            });
+        }
+        Ok(basis)
+    }
+
     fn controller_turn(&self) -> Value {
         if let Some(pin) = &self.operator_review {
             return json!({"status":"operator_handback","basis":self.id,"reason":self.reason,
@@ -716,7 +740,9 @@ pub(crate) fn retry_basis(
     if q.ready.is_some() || q.running.is_some() {
         return Ok(None);
     }
-    Ok(grant(db, cfg, epoch, ticket)?.map(|g| g.basis()))
+    grant(db, cfg, epoch, ticket)?
+        .map(|g| g.agent_basis(cfg.replay.worker_repairs.get(&epoch)))
+        .transpose()
 }
 
 pub(crate) fn request_retry(

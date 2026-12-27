@@ -513,6 +513,8 @@ Keep the shared worker, all observer pins, ownership scope and policies unchange
 
 Use a controller and monitor that understand these fields. Check the release before binding it. The controller checks the original assignment and requires a completed or failed comparison with its process group drained. Binding runs `--probe-worker-mainnet-features-v1` and rejects a worker accepting any of the twelve diagnostic probes. A lost or still active comparison cannot qualify. Existing operations keep their original plans.
 
+An enrolled worker wakes its waiting repair ticket once, subject to provider cooldown and capacity. When the coordinator can offer a retry, the agent receives the replacement profile, source revision, worker hashes and the matching ticket, failure and drain digests. The agent can compare the replacement Bank code with the failed order when the pinned source is available. A replay still requires the agent’s decision and a fresh check of the single-use grant.
+
 The repair agent must still return the controller’s current one-use basis. Admission rechecks the assigned files, runtime limits and ownership. A resumed controller verifies the committed disposition against the original ticket. A later failure requires separate investigation. The single replacement cannot replace itself or grant another retry. Count delivery only after authenticated readback, canonical marker verification and durable landing.
 
 

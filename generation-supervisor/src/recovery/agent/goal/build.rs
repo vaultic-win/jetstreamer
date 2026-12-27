@@ -390,11 +390,68 @@ fn attach(prompt: &mut Value, name: &str, data: Value) {
     }
 }
 
+// This reference belongs to the enrolled replacement. The original order
+// and the editable source can each name a different build. Read only the
+// current controller request, never a revision proposed in chat history.
+fn replacement_bank(prompt: &mut Value, load: &mut impl FnMut(&str, &str) -> Result<String>) {
+    let request = &prompt["evidence"]["request"];
+    let basis = &request["retry_basis"];
+    let fix = &basis["worker_repair"];
+    let Some(rev) = fix["source_revision"].as_str() else {
+        return;
+    };
+    let valid_pin = |s: &str, width| {
+        s.len() == width
+            && s.bytes().any(|b| b != b'0')
+            && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let matches_incident = |key: &str, field: &str| {
+        fix[key].as_str().is_some_and(|pin| {
+            valid_pin(pin, 64) && request["incident"][field].as_str() == Some(pin)
+        })
+    };
+    if !valid_pin(rev, 40)
+        || basis["stage"] != "replay"
+        || basis["restart_stage"] != true
+        || fix["profile"] != crate::executor::MAINNET_WORKER_REPLY.trim_end()
+        || !matches_incident("base_worker_sha256", "worker_sha256")
+        || !matches_incident("failure_sha256", "failure_sha256")
+        || !Focus::FeatureAccounts18
+            .available(request["epoch"].as_u64().unwrap_or_default(), request)
+    {
+        return;
+    }
+    let path = Focus::FeatureAccounts18.source().0;
+    let Ok(src) = load(rev, path) else { return };
+    let Some(excerpt) = reference(
+        &src,
+        "pub const MAINNET_FEATURE_ACCOUNTS:",
+        "\n/// Mainnet's turbine_peers_shuffle ID",
+    ) else {
+        return;
+    };
+    if !excerpt.contains("pub fn feature_account_id(") {
+        return;
+    }
+    let item = json!({"source_revision":rev,"feature_accounts":excerpt});
+    let refs = &mut prompt["read_only_references"];
+    refs["replacement_bank"] = item;
+    if !input::allowed(&prompt.to_string()) {
+        prompt["read_only_references"]
+            .as_object_mut()
+            .unwrap()
+            .remove("replacement_bank");
+    }
+}
+
 pub(super) fn supplement(
     prompt: &mut Value,
     focus: Focus,
     mut load: impl FnMut(&str, &str) -> Result<String>,
 ) {
+    if focus != Focus::Delivery {
+        replacement_bank(prompt, &mut load);
+    }
     let request = &prompt["evidence"]["request"];
     let incident = &request["incident"];
     if focus == Focus::Delivery
@@ -617,6 +674,72 @@ mod tests {
             "incident":{"parent_sha256":NODE_IMAGE,"worker_sha256":WORKER_IMAGE},
             "runtime_selection":{"runtime":"solana-v1.8.11"}}},
             "read_only_references":{},"target":"current","source_excerpt":"editable"})
+    }
+
+    #[test]
+    fn enrolled_bank_uses_the_replacement_revision_and_a_fixed_safe_window() {
+        let mut v = prompt();
+        let request = &mut v["evidence"]["request"];
+        request["epoch"] = json!(298);
+        request["incident"]["epoch"] = json!(298);
+        request["incident"]["failure_sha256"] = json!(sha("failed"));
+        let rev = "a".repeat(40);
+        request["retry_basis"] = json!({"stage":"replay","restart_stage":true,
+            "worker_repair":{"source_revision":rev,
+                "profile":"solana-v1.8.11 mainnet-feature-accounts-v1",
+                "base_worker_sha256":WORKER_IMAGE,"failure_sha256":sha("failed")}});
+        let src = checkout(&rev, Focus::FeatureAccounts18.source().0).unwrap();
+        let base = v.clone();
+        replacement_bank(&mut v, &mut |r, path| {
+            assert_eq!(r, rev);
+            assert_eq!(path, Focus::FeatureAccounts18.source().0);
+            Ok(src.clone())
+        });
+        let info = &v["read_only_references"]["replacement_bank"];
+        assert_eq!(info["source_revision"], rev);
+        let bank = info["feature_accounts"].as_str().unwrap();
+        assert!(
+            bank.contains("return_data_syscall_enabled")
+                && bank.contains("ed25519_program_enabled")
+        );
+        assert!(!bank.contains("pub mod mainnet_turbine"));
+        assert_eq!(v["evidence"], base["evidence"]);
+        assert_eq!(v["source_excerpt"], base["source_excerpt"]);
+        for field in [
+            "/stage",
+            "/restart_stage",
+            "/worker_repair/source_revision",
+            "/worker_repair/profile",
+            "/worker_repair/base_worker_sha256",
+            "/worker_repair/failure_sha256",
+        ] {
+            let mut bad = base.clone();
+            *bad["evidence"]["request"]["retry_basis"]
+                .pointer_mut(field)
+                .unwrap() = json!("foreign");
+            replacement_bank(&mut bad, &mut |_, _| unreachable!());
+        }
+        for value in [Value::Null, json!(34), json!("0".repeat(64)), json!("bad")] {
+            let mut bad = base.clone();
+            let request = &mut bad["evidence"]["request"];
+            request["incident"]["failure_sha256"] = value.clone();
+            request["retry_basis"]["worker_repair"]["failure_sha256"] = value;
+            replacement_bank(&mut bad, &mut |_, _| unreachable!());
+        }
+        for input in [
+            src.replace("pub fn feature_account_id(", "removed("),
+            src.replace("const MAINNET_RETURN_DATA", "private key"),
+            src.replace("/// Mainnet's turbine_peers_shuffle ID", "removed"),
+        ] {
+            let mut data = base.clone();
+            replacement_bank(&mut data, &mut |_, _| Ok(input.clone()));
+            assert_eq!(data, base);
+        }
+        let mut data = base.clone();
+        data["extra"] = json!("x".repeat(240 * 1024 - base.to_string().len() - 20));
+        let prior = data.clone();
+        replacement_bank(&mut data, &mut |_, _| Ok(src.clone()));
+        assert_eq!(data, prior);
     }
 
     #[test]

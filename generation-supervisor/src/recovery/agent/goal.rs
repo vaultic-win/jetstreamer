@@ -964,6 +964,11 @@ pub(crate) fn run(
     let snippet = focus.snippet(&original).map_err(|_| Failure::Source)?;
     let failure = &context["request"]["incident"];
     let mut note = capture_note(&context["request"]);
+    if context["request"]["retry_basis"]["worker_repair"].is_object() {
+        note["worker_guidance"] = json!(
+            "retry_basis.worker_repair identifies the ordinary worker enrolled for this ticket. The coordinator checked its mainnet feature-account profile and rejection of the diagnostic probes. Compare the failure and diagnostic evidence to the enrolled revision. The optional replacement_bank excerpt comes from that revision. The editable target and original order can differ. Enrollment alone cannot establish a successful replay."
+        );
+    }
     if context["request"].get("diagnostic_replay").is_some() {
         if context["request"]["diagnostic_replay"]["diagnostic"]["execution_mismatch"]["actual"]["Error"]
             ["InstructionError"]["error"]

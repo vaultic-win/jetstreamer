@@ -27,6 +27,9 @@ struct Session {
     decisions: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pace: Option<pace::Pace>,
+    // Scheduling only. A release for a different ticket must not wake this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_notice: Option<String>,
     #[serde(default)]
     review: Option<Review>,
     // A persisted write permit is local to this ticket and its incident.
@@ -723,6 +726,12 @@ impl Queue {
             let waiting = s.waiting_on(replay.as_ref());
             s.wake(replay.as_ref());
             s.recheck_paced(rechecked);
+            if !waiting
+                && !self.jobs.contains_key(id)
+                && let Some(fix) = runtime.and_then(|(cfg, _)| cfg.replay.worker_repairs.get(n))
+            {
+                s.wake_worker(db, *n, id, fix)?;
+            }
             sessions.insert(id.clone(), (s, replay, waiting));
         }
         // Keep nearby evidence in ticket order, independent of dispatch priority.
@@ -914,6 +923,10 @@ impl Queue {
             if !merging && let Some(suggested) = s.next_excerpt(n, &request) {
                 s.focus = suggested;
                 request["source_focus"] = json!(s.focus);
+            }
+            if let Some(worker) = request["retry_basis"]["worker_repair"]["worker_sha256"].as_str()
+            {
+                s.worker_notice = Some(worker.to_owned());
             }
             let prompt = db.transaction(|c| {
                 chat::seed(c, n)?;

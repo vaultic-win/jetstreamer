@@ -42,6 +42,7 @@ pub(crate) mod stall;
 mod telemetry;
 mod trace;
 pub(crate) use telemetry::mismatch::historical_transaction;
+pub(crate) use trace::probe::MAINNET_WORKER_REPLY;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Action {
