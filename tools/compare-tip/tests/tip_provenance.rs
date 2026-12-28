@@ -369,3 +369,49 @@ fn later_car_with_same_rooted_build_preserves_profile_without_extending_e1000_or
     rooted["origin"]["kind"] = json!("car-rooted-build");
     assert!(compute(&rooted).is_err());
 }
+
+#[test]
+fn rooted_successor_has_its_own_epoch_bootstrap_and_profile() {
+    const HASH: &str = "4Sq4YNvRmGiMAFwPFMazvapEDv6bh5xjhp4VRHaxRVZC";
+    let mut a = approval();
+    a["epoch"] = json!(1001);
+    a["origin"] = json!({"kind":"car-rooted-e1001","slot":432_431_795,"snapshot_hash":HASH});
+    let expected = ArchiveProvenance::V1(ArchiveProvenanceV1 {
+        generation_profile: format!(
+            "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1001@{REVISION}"
+        ),
+        runtime_profile: "agave-v3".into(),
+        runtime_admission: RuntimeAdmission::Verified,
+        runtime_revision: REVISION.into(),
+        runtime_toolchain: format!("{RUSTC}; target=x86_64-unknown-linux-gnu"),
+        genesis_hash: GENESIS.parse().unwrap(),
+        bootstrap_state_kind: BootstrapStateKind::SnapshotArchive,
+        bootstrap_slot: 432_431_795,
+        bootstrap_state_hash: HASH.parse().unwrap(),
+        requested_slot_start: 432_432_000,
+        requested_slot_count: 432_000,
+        transaction_metadata: TransactionMetadataPolicy::observed(),
+    });
+    let actual = compute(&a).unwrap();
+    assert_eq!(actual, sha(&encode_archive_provenance(&expected).unwrap()));
+    for (path, value) in [
+        ("/epoch", json!(1000)),
+        ("/epoch", json!(1002)),
+        ("/origin/slot", json!(432_431_796)),
+        ("/origin/snapshot_hash", json!(ROOTED_HASH)),
+        ("/origin/kind", json!("car-rooted-sbpf-vote-proof")),
+        (
+            "/build_revision",
+            json!(format!("{REVISION}-dirty-{}", "f".repeat(24))),
+        ),
+        ("/build_revision", json!("0".repeat(40))),
+    ] {
+        let mut wrong = a.clone();
+        *wrong.pointer_mut(path).unwrap() = value;
+        assert!(compute(&wrong).is_err(), "{path}");
+    }
+    for kind in ["car-rooted-build", "car"] {
+        a["origin"]["kind"] = json!(kind);
+        assert_ne!(compute(&a).unwrap(), actual);
+    }
+}

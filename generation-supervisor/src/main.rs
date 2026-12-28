@@ -502,6 +502,11 @@ enum Cmd {
     },
     /// Inspect a stopped historical follower and its next assignment without writing state.
     InspectBackfillExtension {
+        /// Separate isolated producer qualification for E1001 only.
+        #[arg(long, requires = "producer_qualification_sha256")]
+        producer_qualification: Option<PathBuf>,
+        #[arg(long, requires = "producer_qualification", value_parser=parse_review)]
+        producer_qualification_sha256: Option<String>,
         /// Last approved configuration, if its ownership lease has since been renewed.
         #[arg(long)]
         approved_config: Option<PathBuf>,
@@ -1128,6 +1133,8 @@ fn main() -> Result<()> {
             &drain_sha256,
         )?),
         Cmd::InspectBackfillExtension {
+            producer_qualification,
+            producer_qualification_sha256,
             approved_config,
             config,
             sha256,
@@ -1136,7 +1143,10 @@ fn main() -> Result<()> {
         } => {
             use generation_supervisor::r2::Bound;
             let db = State::open(&dir, None, false)?;
-            print(&engine::inspect_backfill_extension(
+            let producer = producer_qualification
+                .zip(producer_qualification_sha256)
+                .map(|(path, sha256)| Bound { path, sha256 });
+            print(&engine::inspect_backfill_producer(
                 &db,
                 &Bound {
                     path: config,
@@ -1147,6 +1157,7 @@ fn main() -> Result<()> {
                     sha256: replacement_sha256,
                 },
                 approved_config.as_deref(),
+                producer.as_ref(),
             )?)
         }
         Cmd::ApproveBackfillExtension {
@@ -2569,6 +2580,31 @@ mod commands {
         ] {
             assert!(Cli::try_parse_from(args.iter().chain(flags)).is_err());
         }
+    }
+
+    #[test]
+    fn backfill_producer_options_are_an_optional_pair() {
+        let sha = "a".repeat(64);
+        let args = [
+            "gs",
+            "inspect-backfill-extension",
+            "--config",
+            "/original",
+            "--sha256",
+            &sha,
+            "--replacement",
+            "/next",
+            "--replacement-sha256",
+            &sha,
+        ];
+        let parse = |extra: &[&str]| Cli::try_parse_from(args.iter().chain(extra));
+        let path = "--producer-qualification";
+        let digest = "--producer-qualification-sha256";
+        assert!(parse(&[]).is_ok());
+        assert!(parse(&[path, "/qualification"]).is_err());
+        assert!(parse(&[digest, &sha]).is_err());
+        assert!(parse(&[path, "/qualification", digest, "invalid"]).is_err());
+        assert!(parse(&[path, "/qualification", digest, &sha]).is_ok());
     }
 
     #[test]

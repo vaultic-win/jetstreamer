@@ -3,6 +3,7 @@
 //! This command never starts a controller, allocates an attempt or publishes.
 use super::*;
 use crate::tip;
+mod successor;
 
 const FIRST: u64 = 1000;
 const SCHEMA: &str = "generation-supervisor-backfill-extension-v1";
@@ -26,6 +27,8 @@ pub struct Extension {
     seam: String,
     plan_sha256: String,
     provenance_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    producer_qualification: Option<r2::Bound>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -39,9 +42,16 @@ struct Review {
 }
 
 impl Review {
+    fn schema_matches(&self) -> bool {
+        match &self.extension.producer_qualification {
+            None => self.schema == SCHEMA,
+            Some(_) => self.schema == successor::SCHEMA && self.extension.epoch == FIRST + 1,
+        }
+    }
+
     fn check(&self, current: &Extension, at: i64) -> Result<()> {
         ensure!(
-            self.schema == SCHEMA
+            self.schema_matches()
                 && self.approve_one_epoch
                 && &self.extension == current
                 && current.generation > 0
@@ -56,9 +66,15 @@ impl Review {
     }
 }
 
-// Only the already qualified Agave executable may be reused. In particular,
-// the default executable can differ from the one approved for the last epoch.
-fn policy(old: &Config, active: &Release, next: &Config, proposed: &Release) -> Result<u64> {
+// V1 reuses the predecessor's effective node, which can differ from the
+// default. The separate E1001 review changes only that new node and revision.
+fn policy(
+    old: &Config,
+    active: &Release,
+    next: &Config,
+    proposed: &Release,
+    qualified: bool,
+) -> Result<u64> {
     let last = *old.assigned.last().context("missing predecessor")?;
     let n = last.checked_add(1).context("epoch overflow")?;
     if let Some(warning) = tip::transaction_warning(n) {
@@ -81,12 +97,24 @@ fn policy(old: &Config, active: &Release, next: &Config, proposed: &Release) -> 
     let mut grant = active.clone();
     grant.exclusive.insert(n);
     grant.valid_until = proposed.valid_until;
+    let prior = old.replay.nodes.get(&last).unwrap_or(&old.replay.node);
+    let node = if qualified {
+        let node = next.replay.nodes.get(&n).context("missing E1001 node")?;
+        successor::replacement(n, active, proposed, prior, node)?;
+        grant.source_revision.clone_from(&proposed.source_revision);
+        node
+    } else {
+        ensure!(
+            prior.sha256 != successor::PROOF_NODE,
+            "the E1000 Proof image cannot run another epoch"
+        );
+        prior
+    };
     ensure!(
         next.assigned == grant.exclusive
             && serde_json::to_value(grant)? == serde_json::to_value(proposed)?,
         "only the adjacent epoch and a non-shortening lease may be added"
     );
-    let node = old.replay.nodes.get(&last).unwrap_or(&old.replay.node);
     let mut allowed = old.clone();
     allowed.ownership.clone_from(&next.ownership);
     allowed.assigned.insert(n);
@@ -308,6 +336,7 @@ fn observe(
     original: &r2::Bound,
     replacement: &r2::Bound,
     approved_path: &Path,
+    producer: Option<&r2::Bound>,
     generation: i64,
 ) -> Result<Extension> {
     stopped(db)?;
@@ -315,7 +344,10 @@ fn observe(
     let (old, active) = routes::ticket_config(db, original)?;
     let next: Config = serde_json::from_slice(&replacement.read()?)?;
     let proposed = next.validate(db)?;
-    let n = policy(&old, &active, &next, &proposed)?;
+    let n = policy(&old, &active, &next, &proposed, producer.is_some())?;
+    if n > FIRST + 1 {
+        successor::check_prior(db)?;
+    }
     let c = &db.conn;
     let approved_config = r2::Bound {
         path: approved_path.to_owned(),
@@ -345,14 +377,19 @@ fn observe(
         );
     }
     next.verify_inputs(db)?;
-    let (before, prev) = reader(&old.plan(n - 1)?)?;
+    let previous = old.plan(n - 1)?;
+    let (before, prev) = reader(&previous)?;
     let plan = next.plan(n)?;
     let (after, edge) = reader(&plan)?;
     ensure!(
         before == after && prev["provenance_sha256"] != edge["provenance_sha256"],
         "changed reader qualification or reused predecessor provenance"
     );
+    if let Some(pin) = producer {
+        successor::verify(pin, &previous, &plan, &proposed, &edge)?;
+    }
     Ok(Extension {
+        producer_qualification: producer.cloned(),
         campaign: db.config.id,
         boot: boot()?,
         generation,
@@ -381,11 +418,22 @@ pub fn inspect_backfill_extension(
     replacement: &r2::Bound,
     approved_path: Option<&Path>,
 ) -> Result<Extension> {
+    inspect_backfill_producer(db, original, replacement, approved_path, None)
+}
+
+pub fn inspect_backfill_producer(
+    db: &State,
+    original: &r2::Bound,
+    replacement: &r2::Bound,
+    approved_path: Option<&Path>,
+    producer: Option<&r2::Bound>,
+) -> Result<Extension> {
     observe(
         db,
         original,
         replacement,
         approved_path.unwrap_or(&original.path),
+        producer,
         db.generation,
     )
 }
@@ -408,6 +456,7 @@ fn commit(db: &State, pin: &r2::Bound, doc: &Review) -> Result<()> {
             &x.original,
             &x.replacement,
             &x.approved_config.path,
+            x.producer_qualification.as_ref(),
             x.generation,
         )?;
         pin.verify()?;
@@ -451,7 +500,7 @@ fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<
         params![receipt, raw], |r| r.get(0)
     )?;
     ensure!(
-        doc.schema == SCHEMA
+        doc.schema_matches()
             && doc.approve_one_epoch
             && x.boot == boot()?
             && x.campaign == db.config.id
@@ -471,6 +520,14 @@ fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<
         cut == x.inventory_sha256 && predecessor == x.predecessor,
         "retired prefix changed"
     );
+    if let Some(qualification) = &x.producer_qualification {
+        // Reopen all immutable qualification inputs even after a crash. The
+        // original admission window need not be current for binding recovery.
+        let grant: Release = serde_json::from_slice(&cfg.ownership.read()?)?;
+        let plan = cfg.plan(x.epoch)?;
+        let (_, edge) = reader(&plan)?;
+        successor::verify(qualification, &cfg.plan(FIRST)?, &plan, &grant, &edge)?;
+    }
     // Either side of the atomic rename can survive a crash. Reject a
     // foreign or missing binding before allocating a recovery generation.
     routes::check_bound_config(db, &x.original)
@@ -489,11 +546,12 @@ pub fn approve_backfill_extension(path: &Path, pin: &r2::Bound, finish_only: boo
         if finish_only {
             committed(db, pin, &doc, &cfg)?;
         } else {
-            let actual = inspect_backfill_extension(
+            let actual = inspect_backfill_producer(
                 db,
                 &x.original,
                 &x.replacement,
                 Some(&x.approved_config.path),
+                x.producer_qualification.as_ref(),
             )?;
             doc.check(&actual, now())?;
         }

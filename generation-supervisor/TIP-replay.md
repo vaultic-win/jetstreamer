@@ -200,6 +200,11 @@ or manifest changes the approved runtime hash. Ordinary lease renewal
 cannot authorize it. Each extension requires a new review. The transition
 keeps the UUID, requires a system scope and stops before E1035.
 
+Choose the review that matches the producer. V1 reuses an executable
+already qualified for the next epoch. The E1000 Proof image accepts
+only E1000. Use [V2](#qualify-the-e1001-producer) for its E1001
+replacement. The resulting image cannot carry forward into E1002.
+
 1. Keep the current assignment in force through delivery, authenticated R2
    readback, public playback, marker confirmation and status retirement.
    Wait for the supervisor to remove obsolete attempts and compact every
@@ -211,14 +216,16 @@ keeps the UUID, requires a system scope and stops before E1035.
    retirement. The dispatcher checks the remaining lease at each step.
 3. Create a separate owner release that preserves all fields except for
    adding this epoch to `exclusive` and optionally extending `valid_until`.
+   For V2 only, also set `source_revision` to the new qualified commit.
    In a copy of the current config, bind this release, add the epoch to
    `assigned` and pin its new singleton report in `replay.manifests` and
    `replay.manifest_for[N]`. Set `replay.nodes[N]` explicitly to the
-   predecessor's effective executable. Preserve all older inputs.
+   predecessor's effective executable for V1 or the separate E1001
+   executable for V2. Preserve all older inputs.
 4. Independently qualify the new snapshot against the actual executable.
    The [E1000 compatibility change](E1000-restore.md) applies only to its
-   pinned Bank. Later slots use ordinary deserialization. A different
-   retired-field layout needs its own qualification before approval. Check
+   pinned Bank. Each new retired-field layout needs independent
+   qualification before approval. Check
    the [build profile](../tools/compare-tip/PROVENANCE.md), compute the new
    provenance independently and collect both finalized links as described
    in section 3. Set `replay.readers[N]` to a new plan with the same qualification
@@ -242,8 +249,9 @@ generation-supervisor --state "$STATE" inspect-backfill-extension \
 Have the operator check the complete observation, including the campaign,
 generation, runtime hashes, inventory, compact predecessor and independent
 reader link. Put the exact output object under `extension` in a private
-JSON file with schema `generation-supervisor-backfill-extension-v1`,
-`approve_one_epoch` set to true, and integer UTC Unix seconds `issued_at`
+JSON file with schema `generation-supervisor-backfill-extension-v1` for
+an unchanged image or `generation-supervisor-backfill-extension-v2` for
+the qualified E1001 producer. Include `approve_one_epoch` set to true and integer UTC Unix seconds `issued_at`
 and `valid_until` no more than 1800 seconds apart. Independently pin the
 file SHA-256. The command rechecks the evidence under the writer and
 destination locks before committing the change.
@@ -259,3 +267,52 @@ only that pending decision. Never clear a pending fence manually. Before
 any separate resume, restart the same approved follower paused, check its
 sole ownership and bound release, and require a newer authenticated status
 inventory. The extension does not allocate a replay or grant live capture.
+
+### Qualify the E1001 producer
+
+Use a clean, independently reviewed source commit and the
+[E1001 build](../jetstreamer-node/snapshot-compat/successor.md).
+Confirm the overlay sources and lockfile, compiler, binary digest and
+launcher settings together. Run the isolated tests under the same
+configuration. Keep the unit test stdout alone, including the nested
+directory loader test. Run the archive field test separately.
+
+```sh
+JETSTREAMER_ROOTED_E1001=1 cargo +1.98.0 --config "$BUILD/after/overlay.toml" \
+  test --locked --offline -p jetstreamer-node --bin jetstreamer-node \
+  -- --test-threads=1 > "$UNIT_LOG"
+```
+
+Verify the last E1000 manifest root against the new bootstrap including
+bucket, name, generation, size, CRC32C and MD5 presence and value. Collect
+the enrolled SDK metadata independently. Require the finalized opening
+link from 432431999 to 432432000 and closing link from 432863999 to
+432864000. Run the independent
+[provenance recipe](../tools/compare-tip/PROVENANCE.md) with origin
+`car-rooted-e1001` and verify its digest against the new reader
+expectation. The inspector checks the pinned inputs and output. The
+reviewer must establish which binary produced each observation.
+
+Create a private JSON object matching
+[`Qualification`](src/engine/backfill/successor.rs). Use schema
+`generation-supervisor-e1001-producer-v1`, epoch 1001, the exact new
+`source_revision` and `generation_profile`, `node_sha256`,
+`reader_plan_sha256`, `manifest_fingerprint`, `provenance_sha256` and
+the normalized `bootstrap` from the plan. Pin each of the following by
+absolute `path` and `sha256`.
+
+| Field | Original bytes |
+| --- | --- |
+| `metadata` | Versioned object metadata from the enrolled SDK |
+| `overlay_lock` | Private Proof overlay Cargo.lock |
+| `provenance_input` | Independently approved tip-provenance-v1 input |
+| `provenance_output` | Matching lowercase digest and final newline |
+| `transcript` | Complete passing unit stdout from the isolated node tests |
+
+Require `exit` zero, `physically_drained` true and `production` false.
+Add both `--producer-qualification PATH` and
+`--producer-qualification-sha256 SHA256` to the inspection command.
+Retain all files through binding recovery. Use the same stopped review
+and approval procedure above. A passing review leaves the campaign
+paused. The actual run still has to verify the downloaded bytes, restore
+the Bank, check the feature accounts and validate every committed result.

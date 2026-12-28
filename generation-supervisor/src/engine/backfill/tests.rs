@@ -9,7 +9,7 @@ fn pin(name: &str) -> r2::Bound {
     }
 }
 
-fn configs() -> Result<(Config, Release, Config, Release)> {
+pub(super) fn configs() -> Result<(Config, Release, Config, Release)> {
     let mut old: Config = serde_json::from_value(json!({
         "destination":{"account":"1".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
         "assigned":[1000],"rules":pin("rules"),"ownership":pin("release"),"uploader":pin("uploader"),
@@ -51,13 +51,13 @@ fn configs() -> Result<(Config, Release, Config, Release)> {
 fn same_agave_only_and_one_new_assignment() -> Result<()> {
     let (old, active, next, grant) = configs()?;
     assert_ne!(old.runtime_hash(&active)?, next.runtime_hash(&grant)?);
-    assert_eq!(policy(&old, &active, &next, &grant)?, NEXT);
+    assert_eq!(policy(&old, &active, &next, &grant, false)?, NEXT);
     let mut late = old.clone();
     late.assigned = (FIRST..=1034).collect();
     let mut also_late = active.clone();
     also_late.exclusive.clone_from(&late.assigned);
     assert!(
-        policy(&late, &also_late, &next, &grant)
+        policy(&late, &also_late, &next, &grant, false)
             .unwrap_err()
             .to_string()
             .contains("transaction v1")
@@ -100,7 +100,7 @@ fn same_agave_only_and_one_new_assignment() -> Result<()> {
     ] {
         let mut n = next.clone();
         change(&mut n);
-        assert!(policy(&old, &active, &n, &grant).is_err());
+        assert!(policy(&old, &active, &n, &grant, false).is_err());
     }
     for change in [
         |r: &mut Release| r.valid_until -= 1,
@@ -117,7 +117,7 @@ fn same_agave_only_and_one_new_assignment() -> Result<()> {
     ] {
         let mut r = grant.clone();
         change(&mut r);
-        assert!(policy(&old, &active, &next, &r).is_err());
+        assert!(policy(&old, &active, &next, &r, false).is_err());
     }
     Ok(())
 }
@@ -250,7 +250,7 @@ fn predecessor_needs_compaction_bound_to_actual_pair_and_retirement() -> Result<
     Ok(())
 }
 
-fn save(dir: &Path, name: &str, obj: &impl Serialize) -> Result<r2::Bound> {
+pub(super) fn save(dir: &Path, name: &str, obj: &impl Serialize) -> Result<r2::Bound> {
     let bytes = serde_json::to_vec(obj)?;
     let path = dir.join(name);
     publish(&path, &bytes)?;
@@ -297,6 +297,7 @@ fn review(db: &State, cfg: &Config) -> Result<Review> {
         valid_until: at + 150,
         approve_one_epoch: true,
         extension: Extension {
+            producer_qualification: None,
             campaign: db.config.id,
             boot: boot()?,
             generation: db.generation,
@@ -435,7 +436,7 @@ fn interrupted_approval_fences_both_bindings_and_cannot_repeat() -> Result<()> {
 
 // Separate evidence directories, signed off independently. The opening and
 // closing windows need not share RPC ids, file names or response bytes.
-fn edges(root: &Path, n: u64, offset: u64, first_key: u8) -> Result<Value> {
+pub(super) fn edges(root: &Path, n: u64, offset: u64, first_key: u8) -> Result<Value> {
     let start = n * tip::SLOTS;
     let end = start + tip::SLOTS;
     let h = |b: u8| bs58::encode([b; 32]).into_string();
@@ -519,5 +520,79 @@ fn independently_pinned_boundaries_must_agree_on_both_headers() -> Result<()> {
     assert!(seam(&done, &prev, &next, NEXT).is_err());
     done["terminal"] = json!(sha("wrong"));
     assert!(seam(&done, &prev, &valid, NEXT).is_err());
+    Ok(())
+}
+
+#[test]
+fn successor_replaces_one_image_without_changing_the_previous_plan() -> Result<()> {
+    let (old, active, mut next, mut grant) = configs()?;
+    grant.source_revision = "b".repeat(40);
+    assert!(policy(&old, &active, &next, &grant, true).is_err());
+    let mut node = old.replay.nodes[&FIRST].clone();
+    node.sha256 = sha("new executable");
+    next.replay.nodes.insert(NEXT, node.clone());
+    assert!(policy(&old, &active, &next, &grant, true).is_err());
+    node.path = "/new-image".into();
+    next.replay.nodes.insert(NEXT, node.clone());
+    assert_eq!(policy(&old, &active, &next, &grant, true)?, NEXT);
+    assert!(policy(&old, &active, &next, &grant, false).is_err());
+    assert!(
+        successor::replacement(NEXT + 1, &active, &grant, &old.replay.nodes[&FIRST], &node)
+            .is_err()
+    );
+    for revision in [
+        "0".repeat(40),
+        "D".repeat(40),
+        "a".repeat(40),
+        "a".repeat(39),
+    ] {
+        let mut bad = grant.clone();
+        bad.source_revision = revision;
+        assert!(policy(&old, &active, &next, &bad, true).is_err());
+    }
+    let mut other = grant.clone();
+    other.valid_until -= 1;
+    assert!(policy(&old, &active, &next, &other, true).is_err());
+    let mut changed = next.clone();
+    changed.replay.nodes.insert(FIRST, node);
+    assert!(policy(&old, &active, &changed, &grant, true).is_err());
+    changed = next.clone();
+    changed.limits.max_lanes = 2;
+    assert!(policy(&old, &active, &changed, &grant, true).is_err());
+    changed = next.clone();
+    changed.assigned.insert(NEXT + 1);
+    assert!(policy(&old, &active, &changed, &grant, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_v2_receipt_survives_compaction_and_cannot_be_downgraded() -> Result<()> {
+    let (_t, db) = stopped_state()?;
+    let mut doc = review(&db, &configs()?.2)?;
+    let legacy = serde_json::to_string(&doc)?;
+    assert!(!legacy.contains("producer_qualification"));
+    doc.extension.producer_qualification = Some(pin("qualification"));
+    assert!(doc.check(&doc.extension, doc.issued_at).is_err());
+    doc.schema = successor::SCHEMA.into();
+    doc.check(&doc.extension, doc.issued_at)?;
+    let old: Review = serde_json::from_str(&legacy)?;
+    assert_eq!(serde_json::to_string(&old)?, legacy);
+    assert!(doc.check(&old.extension, doc.issued_at).is_err());
+    assert!(old.check(&doc.extension, doc.issued_at).is_err());
+    let change = save(&db.dir, "review", &doc)?;
+    successor::check_prior(&db)?;
+    db.transaction(|_| record_approval(&db, &change, &doc))?;
+    db.conn
+        .execute("DELETE FROM evidence WHERE epoch=1001", [])?;
+    assert!(successor::check_prior(&db).is_err());
+    let k = key(NEXT);
+    db.conn.execute("DELETE FROM settings WHERE k=?", [&k])?;
+    assert!(successor::check_prior(&db).is_err());
+    db.conn.execute("DELETE FROM evidence WHERE epoch=0", [])?;
+    let h = evidence(&db.conn, 0, "backfill_extension", &old)?;
+    put(&db.conn, &k, &h)?;
+    successor::check_prior(&db)?;
+    put(&db.conn, &k, &sha("changed"))?;
+    assert!(successor::check_prior(&db).is_err());
     Ok(())
 }

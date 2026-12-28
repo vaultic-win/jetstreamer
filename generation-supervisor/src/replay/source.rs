@@ -813,6 +813,26 @@ impl Gcloud {
     }
 }
 impl ReplayPlan {
+    // Resolve the entire versioned object from the approved manifest. A
+    // checkpoint slot and accounts hash alone do not identify an archive.
+    pub(crate) fn last_agave_root(&self) -> Result<Snapshot> {
+        ensure!(
+            modern_epoch(self.epoch) && self.private_tail.is_none(),
+            "expected Agave singleton"
+        );
+        let report = load(&self.manifest, &self.manifest_fingerprint)?;
+        ensure!(
+            report.select(self.epoch, None)?.bootstrap == self.snapshot,
+            "bootstrap changed"
+        );
+        report
+            .entry(self.epoch)?
+            .root_checkpoints
+            .last()
+            .context("missing final root")?
+            .snapshot(&report.bucket, false, &[".tar.zst", ".tar.lz4"])
+    }
+
     pub(super) fn cohort(&self) -> Result<Cohort> {
         load(&self.manifest, &self.manifest_fingerprint)?.select(self.epoch, self.private_tail)
     }

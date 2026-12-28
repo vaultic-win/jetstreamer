@@ -90,10 +90,26 @@ fn retired(prefix: &BankPrefix) -> Result<bool> {
         && bincode::serialize(&prefix._rent)? == [0; 66])
 }
 
-// Only the historical E1000 bootstrap is a candidate for the separate
-// compatibility runtime. The live validator always retains require_v3().
-const BOOTSTRAP: u64 = 431_981_560;
+// Each historical VM accepts just one bootstrap. Live capture always uses require_v3().
+#[cfg(not(rooted_e1001))]
+pub(crate) const BOOTSTRAP: u64 = 431_981_560;
+#[cfg(not(rooted_e1001))]
 const ACCOUNTS_HASH: &str = "CBAyMJyZkq1uSJhJSbUSiJZdjTeykA6nyuChXaH2PDwY";
+#[cfg(not(rooted_e1001))]
+const ARCHIVE_BYTES: u64 = 108_260_267_354;
+#[cfg(all(rooted_vote, not(rooted_e1001)))]
+pub(crate) use solana_runtime::serde_snapshot::rooted::{
+    e1000_limit_child as historical_child, e1000_limit_parent as historical_parent,
+};
+
+#[cfg(rooted_e1001)]
+mod successor;
+#[cfg(rooted_e1001)]
+use successor::{ACCOUNTS_HASH, ARCHIVE_BYTES};
+#[cfg(rooted_e1001)]
+pub(crate) use successor::{BOOTSTRAP, check_restored_bank, historical_child, historical_parent};
+
+pub(crate) const JOB_EPOCH: u64 = BOOTSTRAP / SLOTS + 1;
 
 pub(crate) fn historical_restore(
     info: &FullSnapshotArchiveInfo,
@@ -102,6 +118,10 @@ pub(crate) fn historical_restore(
 ) -> Result<bool> {
     if info.slot() != BOOTSTRAP {
         return Ok(false);
+    }
+    if cfg!(rooted_e1001) {
+        checked_archive(info, skip, enforce_hash)?;
+        return Ok(true);
     }
     let header = inspect(info.path())?;
     historical_header(info, &header, skip, enforce_hash)
@@ -126,7 +146,7 @@ fn historical_header(
             && header.storage_slots > 0
             && !skip
             && enforce_hash,
-        "expected the pinned E1000 archive with full verification"
+        "expected the pinned E{JOB_EPOCH} archive with full verification"
     );
     Ok(true)
 }
@@ -245,26 +265,32 @@ pub(crate) fn probe_rooted(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn probe_file(path: &Path) -> Result<serde_json::Value> {
+fn checked_archive(
+    info: &FullSnapshotArchiveInfo,
+    skip: bool,
+    enforce_hash: bool,
+) -> Result<(Header, serde_json::Value)> {
     use crate::agave_receipt::identity;
+    let path: &Path = info.path();
     ensure!(
         path.is_absolute() && path.canonicalize()? == path,
         "expected a canonical snapshot"
     );
-    let info = FullSnapshotArchiveInfo::new_from_path(path.to_owned())?;
     ensure!(
-        info.slot() == BOOTSTRAP && info.hash().0.to_string() == ACCOUNTS_HASH,
-        "not the E1000 full archive"
+        info.slot() == BOOTSTRAP
+            && info.hash().0.to_string() == ACCOUNTS_HASH
+            && (!cfg!(rooted_e1001) || exact_snapshot_name(path)),
+        "not the E{JOB_EPOCH} full archive"
     );
     let fd = open_regular_nofollow(path)?;
     let before = identity(&fd.metadata()?)?;
     ensure!(
-        before["length"] == 108_260_267_354u64,
+        before["length"] == ARCHIVE_BYTES,
         "unexpected full archive length"
     );
-    let header = inspect_open(&info, fd.try_clone()?)?;
+    let header = inspect_open(info, fd.try_clone()?)?;
     ensure!(
-        historical_header(&info, &header, false, true)?,
+        historical_header(info, &header, skip, enforce_hash)?,
         "not a retired historical Bank"
     );
     ensure!(
@@ -272,6 +298,17 @@ fn probe_file(path: &Path) -> Result<serde_json::Value> {
             && before == identity(&std::fs::symlink_metadata(path)?)?,
         "changed archive during historical probe"
     );
+    Ok((header, before))
+}
+
+fn exact_snapshot_name(path: &Path) -> bool {
+    let name = format!("snapshot-{BOOTSTRAP}-{ACCOUNTS_HASH}.tar.zst");
+    path.is_absolute() && path.file_name().is_some_and(|s| s == name.as_str())
+}
+
+fn probe_file(path: &Path) -> Result<serde_json::Value> {
+    let info = FullSnapshotArchiveInfo::new_from_path(path.to_owned())?;
+    let (header, before) = checked_archive(&info, false, true)?;
     Ok(serde_json::json!({
         "schema":"jetstreamer-rooted-snapshot-header-v1",
         "source_revision":env!("JETSTREAMER_BUILD_REVISION"),
@@ -374,6 +411,8 @@ mod tests {
 
     #[test]
     fn pinned_historical_route_requires_exact_sentinel_and_checks() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
         let tmp = tempfile::tempdir()?;
         let archive = |hash: &str, manifest: Vec<u8>| -> Result<_> {
             let path = tmp
@@ -393,6 +432,14 @@ mod tests {
                 tar.append_data(&mut header, name, data)?;
             }
             std::fs::write(&path, zstd::stream::encode_all(&tar.into_inner()?[..], 1)?)?;
+            if cfg!(rooted_e1001) {
+                // The successor checks custody and length on both restore and probe.
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)?
+                    .set_len(ARCHIVE_BYTES)?;
+            }
             Ok(FullSnapshotArchiveInfo::new_from_path(path)?)
         };
         let sentinel = |p: &mut BankPrefix| {
@@ -410,23 +457,31 @@ mod tests {
         assert!(inspect(file.path())?.require_v3().is_err());
         assert!(historical_restore(&file, true, true).is_err());
         assert!(historical_restore(&file, false, false).is_err());
+        if cfg!(rooted_e1001) {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(file.path())?
+                .set_len(ARCHIVE_BYTES - 1)?;
+            assert!(historical_restore(&file, false, true).is_err());
+        }
         assert!(probe_file(file.path()).is_err(), "small archive");
         // A sparse test file only checks the prefix and exact custody fields.
         // A probe is never an assertion about all bytes or the AccountsLtHash.
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o600))?;
         std::fs::OpenOptions::new()
             .write(true)
             .open(file.path())?
-            .set_len(108_260_267_354)?;
+            .set_len(ARCHIVE_BYTES)?;
         if cfg!(rooted_snapshot) {
             let observed = probe_file(file.path())?;
             assert_eq!(observed["stored_epoch"], 0);
-            assert_eq!(observed["scheduled_epoch"], 999);
+            assert_eq!(observed["scheduled_epoch"], JOB_EPOCH - 1);
             assert_eq!(observed["bank_verified"], false);
             assert_eq!(observed["storage_slots"], 1);
             assert!(observed["generation_profile"].as_str().unwrap().contains(
-                if cfg!(rooted_proof) {
+                if cfg!(rooted_e1001) {
+                    "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1001@"
+                } else if cfg!(rooted_proof) {
                     "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1@"
                 } else if cfg!(rooted_vote) {
                     "-rooted-snapshot-v1-sbpf-v3-vote-v1@"
@@ -442,7 +497,16 @@ mod tests {
         let other = tmp.path().join("other");
         std::fs::hard_link(file.path(), &other)?;
         assert!(probe_file(file.path()).is_err());
+        if cfg!(rooted_e1001) {
+            assert!(historical_restore(&file, false, true).is_err());
+        }
         std::fs::remove_file(other)?;
+        if cfg!(rooted_e1001) {
+            // A well-formed legacy Bank is also out of scope.
+            let legacy = archive(ACCOUNTS_HASH, manifest_at(BOOTSTRAP, 1000, true, |_| {}))?;
+            inspect(legacy.path())?.require_v3()?;
+            assert!(historical_restore(&legacy, false, true).is_err());
+        }
         let wrong = archive(&solana_hash::Hash::new_unique().to_string(), good)?;
         assert!(historical_restore(&wrong, false, true).is_err());
         for invalid in [
@@ -593,10 +657,12 @@ pub(crate) fn historical_invocation(args: &[String]) -> bool {
             scratch,
             receipt,
         ] => {
-            epoch == "1000"
+            epoch == &JOB_EPOCH.to_string()
                 && !destination.starts_with('-')
                 && verify == "--verify"
-                && snapshot.starts_with("--snapshot-archive=")
+                && snapshot
+                    .strip_prefix("--snapshot-archive=")
+                    .is_some_and(|path| !cfg!(rooted_e1001) || exact_snapshot_name(Path::new(path)))
                 && hashes.starts_with("--epoch-hashes=")
                 && scratch.starts_with("--replay-scratch=")
                 && receipt.starts_with("--agave-receipt=")
@@ -605,6 +671,7 @@ pub(crate) fn historical_invocation(args: &[String]) -> bool {
     }
 }
 
+#[cfg(not(rooted_e1001))]
 #[test]
 fn sbpf_launch_is_limited_to_the_verified_e1000_job() {
     let job = [

@@ -26,7 +26,9 @@ use std::{
 };
 use uuid::Uuid;
 mod backfill;
-pub use backfill::{approve_backfill_extension, inspect_backfill_extension};
+pub use backfill::{
+    approve_backfill_extension, inspect_backfill_extension, inspect_backfill_producer,
+};
 mod corroborate;
 pub(crate) mod diagnostic;
 pub(crate) mod final_check;

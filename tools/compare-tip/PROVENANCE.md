@@ -110,6 +110,17 @@ revision and verified toolchain. The profile is
 `old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1`.
 Pin the new approval JSON separately from the earlier Vote input.
 
+### E1001 with the separate proof build
+
+Use `"kind":"car-rooted-e1001"` only with the qualified E1001 build. Set
+`epoch` to 1001 and use the actual clean producer revision. This profile
+adds `-e1001` to the E1000 Vote proof profile. It accepts only the final
+E1000 root checkpoint at slot 432431795 with snapshot hash
+`4Sq4YNvRmGiMAFwPFMazvapEDv6bh5xjhp4VRHaxRVZC`. Verify the compressed
+archive separately against the pinned generation and checksums.
+The digest identifies the build and expected input. The replay must
+still verify the restored Bank and all E1001 checkpoints.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the
