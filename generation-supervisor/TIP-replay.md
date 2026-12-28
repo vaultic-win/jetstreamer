@@ -201,9 +201,11 @@ cannot authorize it. Each extension requires a new review. The transition
 keeps the UUID, requires a system scope and stops before E1035.
 
 Choose the review that matches the producer. V1 reuses an executable
-already qualified for the next epoch. The E1000 Proof image accepts
-only E1000. Use [V2](#qualify-the-e1001-producer) for its E1001
-replacement. The resulting image cannot carry forward into E1002.
+already qualified for the next epoch. The sBPF, Vote and both Proof
+images used on E1000 attempts 4 through 7 accept only E1000. The
+supervisor rejects these images for later epochs, including when
+finishing an interrupted binding. Use [V2](#qualify-the-e1001-producer)
+to qualify a distinct E1001 image. It cannot carry forward into E1002.
 
 1. Keep the current assignment in force through delivery, authenticated R2
    readback, public playback, marker confirmation and status retirement.

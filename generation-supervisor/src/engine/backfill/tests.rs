@@ -524,6 +524,82 @@ fn independently_pinned_boundaries_must_agree_on_both_headers() -> Result<()> {
 }
 
 #[test]
+fn singleton_images_cannot_be_copied_or_reintroduced_as_a_new_producer() -> Result<()> {
+    for digest in [
+        "3681410fdec3db2dadfb913d5d83fd954882abf647e0bb0159b92eceb036d231",
+        "97ee7601546f0f4a0ff389b49a1220019721d34a4d69a21be1029a21aea9696b",
+        "0d02dc04809f59aba7fc99f914268987bf38a1ea18608c1dcf6316b6d76d5e4a",
+        "adfd6484de694851477f79b9800f46832a76e6dde76d9d159f9c1b93d42e4a7d",
+    ] {
+        let (mut old, active, mut next, mut grant) = configs()?;
+        let mut node = old.replay.nodes[&FIRST].clone();
+        node.sha256 = digest.into();
+        node.path = "/alternate-path".into();
+        next.replay.nodes.insert(NEXT, node.clone());
+        let changed = next.clone();
+        let original = old.clone();
+        old.replay.nodes.insert(FIRST, node.clone());
+        next.replay.nodes.insert(FIRST, node);
+        assert!(
+            policy(&old, &active, &next, &grant, false).is_err(),
+            "{digest}"
+        );
+
+        grant.source_revision = "b".repeat(40);
+        assert!(
+            policy(&original, &active, &changed, &grant, true).is_err(),
+            "{digest}"
+        );
+
+        // The old image stays in its original plan when V2 replaces the producer.
+        next.replay.nodes.insert(NEXT, next.replay.node.clone());
+        assert_eq!(policy(&old, &active, &next, &grant, true)?, NEXT);
+    }
+    Ok(())
+}
+
+#[test]
+fn pending_extensions_recheck_the_explicit_destination_before_binding() -> Result<()> {
+    for qualified in [false, true] {
+        for digest in [
+            None,
+            Some(e1000_images::PROOF),
+            Some(e1000_images::PROOF_FLUSH),
+        ] {
+            let (_tmp, db) = stopped_state()?;
+            let (_, _, mut cfg, _) = configs()?;
+            if let Some(value) = digest {
+                cfg.replay.nodes.get_mut(&NEXT).unwrap().sha256 = value.into();
+            } else {
+                cfg.replay.nodes.remove(&NEXT);
+            }
+            let mut doc = review(&db, &cfg)?;
+            if qualified {
+                doc.schema = successor::SCHEMA.into();
+                doc.extension.producer_qualification = Some(pin("qualification"));
+            }
+            let request = save(&db.dir, "review", &doc)?;
+            db.transaction(|_| record_approval(&db, &request, &doc))?;
+            let dir = db.dir.clone();
+            drop(db);
+            let db = State::open(&dir, None, true)?;
+            let error = committed(&db, &request, &doc, &cfg).unwrap_err();
+            let reason = if digest.is_some() {
+                "E1000-only"
+            } else {
+                "missing explicit"
+            };
+            assert!(error.to_string().contains(reason), "{error}");
+            assert_eq!(
+                get::<r2::Bound>(&db.conn, routes::RESTORE_PENDING)?,
+                Some(request)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn successor_replaces_one_image_without_changing_the_previous_plan() -> Result<()> {
     let (old, active, mut next, mut grant) = configs()?;
     grant.source_revision = "b".repeat(40);

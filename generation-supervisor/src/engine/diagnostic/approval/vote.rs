@@ -8,11 +8,11 @@ use super::{
     retained,
 };
 use crate::engine::{
+    e1000_images::SBPF as NODE,
     sbpf_dump,
     vote_dump::{self, AFTER_SHA, BEFORE_SHA, DRAIN, DUMP, FAILURE, ORDER, RESULT},
 };
 
-const NODE: &str = "adfd6484de694851477f79b9800f46832a76e6dde76d9d159f9c1b93d42e4a7d";
 const SOURCE: &str = "ad4223bd8486068f6ab60d0a9680ac6a8af58493";
 const CONFIG: &str = "17d1506959fd30da735280b2d13dad3bf49ca48fe0071e55f91a1cf5753e89c0";
 const OWNERSHIP: &str = "67b039bd4fa274e595001a3ea2c0a557effc2e72c1f0ed280a84807f7aab0c91";

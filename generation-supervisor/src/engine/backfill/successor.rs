@@ -3,8 +3,6 @@
 use super::*;
 
 pub(super) const SCHEMA: &str = "generation-supervisor-backfill-extension-v2";
-pub(super) const PROOF_NODE: &str =
-    "97ee7601546f0f4a0ff389b49a1220019721d34a4d69a21be1029a21aea9696b";
 const LOCK: &str = "c3f363c0fe23e06f77303c27964200492e515573ca886d659fb5d53cf46ceee3";
 const HASH: &str = "4Sq4YNvRmGiMAFwPFMazvapEDv6bh5xjhp4VRHaxRVZC";
 const SLOT: u64 = 432_431_795;
@@ -29,7 +27,6 @@ pub(super) fn replacement(
             && digest(&proposed.source_revision, 40)
             && active.source_revision != proposed.source_revision
             && digest(&node.sha256, 64)
-            && node.sha256 != PROOF_NODE
             && prior.sha256 != node.sha256
             && prior.path != node.path,
         "expected a distinct, independently qualified E1001 producer and revision"

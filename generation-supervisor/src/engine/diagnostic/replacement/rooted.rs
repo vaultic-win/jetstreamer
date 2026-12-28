@@ -1,6 +1,7 @@
 //! Attempt 3 changes the in-process node's archive provenance. Keep the
 //! qualified reader and independent boundary proof, including any successor.
 use super::*;
+use crate::engine::e1000_images::{SBPF as ROOTED_SBPF, VOTE as VOTE_NODE};
 
 const EPOCH: u64 = 1000;
 
@@ -109,8 +110,6 @@ pub(in crate::engine::diagnostic) fn check_rooted(
 // The original rooted remedy is deliberately unavailable after attempt 2.
 // Match the deployed third attempt before permitting a distinct VM and provenance.
 const ROOTED: &str = "3cb082d777e5f9601df51aa4c21559defd3ae70b61f766ffec0925a88b5bda85";
-const ROOTED_SBPF: &str = "adfd6484de694851477f79b9800f46832a76e6dde76d9d159f9c1b93d42e4a7d";
-const VOTE_NODE: &str = "0d02dc04809f59aba7fc99f914268987bf38a1ea18608c1dcf6316b6d76d5e4a";
 const INITIAL: &str = "31c34f689866ab6d6c16201836a536908d477e56d6ae945291be076900b4e74c";
 
 #[derive(Clone, Copy)]

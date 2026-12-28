@@ -1,6 +1,7 @@
 //! Review only after a clean controller stop. The writer keeps the operation,
 //! campaign and destination locks until the new binding is durable.
 use super::*;
+use crate::engine::e1000_images::PROOF_FLUSH as PRODUCER;
 
 pub(super) const APPROVAL: &str = "generation-supervisor-e1000-interruption-review-v1";
 const NEW_REVISION: &str = "4684f7dd2b3e1486f1e124da8c9b31e72011ebcc";
@@ -66,7 +67,6 @@ pub(super) fn check_cause(v: &Value) -> Result<()> {
 const RECIPE: &str = "3fbc8ffdd15c1604b4d3e8a0f4c47d04f4b19bd8279f1844f25913d500863515";
 const EXPECTATION: &str = "25d481549ad4bad90d2825067a95a0d98a8a4b94c90cefc1d50a526476f04328";
 const TRANSCRIPT: &str = "acc3609066b0a72982f34fe2afd51532575912ccc1970fb94cb931360a49e474";
-const PRODUCER: &str = "3681410fdec3db2dadfb913d5d83fd954882abf647e0bb0159b92eceb036d231";
 
 fn check_build(t: &Value, recipe: &Value, node: &str, expected: &str) -> Result<()> {
     ensure!(

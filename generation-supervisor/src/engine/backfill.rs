@@ -66,6 +66,21 @@ impl Review {
     }
 }
 
+// Apply the same restriction before approval and when finishing a pending
+// binding written by an older supervisor. The predecessor stays unchanged.
+fn extension_node(cfg: &Config, epoch: u64) -> Result<&replay::Bound> {
+    let node = cfg
+        .replay
+        .nodes
+        .get(&epoch)
+        .context("missing explicit extension node")?;
+    ensure!(
+        !e1000_images::restricted(&node.sha256),
+        "the E1000-only image cannot run another epoch"
+    );
+    Ok(node)
+}
+
 // V1 reuses the predecessor's effective node, which can differ from the
 // default. The separate E1001 review changes only that new node and revision.
 fn policy(
@@ -98,18 +113,13 @@ fn policy(
     grant.exclusive.insert(n);
     grant.valid_until = proposed.valid_until;
     let prior = old.replay.nodes.get(&last).unwrap_or(&old.replay.node);
-    let node = if qualified {
-        let node = next.replay.nodes.get(&n).context("missing E1001 node")?;
+    let node = extension_node(next, n)?;
+    if qualified {
         successor::replacement(n, active, proposed, prior, node)?;
         grant.source_revision.clone_from(&proposed.source_revision);
-        node
     } else {
-        ensure!(
-            prior.sha256 != successor::PROOF_NODE,
-            "the E1000 Proof image cannot run another epoch"
-        );
-        prior
-    };
+        ensure!(node == prior, "V1 requires the predecessor's executable");
+    }
     ensure!(
         next.assigned == grant.exclusive
             && serde_json::to_value(grant)? == serde_json::to_value(proposed)?,
@@ -520,6 +530,7 @@ fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<
         cut == x.inventory_sha256 && predecessor == x.predecessor,
         "retired prefix changed"
     );
+    extension_node(cfg, x.epoch)?;
     if let Some(qualification) = &x.producer_qualification {
         // Reopen all immutable qualification inputs even after a crash. The
         // original admission window need not be current for binding recovery.

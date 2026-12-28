@@ -6,6 +6,7 @@ use super::{
     retained,
 };
 use crate::engine::{
+    e1000_images::VOTE as NODE,
     proof_dump::{self, *},
     vote_dump,
 };
@@ -15,7 +16,6 @@ pub(in crate::engine) mod accounts;
 pub(crate) use accounts::checked_cache_journal;
 pub use accounts::{plan_proof_cache, retire_proof_cache};
 
-const NODE: &str = "0d02dc04809f59aba7fc99f914268987bf38a1ea18608c1dcf6316b6d76d5e4a";
 const SOURCE: &str = "84ae5f19428f6e533f177647f421a688d102a9e1";
 const OWNERSHIP: &str = "dc1e414082171904706a6322222eecc1ea20d212d5b7a72160f9e613840bfb33";
 const ORIGINAL_RUNTIME: &str = "e89053e8a982c034da24192c5f28a41261d514da452549f5236c19b090ff87d2";

@@ -3,6 +3,7 @@
 //! successful result, delivery, or authority to overwrite the partial archive.
 use super::diagnostic::follow;
 use super::*;
+pub(super) use crate::engine::e1000_images::PROOF as NODE;
 pub(super) mod accounts;
 mod decision;
 mod incident;
@@ -22,7 +23,6 @@ const IID: &str = "dcd96abb4dff4c3a97fd02d3ecd2807b";
 const PRIOR: &str = "f4378c85f0f9e0841a7e32d4538f5a1bec87085a8295f6f49bac918fe00e687a";
 const CONFIG: &str = "01128c5545e4612346df971dcdabb61f429c4c65a428c88c1dd05d4d2dcde812";
 const OWNERSHIP: &str = "90d0f9ddcf3ccf8f31fe3125a8e4b6105814b5a11f86d08342b9100e2d1622e5";
-pub(super) const NODE: &str = "97ee7601546f0f4a0ff389b49a1220019721d34a4d69a21be1029a21aea9696b";
 pub(super) const REVISION: &str = "41da215f6b91f708d529baea746f2f9b48ae1eb2";
 const BYTES: u64 = 108_260_267_354;
 const SNAPSHOT: &str = "23be3d211dfda484fd8b0649f589516edcefb010bdfc881e1de28b0a2b8c64fc";

@@ -31,6 +31,7 @@ pub use backfill::{
 };
 mod corroborate;
 pub(crate) mod diagnostic;
+mod e1000_images;
 pub(crate) mod final_check;
 mod handoff;
 pub(crate) mod interruption;
