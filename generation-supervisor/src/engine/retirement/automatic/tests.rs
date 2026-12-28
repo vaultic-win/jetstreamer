@@ -337,6 +337,37 @@ fn relinked_results_still_require_the_exact_guardian_failure() -> Result<()> {
 }
 
 #[test]
+fn an_empty_scope_can_queue_cleanup_but_must_disappear_before_sweep() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let group = tmp.path().join("worker.scope");
+    fs::create_dir(&group)?;
+    let events = group.join("cgroup.events");
+    assert!(!ScopeCheck::Queue.ready(&group));
+    for raw in [
+        "",
+        "frozen 0\n",
+        "populated 1\n",
+        "populated 0\npopulated 1\n",
+        "populated 0\npopulated 0\n",
+    ] {
+        fs::write(&events, raw)?;
+        assert!(!ScopeCheck::Queue.ready(&group));
+        assert!(!ScopeCheck::Sweep.ready(&group));
+    }
+    fs::write(&events, "populated 0\nfrozen 0\n")?;
+    assert!(ScopeCheck::Queue.ready(&group));
+    assert!(!ScopeCheck::Sweep.ready(&group));
+    fs::remove_file(&events)?;
+    assert!(!ScopeCheck::Sweep.ready(&group));
+    fs::remove_dir(&group)?;
+    assert!(ScopeCheck::Queue.ready(&group));
+    assert!(ScopeCheck::Sweep.ready(&group));
+    fs::create_dir(&group)?;
+    assert!(!ScopeCheck::Sweep.ready(&group));
+    Ok(())
+}
+
+#[test]
 fn failed_scope_requires_the_same_loaded_idle_oom_invocation() -> Result<()> {
     let f = Fixture::new()?;
     let owner = &f.result.owner;

@@ -110,7 +110,38 @@ fn gone(pid: u32, start: u64) -> bool {
         && (absent(&Path::new("/proc").join(pid.to_string()))
             || ticks(pid).is_ok_and(|ticks| ticks != start))
 }
-fn files(order: &Order, owner: &Owner, end: i64) -> Result<(String, String, String)> {
+enum ScopeCheck {
+    Queue,
+    Sweep,
+}
+
+impl ScopeCheck {
+    fn ready(self, path: &Path) -> bool {
+        // The executor can observe a terminal unit with an empty cgroup while
+        // PID 1 is still removing the directory. The terminal transaction is
+        // our only chance to queue this work. The sweep can wait another turn.
+        if absent(path) {
+            return true;
+        }
+        if matches!(self, Self::Sweep) {
+            return false;
+        }
+        match fs::read_to_string(path.join("cgroup.events")) {
+            Ok(events) => events
+                .lines()
+                .filter(|line| line.starts_with("populated "))
+                .eq(["populated 0"]),
+            Err(_) => absent(path),
+        }
+    }
+}
+
+fn files(
+    order: &Order,
+    owner: &Owner,
+    end: i64,
+    scope: ScopeCheck,
+) -> Result<(String, String, String)> {
     let read = |name: &str| metadata(&order.dir.join(name));
     let raw = read("progress.json")?;
     let p: executor::Progress = serde_json::from_str(&raw)?;
@@ -150,7 +181,7 @@ fn files(order: &Order, owner: &Owner, end: i64) -> Result<(String, String, Stri
             && gone(owner.pid, owner.ticks)
             && gone(p.child, p.child_ticks)
             && gone(pid, start)
-            && absent(&executor::groupdir(&owner.cgroup)?)
+            && scope.ready(&executor::groupdir(&owner.cgroup)?)
             && !order.scope_fault()?
             && absent(&order.dir.join("archive-batch.json"))
             && absent(&order.dir.join("delivery"))
@@ -255,7 +286,7 @@ pub(in crate::engine) fn queue(
         }
     };
     // Never roll back a terminal state transition on an unavailable sample.
-    let Ok((owner, progress, spawn)) = files(order, owner, end) else {
+    let Ok((owner, progress, spawn)) = files(order, owner, end, ScopeCheck::Queue) else {
         return Ok(());
     };
     if let Some((result, _)) = closed
@@ -444,7 +475,7 @@ fn verify(db: &State, e: &Epoch, order: &Order, j: &Journal) -> Result<()> {
     );
     let owner: Owner = serde_json::from_str(&metadata(&order.dir.join("owner.json"))?)?;
     matches_status(e, t, &owner)?;
-    let (o, p, s) = files(order, &owner, t.end)?;
+    let (o, p, s) = files(order, &owner, t.end, ScopeCheck::Sweep)?;
     ensure!(
         o == t.owner && p == t.progress && s == t.spawn,
         "changed failed process custody"
