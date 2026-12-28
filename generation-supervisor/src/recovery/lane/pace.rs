@@ -288,6 +288,35 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_registration_request_reaches_the_shared_invocation_checks() -> Result<()> {
+        let mut r = packet();
+        r["epoch"] = json!(300);
+        r["incident"]["epoch"] = json!(300);
+        r["runtime_selection"] = json!({"runtime":"solana-v1.8.11"});
+        r["diagnostic_replay"]["diagnostic"] = json!({"execution_mismatch":{
+            "expected":{"Error":{"InstructionError":{"error":"MissingAccount"}}},
+            "actual":{"Error":{"InstructionError":{"error":"PrivilegeEscalation"}}}
+        }});
+        let mut s = Session::default();
+        assert!(!s.defer_review(&r, REV, 0, 100)?);
+        for f in [Focus::Message18, Focus::Syscalls18] {
+            s.focus = f;
+            s.record_review(true, &blocked(), 100);
+        }
+        let mut s: Session = serde_json::from_value(serde_json::to_value(s)?)?;
+        for next in [Focus::Invoke18, Focus::InvokeRust18, Focus::InvokeC18] {
+            s.focus = Focus::Syscalls18;
+            assert!(!s.defer_review(&r, REV, 0, 101)?);
+            assert_eq!(s.next_excerpt(300, &r), Some(next));
+            s.focus = next;
+            s.record_review(true, &blocked(), 101);
+        }
+        r["incident"]["reader_sha256"] = json!(sha("reader"));
+        assert_eq!(s.next_excerpt(300, &r), None);
+        Ok(())
+    }
+
+    #[test]
     fn repeated_blocked_turns_get_related_source_then_keep_their_backoff() -> Result<()> {
         let mut s = Session::default();
         let mut r = packet();

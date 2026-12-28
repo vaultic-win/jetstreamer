@@ -5,7 +5,7 @@ use super::*;
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Scope {
     Common,
-    Recorder,
+    Historical,
     V16,
     V18,
 }
@@ -47,6 +47,15 @@ const LOADER18: &str = old!(
     "vendor/solana-bpf-loader-program-1.8.11/src/lib.rs"
 );
 
+const SYSCALLS16: &str = old!(
+    "v1_6_20",
+    "vendor/solana-bpf-loader-program-1.6.20/src/syscalls.rs"
+);
+const SYSCALLS18: &str = old!(
+    "v1_8_11",
+    "vendor/solana-bpf-loader-program-1.8.11/src/syscalls.rs"
+);
+
 targets! {
     #[default]
     Replay: Common, "jetstreamer-node/src/historical_replay.rs", "fn process_ready_batch";
@@ -55,26 +64,37 @@ targets! {
     Reader: Common, "jetstreamer-firehose/src/firehose.rs", "fn ";
     Delivery: Common, "jetstreamer-r2/src/supervised.rs", "fn commit_lock";
     Guard: Common, "generation-supervisor/src/repair/incident.rs", "fn replay_incident";
-    Recorder: Recorder, "jetstreamer-horizon/src/message_instructions.rs", "pub fn push(";
+    Recorder: Historical, "jetstreamer-horizon/src/message_instructions.rs", "pub fn push(";
+    Checkpoint: Historical, "jetstreamer-node/src/historical_replay.rs", "fn checkpoint_current(";
     Worker16: V16, old!("v1_6_20","worker/src/runtime.rs"), "fn process_entries_with";
     Transition16: V16, old!("v1_6_20","worker/src/runtime.rs"), "fn advance_to(";
     SlotHashes16: V16, BANK16, "fn update_slot_hashes(";
     Freeze16: V16, BANK16, "pub fn freeze(&self)";
+    BankHash16: V16, BANK16, "fn hash_internal_state(";
+    RecentBlockhashes16: V16, BANK16, "fn update_recent_blockhashes_locked(";
     Activation16: V16, BANK16, "fn compute_active_feature_set(";
     Message16: V16, old!("v1_6_20","vendor/solana-runtime-1.6.20/src/message_processor.rs"), "pub fn create_message(";
     Loader16: V16, LOADER16, "pub fn create_and_cache_executor(";
     Finalize16: V16, LOADER16, "fn process_loader_instruction(";
-    Syscalls16: V16, old!("v1_6_20","vendor/solana-bpf-loader-program-1.6.20/src/syscalls.rs"), "pub fn register_syscalls(";
+    Syscalls16: V16, SYSCALLS16, "pub fn register_syscalls(";
+    Invoke16: V16, SYSCALLS16, "fn get_translated_accounts<";
+    InvokeRust16: V16, SYSCALLS16, "pub struct SyscallInvokeSignedRust";
+    InvokeC16: V16, SYSCALLS16, "pub struct SyscallInvokeSignedC";
     Worker18: V18, old!("v1_8_11","worker/src/runtime.rs"), "fn process_entries_with";
     Transition18: V18, old!("v1_8_11","worker/src/runtime.rs"), "fn advance_to(";
     SlotHashes18: V18, BANK18, "fn update_slot_hashes(";
     Freeze18: V18, BANK18, "pub fn freeze(&self)";
+    BankHash18: V18, BANK18, "fn hash_internal_state(";
+    RecentBlockhashes18: V18, BANK18, "fn update_recent_blockhashes_locked(";
     Activation18: V18, BANK18, "fn compute_active_feature_set(";
     FeatureAccounts18: V18, BANK18, "pub fn feature_account_id(";
     Message18: V18, old!("v1_8_11","vendor/solana-runtime-1.8.11/src/message_processor.rs"), "pub fn create_message(";
     Loader18: V18, LOADER18, "pub fn create_executor(";
     Finalize18: V18, LOADER18, "fn process_loader_instruction(";
-    Syscalls18: V18, old!("v1_8_11","vendor/solana-bpf-loader-program-1.8.11/src/syscalls.rs"), "pub fn register_syscalls(";
+    Syscalls18: V18, SYSCALLS18, "pub fn register_syscalls(";
+    Invoke18: V18, SYSCALLS18, "fn get_translated_accounts<";
+    InvokeRust18: V18, SYSCALLS18, "pub struct SyscallInvokeSignedRust";
+    InvokeC18: V18, SYSCALLS18, "pub struct SyscallInvokeSignedC";
 }
 
 impl Focus {
@@ -86,7 +106,7 @@ impl Focus {
         let runtime = crate::replay::runtime(epoch).ok();
         match self.scope() {
             Scope::Common => true,
-            Scope::Recorder => runtime.is_some_and(|r| r.starts_with("solana-v")),
+            Scope::Historical => runtime.is_some_and(|r| r.starts_with("solana-v")),
             Scope::V16 => runtime == Some("solana-v1.6.20"),
             Scope::V18 => runtime == Some("solana-v1.8.11"),
         }
@@ -138,16 +158,28 @@ impl Focus {
     pub(in crate::recovery) fn related(self) -> &'static [Self] {
         use Focus::*;
         match self {
-            SlotHashes16 => &[Freeze16, Transition16, Activation16],
-            SlotHashes18 => &[Freeze18, Transition18, Activation18],
+            SlotHashes16 => &[
+                Freeze16,
+                BankHash16,
+                Transition16,
+                RecentBlockhashes16,
+                Activation16,
+            ],
+            SlotHashes18 => &[
+                Freeze18,
+                BankHash18,
+                Transition18,
+                RecentBlockhashes18,
+                Activation18,
+            ],
             FeatureAccounts18 => &[Activation18, Syscalls18, Transition18],
             Loader16 => &[Finalize16, Syscalls16, Activation16],
             Loader18 => &[Finalize18, Syscalls18, FeatureAccounts18],
             Syscalls16 => &[Loader16, Activation16],
             Syscalls18 => &[Loader18, FeatureAccounts18],
-            Message16 => &[Syscalls16, Worker16],
-            Message18 => &[Syscalls18, Worker18],
-            Recorder => &[Reader, Replay],
+            Message16 => &[Invoke16, InvokeRust16, InvokeC16, Syscalls16, Worker16],
+            Message18 => &[Invoke18, InvokeRust18, InvokeC18, Syscalls18, Worker18],
+            Recorder => &[Checkpoint, Reader, Replay],
             _ => &[],
         }
     }
@@ -263,6 +295,9 @@ mod tests {
         for n in [212, 232, 252, 280, 1000] {
             let options = Focus::choices(n, &request(n));
             assert_eq!(options.contains(&Loader18), n == 280);
+            assert_eq!(options.contains(&Invoke18), n == 280);
+            assert_eq!(options.contains(&BankHash16), n == 232);
+            assert_eq!(options.contains(&Checkpoint), options.contains(&Recorder));
             assert_eq!(options.contains(&Loader16), n == 232);
             assert_eq!(options.contains(&Recorder), matches!(n, 232 | 252 | 280));
             assert!(options.contains(&Guard) && options.contains(&Replay));
@@ -336,6 +371,64 @@ mod tests {
             req["runtime_selection"] = Value::Null;
             assert_eq!(Focus::suggested(n, &req), None);
         }
+    }
+
+    fn related_snippets(n: u64, lead: Focus) -> Result<Vec<String>> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        lead.related()
+            .iter()
+            .map(|&f| {
+                assert!(f.available(n, &request(n)));
+                let src = fs::read_to_string(root.join(f.source().0))?;
+                Ok(f.snippet(&src)?.to_owned())
+            })
+            .collect()
+    }
+
+    // The syscall registration and freeze excerpts alone omit the paths
+    // that actually check inner privileges and compute the frozen hash.
+    #[test]
+    fn blocked_turns_can_reach_the_implementation_in_the_failed_runtime() -> Result<()> {
+        for (n, message, hashes) in [
+            (300, Message18, SlotHashes18),
+            (232, Message16, SlotHashes16),
+        ] {
+            let cpi = related_snippets(n, message)?;
+            for handler in [
+                "pub struct SyscallInvokeSignedRust",
+                "pub struct SyscallInvokeSignedC",
+            ] {
+                assert!(
+                    cpi.iter().any(|s| s.contains(handler)),
+                    "missing {handler} for {n}"
+                );
+            }
+            let steps = [
+                "syscall.translate_instruction(",
+                "syscall.translate_signers(",
+                "MessageProcessor::create_message(",
+                "syscall.translate_accounts(",
+                "MessageProcessor::process_cross_program_instruction(",
+            ];
+            assert!(
+                cpi.iter()
+                    .any(|s| steps.iter().all(|step| s.contains(step))),
+                "shared CPI checks for {n}"
+            );
+            let bank = related_snippets(n, hashes)?;
+            assert!(bank.iter().any(|s| s.contains("fn hash_internal_state(")));
+            assert!(
+                bank.iter()
+                    .any(|s| s.contains("fn update_recent_blockhashes_locked("))
+            );
+        }
+        let parent = related_snippets(274, Recorder)?;
+        assert!(
+            parent.iter().any(
+                |s| s.contains("fn checkpoint_current(") && s.contains("fn verify_checkpoint(")
+            )
+        );
+        Ok(())
     }
 
     #[test]
