@@ -56,6 +56,7 @@ pub(crate) mod vote_dump;
 use staged::regenerate;
 mod stream;
 mod takeover;
+pub use diagnostic::cache_maintenance::{plan_vote_cache, retire_vote_cache};
 pub use diagnostic::cleanup::accounts::retire_diagnostic_accounts;
 pub use diagnostic::follow::{
     check_diagnostic_migration, open_follow_state, open_migrated_follow_state,
@@ -3827,6 +3828,7 @@ pub struct Options {
 pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     if db.config.first == 1000 {
         diagnostic::checked_cache_journal(&db.conn)?;
+        diagnostic::cache_maintenance::checked_vote_journal(&db.conn)?;
         interruption::accounts::checked_cache_journal(&db.conn)?;
         interruption::output::removed(&db.conn)?;
     }

@@ -54,6 +54,8 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
         // terminal cursor before compacting them in this landing transaction.
         crate::engine::diagnostic::checked_cache_journal(c)?;
         keys.push("proof-cache:1000:5".into());
+        crate::engine::diagnostic::cache_maintenance::checked_vote_journal(c)?;
+        keys.push("vote-cache:1000:4".into());
         crate::engine::interruption::accounts::checked_cache_journal(c)?;
         keys.push("interrupted-cache:1000:6".into());
         crate::engine::interruption::output::removed(c)?;

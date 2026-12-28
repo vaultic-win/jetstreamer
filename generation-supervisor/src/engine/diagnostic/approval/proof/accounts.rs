@@ -4,9 +4,14 @@
 use super::*;
 use crate::engine::interruption::accounts as interrupted;
 use storage::{CacheCursor, SweepPlan};
+#[path = "vote_cache.rs"]
+mod vote_cache;
+pub(crate) use vote_cache::checked_vote_journal;
+pub use vote_cache::{plan_vote_cache, retire_vote_cache};
 
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum Incident {
+    Vote,
     Proof,
     Interrupted,
 }
@@ -42,6 +47,7 @@ const PROOF: Policy = Policy {
 impl Incident {
     fn policy(self) -> &'static Policy {
         match self {
+            Self::Vote => &vote_cache::POLICY,
             Self::Proof => &PROOF,
             Self::Interrupted => &interrupted::POLICY,
         }
@@ -110,6 +116,9 @@ impl Approval {
 struct Journal {
     subject: Subject,
     cursor: CacheCursor,
+    // A5 and A6 have their own frozen journal encodings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    vote_approvals: Vec<String>,
 }
 
 fn summary(s: &Subject) -> Value {
@@ -150,6 +159,14 @@ fn journal(c: &Connection, policy: &Policy) -> Result<Option<Journal>> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     ensure!(actual == expected, "unmatched account retirement events");
+    if policy.key == vote_cache::POLICY.key {
+        vote_cache::approvals(c, j.as_ref())?;
+    } else {
+        ensure!(
+            j.as_ref().is_none_or(|x| x.vote_approvals.is_empty()),
+            "foreign Vote approvals"
+        );
+    }
     Ok(j)
 }
 
@@ -305,14 +322,16 @@ fn planned(c: &Connection, policy: &Policy, plan: &Plan) -> Result<()> {
 }
 
 // Match the replay guardian's local execution locks, including controllers
-// using another state directory. Both orders have no private tail.
+// using another state directory. None of these orders may have a private tail.
 pub(in crate::engine) fn execution_locks(root: &Path, operation: &Path) -> Result<[File; 3]> {
     let ops = operation.parent().context("missing operations directory")?;
     let path = operation.join("run.lock");
-    // The interrupted guardian's own lock is retained evidence. A missing
+    // The original guardian's own lock is retained evidence. A missing
     // lock must not become a newly created, apparently intact file.
-    let run = if operation.file_name().and_then(|s| s.to_str())
-        == Some(interrupted::POLICY.operation)
+    let run = if operation
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s == interrupted::POLICY.operation || s == vote_cache::POLICY.operation)
     {
         let file = OpenOptions::new()
             .read(true)
@@ -349,14 +368,21 @@ fn maintenance(
     let directory = File::open(path)?;
     FileExt::try_lock_exclusive(&directory).context("another binding change")?;
     let policy = incident.policy();
-    // A5 has a terminal result. A6 has a reviewed interruption instead.
+    // A5 was retired before A6. Both the A6 sweep and the later A4
+    // contingency require the committed A6 review and pending A7 grant.
     let proof: Option<Review> = match incident {
         Incident::Proof => Some(serde_json::from_slice(&handback.read()?)?),
-        Incident::Interrupted => None,
+        Incident::Interrupted | Incident::Vote => None,
     };
     let check = |db: &State| match &proof {
         Some(review) => checked(db, handback, review),
-        None => interrupted::checked(db, handback, journal(&db.conn, policy)?.is_none()),
+        None => {
+            let current = interrupted::checked(db, handback, journal(&db.conn, policy)?.is_none())?;
+            if matches!(incident, Incident::Vote) {
+                vote_cache::prerequisites(&db.conn, handback, &current.2)?;
+            }
+            Ok(current)
+        }
     };
     let mut locks = vec![];
     let db = State::open_checked(path, None, true, |db| {
@@ -398,12 +424,21 @@ fn maintenance(
                 retirement::terminal_with_store(&db, N, 5, &ARTIFACTS, &storage)?;
             (order, result.observed)
         }
+        None if matches!(incident, Incident::Vote) => vote_cache::held(&db, &storage)?,
         None => interrupted::held(&db, handback, &storage)?,
     };
     ensure!(order.plan.private_tail.is_none(), "unexpected private tail");
     let _execution = execution_locks(&executor::lock_root()?, &order.dir)?;
     let recheck = || match &proof {
         Some(review) => recheck_held(&db, &review.observation, &storage),
+        None if matches!(incident, Incident::Vote) => {
+            let (current, end) = vote_cache::held(&db, &storage)?;
+            ensure!(
+                current.digest()? == order.digest()? && end == observed,
+                "changed A4 Vote closure"
+            );
+            Ok(())
+        }
         None => interrupted::recheck(&db, handback, &storage, &order, observed),
     };
     recheck()?;
@@ -468,6 +503,14 @@ fn maintenance(
         cfg.ownership.verify()
     };
     let old = prior.as_ref().map(|v| v.cursor.clone());
+    let approval_event = json!({"approval":pin,"generation":db.generation,"plan":expected});
+    let mut vote_approvals = prior
+        .as_ref()
+        .map(|j| j.vote_approvals.clone())
+        .unwrap_or_default();
+    if matches!(incident, Incident::Vote) {
+        vote_approvals.push(sha(serde_json::to_vec(&approval_event)?));
+    }
     let mut first = true;
     let done = storage.sweep_reviewed_cache(
         &order,
@@ -487,6 +530,7 @@ fn maintenance(
             let next = Journal {
                 subject: s.clone(),
                 cursor: cursor.clone(),
+                vote_approvals: vote_approvals.clone(),
             };
             db.transaction(|c| {
                 ensure!(
@@ -497,12 +541,7 @@ fn maintenance(
                     event(c, Some(N), policy.start, &json!(s))?;
                 }
                 if first {
-                    event(
-                        c,
-                        Some(N),
-                        policy.approved,
-                        &json!({"approval":pin,"generation":db.generation,"plan":expected}),
-                    )?;
+                    event(c, Some(N), policy.approved, &approval_event)?;
                 }
                 put(c, policy.key, &next)?;
                 if cursor.finished() {
@@ -568,7 +607,7 @@ mod tests {
         Ok(())
     }
 
-    fn fixture() -> Result<(Connection, Plan)> {
+    pub(super) fn fixture() -> Result<(Connection, Plan)> {
         let c = Connection::open_in_memory()?;
         c.execute_batch("CREATE TABLE settings(k TEXT PRIMARY KEY,v TEXT); CREATE TABLE events(seq INTEGER PRIMARY KEY,at,epoch,kind,data);")?;
         let p = Plan {

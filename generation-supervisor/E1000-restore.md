@@ -592,6 +592,42 @@ campaign before separately authorizing resume. Check the conditional
 A6 to A7 STATUS transition, full replay, authenticated readback, public
 playback, marker, STATUS retirement, landing and physical cleanup.
 
+### Conditional A4 production scratch retirement
+
+If the measured free blocks after both A6 cleanups still fall short of
+the cold budget, keep the controller stopped. Use this procedure only
+with separate maintenance authority for the A4 production cache. Keep
+the same campaign, pending A7 grant, live ownership, original A6 review
+and 18 protected claims. The historical A4 vote review is spent.
+
+```sh
+(umask 077 && set -C && "$GS" --state "$STATE" plan-vote-cache \
+  --review "$REVIEW" --sha256 "$REVIEW_SHA" > "$VOTE_PLAN")
+```
+
+This inventory advances the writer generation. Verify production operation
+`91660a75-b983-4acb-9d1d-ea62278a937b`, its failed guardian result, drain
+and vote mismatch. Check the original empty JET, snapshot, Bank and compact
+indexes. Require the exact cache `a04a27b2-60a9-4826-86a7-e321bd4f58c2`,
+inode 177471513. Keep the diagnostic workspace outside this procedure.
+
+Independently check the inventory under the same account and index rules
+as A6. Require a new `generation-supervisor-vote-cache-approval-v1`
+document with its entire `generation-supervisor-vote-cache-plan-v1` plan,
+the one-hour maximum window and both account-only approval flags.
+
+```sh
+"$GS" --state "$STATE" retire-vote-cache \
+  --approval "$VOTE_APPROVAL" --sha256 "$VOTE_APPROVAL_SHA"
+```
+
+Check `vote_accounts_removed`, the terminal cursor at `vote-cache:1000:4`,
+zero remaining target names, physical drain and measured free bytes. On
+interruption, keep the service down and use the same controller version
+to replan the surviving suffix under new approval. Never start a release
+that cannot check this journal. Recheck the full cold budget and every
+other admission condition before considering a paused start.
+
 ### Later failures and memory diagnostics
 
 [Automatic cleanup](src/engine/retirement/automatic.rs) requires a local,

@@ -24,6 +24,9 @@ pub(super) struct Identity {
     mount: u64,
 }
 impl Identity {
+    pub(super) fn mount(&self) -> u64 {
+        self.mount
+    }
     pub(super) fn same_mount(&self, other: &Identity) -> bool {
         self.dev == other.dev && self.mount == other.mount
     }

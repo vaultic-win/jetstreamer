@@ -1,7 +1,7 @@
-//! Both failed replays remain pinned. Only the caller can authenticate a
+//! Each failed replay remains pinned. Only the caller can authenticate a
 //! review and commit progress. No storage row changes phase or ownership.
 use super::*;
-use crate::engine::{interruption, proof_dump};
+use crate::engine::{interruption, proof_dump, vote_dump};
 use crate::storage::local::agave::reviewed::{self as scratch, Cursor, SweepPlan};
 
 struct Pins {
@@ -14,6 +14,21 @@ struct Pins {
     attempt: u64,
     generation: u64,
 }
+
+const VOTE: Pins = Pins {
+    order: vote_dump::ORDER,
+    artifacts: [
+        Uuid::from_u128(0x95d0b43d_73d8_4b19_abc2_a38d60e9e642),
+        Uuid::from_u128(0xa04a27b2_60a9_4826_86a7_e321bd4f58c2),
+        Uuid::from_u128(0x16c3eab5_881a_4aaa_9f38_006606416db1),
+    ],
+    versions: [10, 3, 3],
+    directories: [177_471_512, 177_471_513, 177_471_514],
+    jet_inode: 177_471_527,
+    jet_bytes: 0,
+    attempt: 4,
+    generation: 16,
+};
 
 const PROOF: Pins = Pins {
     order: proof_dump::ORDER,
@@ -44,6 +59,7 @@ const INTERRUPTED: Pins = Pins {
 impl Pins {
     fn for_order(attempt: u64, generation: i64, digest: &str) -> Result<&'static Self> {
         let pins = match attempt {
+            4 => &VOTE,
             5 => &PROOF,
             6 => &INTERRUPTED,
             _ => bail!("no reviewed account cache for this attempt"),
@@ -162,6 +178,15 @@ struct ReviewedCache<'a> {
     name: String,
 }
 
+fn vote_input(operation: Uuid, device: u64, inode: u64, mount: u64) -> Result<()> {
+    ensure!(
+        operation == Uuid::from_u128(0x91660a75_b983_4acb_9d1d_ea62278a937b)
+            && (device, inode, mount) == (64512, 177_471_516, 125),
+        "different E1000 A4 operation or bootstrap"
+    );
+    Ok(())
+}
+
 impl<'a> ReviewedCache<'a> {
     fn bind(store: &Store<'_>, order: &'a Order, end: i64) -> Result<Self> {
         store.fence()?;
@@ -193,8 +218,29 @@ impl<'a> ReviewedCache<'a> {
             name,
         };
         bound.fence(store)?;
-        pins.check_output(&bound.parent)?;
+        bound.check_siblings(pins)?;
         Ok(bound)
+    }
+
+    fn check_siblings(&self, pins: &Pins) -> Result<()> {
+        if pins.attempt == VOTE.attempt {
+            // All three directories open beneath the same epoch fd with
+            // RESOLVE_NO_XDEV. Check the original mount at the snapshot.
+            let input = local::open_dir(&self.parent, &pins.artifacts[0].to_string())?;
+            let snapshot = local::read_file(&input, &self.cache.archive)?;
+            let id = local::identity(&snapshot)?;
+            let m = snapshot.metadata()?;
+            vote_input(self.cache.order.id, m.dev(), m.ino(), id.mount())?;
+            let manifest = &self.claims[0].row.manifest;
+            ensure!(
+                manifest.0.iter().any(|file| !file.directory
+                    && file.path == self.cache.archive
+                    && file.size == m.len()
+                    && file.identity() == &id),
+                "different E1000 A4 snapshot claim"
+            );
+        }
+        pins.check_output(&self.parent)
     }
 
     fn fence(&self, store: &Store<'_>) -> Result<()> {
@@ -310,10 +356,13 @@ impl ReviewedCache<'_> {
             probe(&path)?;
             return guard();
         }
-        // Check the retained archive again on both sides of the sweep.
+        // Recheck the retained siblings on both sides of the sweep.
         let order = self.cache.order;
-        Pins::for_order(order.attempt, order.generation, &order.digest()?)?
-            .check_output(&self.parent)?;
+        self.check_siblings(Pins::for_order(
+            order.attempt,
+            order.generation,
+            &order.digest()?,
+        )?)?;
         local::check_agave_processes(&path, m, &self.cache.archive, self.cache.slot)?;
         guard()
     }
@@ -389,6 +438,40 @@ mod tests {
     use super::*;
     use crate::replay::{StorageDirs, tests::audit_fixture};
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn vote_requires_the_original_order_storage_and_snapshot() -> Result<()> {
+        let digest = "b4086d9dae540e7d245d66da7c393c178d7cb23312495c67ab14ff2eb4ffa99d";
+        let vote = Pins::for_order(4, 16, digest)?;
+        assert_eq!(vote.versions, [10, 3, 3]);
+        assert_eq!(vote.directories, [177_471_512, 177_471_513, 177_471_514]);
+        assert_eq!((vote.jet_inode, vote.jet_bytes), (177_471_527, 0));
+        assert_eq!(
+            vote.artifacts,
+            [
+                Uuid::parse_str("95d0b43d-73d8-4b19-abc2-a38d60e9e642")?,
+                Uuid::parse_str("a04a27b2-60a9-4826-86a7-e321bd4f58c2")?,
+                Uuid::parse_str("16c3eab5-881a-4aaa-9f38-006606416db1")?,
+            ]
+        );
+        for (attempt, generation, order) in [
+            (3, 16, digest),
+            (4, 20, digest),
+            (4, 16, proof_dump::ORDER),
+            (4, 16, interruption::ORDER),
+            (5, 20, digest),
+            (6, 24, digest),
+        ] {
+            assert!(Pins::for_order(attempt, generation, order).is_err());
+        }
+        let operation = Uuid::parse_str("91660a75-b983-4acb-9d1d-ea62278a937b")?;
+        vote_input(operation, 64512, 177_471_516, 125)?;
+        assert!(vote_input(Uuid::nil(), 64512, 177_471_516, 125).is_err());
+        assert!(vote_input(operation, 64513, 177_471_516, 125).is_err());
+        assert!(vote_input(operation, 64512, vote.jet_inode, 125).is_err());
+        assert!(vote_input(operation, 64512, 177_471_516, 126).is_err());
+        Ok(())
+    }
 
     #[test]
     fn proof_and_interruption_require_disjoint_orders_and_artifact_pins() -> Result<()> {

@@ -674,6 +674,22 @@ enum Cmd {
         #[arg(long)]
         finish_binding: bool,
     },
+    /// Census A4 production account scratch with the writer lease. Advances generation, removes nothing.
+    PlanVoteCache {
+        /// Committed A6 interruption review, after both A6 cleanups.
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
+    /// Retire only the reviewed superseded A4 production account scratch, while stopped and paused.
+    RetireVoteCache {
+        /// Separate short-lived approval bound to plan-vote-cache output.
+        #[arg(long)]
+        approval: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
     /// Census A5 account scratch with the writer lease. Advances generation, removes nothing.
     PlanProofCache {
         /// Already committed proof restore review.
@@ -1438,6 +1454,20 @@ fn main() -> Result<()> {
             )?;
             print(&observation)
         }
+        Cmd::PlanVoteCache { review, sha256 } => print(&engine::plan_vote_cache(
+            &dir,
+            &generation_supervisor::r2::Bound {
+                path: review,
+                sha256,
+            },
+        )?),
+        Cmd::RetireVoteCache { approval, sha256 } => print(&engine::retire_vote_cache(
+            &dir,
+            &generation_supervisor::r2::Bound {
+                path: approval,
+                sha256,
+            },
+        )?),
         Cmd::PlanProofCache { review, sha256 } => print(&engine::plan_proof_cache(
             &dir,
             &generation_supervisor::r2::Bound {
@@ -2369,6 +2399,8 @@ mod commands {
     fn proof_cache_plan_and_disposal_need_separate_pins() {
         let hash = "a".repeat(64);
         for (command, flag, other) in [
+            ("plan-vote-cache", "--review", "--approval"),
+            ("retire-vote-cache", "--approval", "--review"),
             ("plan-proof-cache", "--review", "--approval"),
             ("retire-proof-cache", "--approval", "--review"),
         ] {
