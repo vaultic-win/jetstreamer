@@ -474,6 +474,27 @@ fn spawn_guardian(mut cmd: Command) -> Result<std::process::Child> {
 }
 
 impl Order {
+    /// A verify or staged sync uses existing bytes. A conditional
+    /// replacement still transmits the entire archive.
+    pub(crate) fn reused_archive_bytes(&self) -> Option<u64> {
+        let Action::Deliver { plan, .. } = &self.action else {
+            return None;
+        };
+        (plan.epoch == self.plan.epoch
+            && plan.delivery.epoch == plan.epoch
+            && plan.operation_id == self.id.to_string()
+            && plan.attempt_id == format!("{}-{}", plan.epoch, self.attempt)
+            && self.generation > 0
+            && plan.generation == self.generation as u64
+            && plan.archive_length > 0
+            && plan.replace_archive.is_none()
+            && plan
+                .staged_etag
+                .as_ref()
+                .is_some_and(|tag| r2::etag(tag).is_ok()))
+        .then_some(plan.archive_length)
+    }
+
     pub(crate) fn stall_timeout(&self) -> Option<u64> {
         match &self.action {
             Action::DiagnosticReplay {

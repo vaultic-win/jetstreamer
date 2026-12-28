@@ -1318,6 +1318,126 @@ fn replay_in_progress() -> Result<(TempDir, State, Epoch, ReplayPlan, Order, Res
 }
 
 #[test]
+fn staged_delivery_omits_only_upload_and_never_teaches_a_false_rate() -> Result<()> {
+    use Phase::*;
+    for (verify, reuse, replacing) in [
+        (false, true, false),
+        (true, true, false),
+        (false, false, true),
+        (false, false, false),
+    ] {
+        let (_tmp, db, mut e, plan, replay, result) = replay_in_progress()?;
+        let id = replay.id.to_string();
+        db.conn.execute(
+            "UPDATE effects SET result=? WHERE id=?",
+            params![serde_json::to_string(&result)?, id],
+        )?;
+        e.operation = None;
+        e.archive_bytes = 200_000_000_000;
+        e.inventory = if verify {
+            "ready-pair"
+        } else if reuse || replacing {
+            "archive-only"
+        } else {
+            "missing"
+        }
+        .into();
+        record_measurement(&db.conn, &e, &replay, "generated", true)?;
+        let file = r2::Bound {
+            path: db.dir.join("reader"),
+            sha256: sha("test"),
+        };
+        let action = Action::Deliver {
+            publisher: file.clone(),
+            verify,
+            plan: Box::new(r2::SupervisorPlan {
+                epoch: e.epoch,
+                generation: db.generation as u64,
+                attempt_id: format!("{}-{}", e.epoch, e.attempt),
+                operation_id: String::new(),
+                destination: r2::Destination {
+                    account: "1".repeat(32),
+                    bucket: r2::BUCKET.into(),
+                    public_origin: r2::PUBLIC_ORIGIN.into(),
+                },
+                delivery: r2::Delivery {
+                    epoch: e.epoch,
+                    directory: plan.output_dir(),
+                    receipt_directory: db.dir.join("receipts"),
+                    reader_plan: file,
+                    part_size_mib: 64,
+                    concurrency: 4,
+                },
+                archive_length: e.archive_bytes,
+                archive_sha256: sha("archive"),
+                staged_etag: reuse.then(|| "matched".into()),
+                replace_archive: replacing.then(|| r2::ArchiveReplacement {
+                    etag: "b".repeat(32) + "-1",
+                    length: 123,
+                    sha256: sha("prior archive"),
+                }),
+                uploader_sha256: sha("test"),
+            }),
+        };
+        let (mut order, _) = intent(&db, &mut e, &plan, action)?;
+        let stages = |o: &Order| -> Result<Vec<Phase>> {
+            db.conn.execute(
+                "UPDATE effects SET spec=? WHERE id=?",
+                params![serde_json::to_string(o)?, o.id.to_string()],
+            )?;
+            let model = planner::replan(&db, &Limits::default())?;
+            Ok(model.epochs[0].stages.iter().map(|s| s.phase).collect())
+        };
+        // An archive-only inventory or even a pin from another operation is insufficient.
+        let all = vec![LocalChecks, Upload, Readback, Playback, Commit];
+        assert_eq!(stages(&order)?, all);
+        let Action::Deliver { plan: recipe, .. } = &mut order.action else {
+            unreachable!()
+        };
+        recipe.operation_id = order.id.to_string();
+        if reuse {
+            assert_eq!(stages(&order)?, [LocalChecks, Readback, Playback, Commit]);
+            for bad in ["", "W/foreign"] {
+                let mut changed = order.clone();
+                let Action::Deliver { plan, .. } = &mut changed.action else {
+                    unreachable!()
+                };
+                plan.staged_etag = Some(bad.to_owned());
+                assert_eq!(stages(&changed)?, all);
+            }
+            let mut mismatch = order.clone();
+            mismatch.attempt += 1;
+            assert_eq!(stages(&mismatch)?, all);
+            assert!(!stages(&order)?.contains(&Upload));
+        } else {
+            assert_eq!(stages(&order)?, all);
+        }
+        let dir = order.dir.join("delivery");
+        fs::create_dir(&dir)?;
+        for (file, seconds) in [
+            ("local-accepted", 15),
+            ("staged", 18),
+            ("bytes-verified", 48),
+            ("playback-verified", 88),
+        ] {
+            fs::write(
+                dir.join(format!("{file}.json")),
+                json!({"at_unix_millis":(order.issued+seconds)*1000}).to_string(),
+            )?;
+        }
+        delivery_measurement(&db.conn, &order, order.issued + 95)?;
+        let measurements = planner::observations(&db.conn)?;
+        let s = &measurements[0].seconds;
+        assert_eq!(
+            (s[&LocalChecks], s[&Readback], s[&Playback], s[&Commit]),
+            (15, 30, 40, 7)
+        );
+        assert_eq!(s.get(&Upload).copied(), (!reuse).then_some(3));
+    }
+    Ok(())
+}
+
+#[test]
 fn pressure_yield_cannot_extend_a_single_reviewed_restore() -> Result<()> {
     let (_root, db, mut e, p, order, mut r) = replay_in_progress()?;
     let ids = e.artifacts.clone();

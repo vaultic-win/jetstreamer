@@ -955,12 +955,49 @@ fn lifetime(e: &Epoch, limits: &Limits, jet: u64, cache: u64, snapshot: Option<u
         .saturating_add(limits.staging)
 }
 
+#[derive(Default)]
+struct StageEstimates {
+    repairs: BTreeMap<u64, repair::Wait>,
+    reuse: BTreeSet<uuid::Uuid>,
+}
+
+// Inventory alone cannot distinguish a staged sync from a replacement.
+// Use only this attempt's unfinished local delivery order. This affects
+// timing, never upload or publication authorization.
+fn reused_archives(c: &Connection, rows: &[Epoch]) -> Result<BTreeSet<uuid::Uuid>> {
+    let mut reuse = BTreeSet::new();
+    for e in rows
+        .iter()
+        .filter(|e| e.phase == Phase::LocalChecks && !e.imported)
+    {
+        let Some(id) = e.operation else { continue };
+        let raw: Option<String> = c
+            .query_row(
+                "SELECT spec FROM effects WHERE id=? AND epoch=?
+             AND kind='local_checks' AND result IS NULL",
+                params![id.to_string(), e.epoch],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = raw
+            && let Ok(order) = serde_json::from_str::<crate::executor::Order>(&raw)
+            && order.id == id
+            && order.attempt == e.attempt
+            && order.plan.epoch == e.epoch
+            && order.reused_archive_bytes() == Some(e.archive_bytes)
+        {
+            reuse.insert(id);
+        }
+    }
+    Ok(reuse)
+}
+
 struct TaskContext<'a> {
     node: &'a str,
     boot: &'a str,
     at: i64,
     paused: bool,
-    repairs: &'a BTreeMap<u64, repair::Wait>,
+    estimates: &'a StageEstimates,
     measurements: &'a Measurements,
 }
 
@@ -1101,7 +1138,8 @@ fn task<'a>(
     let done = e.delivery_complete();
     let live = live(e);
     let repair = (e.phase == Repair).then(|| {
-        ctx.repairs
+        ctx.estimates
+            .repairs
             .get(&e.epoch)
             .copied()
             .unwrap_or_else(|| repair::assumed(e, l, at))
@@ -1195,7 +1233,13 @@ fn task<'a>(
     let mut completed = 0f64;
     let mut total = 0f64;
     let final_scan = ctx.checked_archive(e);
+    let reuse = e
+        .operation
+        .is_some_and(|id| ctx.estimates.reuse.contains(&id));
     for (i, (phase, fallback)) in sequence.into_iter().enumerate() {
+        if phase == Upload && reuse {
+            continue;
+        }
         if proof_only && i < start {
             continue;
         }
@@ -1769,7 +1813,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
             {
                 let diagnostic = if diagnostic_replay(e) { secs[0] } else { 0 };
                 time = time
-                    .max(at + diagnostic + wait.seconds)
+                    .max(at + wait.ready_in(diagnostic))
                     .max(e.restart_after);
                 let kind = if wait.delivery {
                     "delivery retry"
@@ -2019,7 +2063,7 @@ fn forecast_with_storage(
         None,
         &mut ratio::History::default(),
         0,
-        &BTreeMap::new(),
+        &StageEstimates::default(),
         None,
     )
 }
@@ -2038,7 +2082,7 @@ fn scoped_forecast(
     assigned: Option<&BTreeSet<u64>>,
     history: &mut ratio::History,
     proven: usize,
-    repairs: &BTreeMap<u64, repair::Wait>,
+    estimates: &StageEstimates,
     previous: Option<&Measurements>,
 ) -> Result<Plan> {
     l.validate()?;
@@ -2062,7 +2106,7 @@ fn scoped_forecast(
         boot: &h.boot,
         at,
         paused,
-        repairs,
+        estimates,
         measurements: &measurements,
     };
     let mut jobs = rows
@@ -2466,7 +2510,10 @@ pub(crate) fn replan_for(db: &State, l: &Limits, assigned: Option<&BTreeSet<u64>
         assigned,
         &mut history,
         scale.proven,
-        &repair::estimates(&db.conn, &rows, &effective, at)?,
+        &StageEstimates {
+            repairs: repair::estimates(&db.conn, &rows, &effective, at)?,
+            reuse: reused_archives(&db.conn, &rows)?,
+        },
         prior.as_ref().map(|p| &p.measurements),
     )?;
     p.proven = scale.proven;
@@ -2718,7 +2765,7 @@ mod tests {
             boot: "boot",
             at: AT,
             paused: false,
-            repairs: &BTreeMap::new(),
+            estimates: &StageEstimates::default(),
             measurements: &Measurements::default(),
         };
         let t = task(&e, &[], &l, &ctx, &[], sizes);
@@ -2897,7 +2944,7 @@ mod tests {
                 None,
                 &mut ratio::History::default(),
                 0,
-                &BTreeMap::new(),
+                &StageEstimates::default(),
                 previous,
             )
         };
@@ -3618,7 +3665,7 @@ mod tests {
             Some(&assigned.iter().copied().collect()),
             &mut ratio::History::default(),
             0,
-            &BTreeMap::new(),
+            &StageEstimates::default(),
             None,
         )
     }
@@ -3720,6 +3767,7 @@ mod tests {
             let wait = repair::Wait {
                 seconds: 300,
                 basis: "Repair estimate from the active ticket",
+                includes_diagnostic: false,
                 delivery,
             };
             scoped_forecast(
@@ -3735,7 +3783,10 @@ mod tests {
                 None,
                 &mut ratio::History::default(),
                 0,
-                &BTreeMap::from([(e.epoch, wait)]),
+                &StageEstimates {
+                    repairs: BTreeMap::from([(e.epoch, wait)]),
+                    ..Default::default()
+                },
                 None,
             )
         };
@@ -4177,7 +4228,7 @@ mod tests {
                 None,
                 &mut ratio::History::default(),
                 proven,
-                &BTreeMap::new(),
+                &StageEstimates::default(),
                 None,
             )
         };

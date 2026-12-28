@@ -155,6 +155,16 @@ three qualify, it uses ticket age and the configured unblock allowance.
 An unresolved dependency can push the date out again. Estimates grant
 no retry or publication authority.
 
+Comparable repairs measure elapsed time through the retry decision,
+including any diagnostic. The forecast uses the longer of that remaining
+time and the current diagnostic. An agent estimates repair work separately,
+so the forecast adds that work to the remaining diagnostic time.
+
+When the active delivery order pins an existing archive for reuse, the
+forecast skips upload and keeps local checks, readback, playback and commit.
+An ETag recheck supplies no transfer rate. Replacing an archive still
+requires a full upload estimate.
+
 While a repair runs a private diagnostic, the controller reports `replay`
 only after fresh slot progress from the live child. It checks the active
 ticket, worker identity and private workspace and measures the epoch’s

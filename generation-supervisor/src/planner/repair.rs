@@ -7,6 +7,19 @@ pub(super) struct Wait {
     pub seconds: i64,
     pub basis: &'static str,
     pub delivery: bool,
+    // Peer durations span the whole open ticket. An agent's estimate
+    // instead prices the work still needed after the diagnostic.
+    pub includes_diagnostic: bool,
+}
+
+impl Wait {
+    pub(super) fn ready_in(self, diagnostic: i64) -> i64 {
+        if self.includes_diagnostic {
+            self.seconds.max(diagnostic)
+        } else {
+            self.seconds + diagnostic
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -81,6 +94,7 @@ fn fallback(prior: i64, age: i64, current: Option<&Request>, history: &[(Request
             seconds: (remaining[remaining.len() / 2] - age).min(315_360_000),
             basis: "Repair estimate from comparable retry decisions",
             delivery: false,
+            includes_diagnostic: true,
         };
     }
     // A ticket still waiting after days of investigation is unlikely to
@@ -91,6 +105,7 @@ fn fallback(prior: i64, age: i64, current: Option<&Request>, history: &[(Request
         seconds: (prior - age).max((age / 4).min(7 * 86_400)).max(1),
         basis: "Repair estimate from ticket age and configured release allowance",
         delivery: false,
+        includes_diagnostic: false,
     }
 }
 
@@ -126,6 +141,7 @@ pub(super) fn estimates(
                 seconds: (ready - at).min(315_360_000),
                 basis: "Repair estimate from the active ticket",
                 delivery: false,
+                includes_diagnostic: false,
             }
         } else {
             if recent.is_none() {
@@ -223,7 +239,11 @@ mod tests {
                 params![at - elapsed, n],
             )?;
         }
-        assert_eq!(waits(at)?[&1000].seconds, 580);
+        let peer = waits(at)?[&1000];
+        assert_eq!(peer.seconds, 580);
+        assert_eq!(peer.ready_in(0), 580);
+        assert_eq!(peer.ready_in(300), 580);
+        assert_eq!(peer.ready_in(900), 900);
         put(
             &c,
             "lane-agent:t1000",
@@ -232,6 +252,7 @@ mod tests {
                 "decision":7,"ticket_sha256":sha(&current)}}),
         )?;
         assert_eq!(waits(at)?[&1000].seconds, 500);
+        assert_eq!(waits(at)?[&1000].ready_in(300), 800);
         assert_eq!(waits(at + 70)?[&1000].seconds, 430);
         c.execute(
             "UPDATE tickets SET request=request || ' ' WHERE epoch=1000",

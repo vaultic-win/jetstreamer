@@ -2295,6 +2295,7 @@ fn delivery_measurement(c: &Connection, order: &Order, end: i64) -> Result<()> {
     };
     let mut obs: Observation = serde_json::from_str(&raw)?;
     let mut start = order.issued;
+    let reuse = order.reused_archive_bytes().is_some();
     for (phase, file) in [
         (Phase::LocalChecks, "local-accepted"),
         (Phase::Upload, "staged"),
@@ -2308,7 +2309,11 @@ fn delivery_measurement(c: &Connection, order: &Order, end: i64) -> Result<()> {
         {
             let t = ts / 1000;
             if t >= start && t <= end {
-                obs.seconds.insert(phase, (t - start).max(1) as u64);
+                // Revalidating a pinned ETag is not an upload-rate sample.
+                // Advance the clock so readback still starts at staged.
+                if phase != Phase::Upload || !reuse {
+                    obs.seconds.insert(phase, (t - start).max(1) as u64);
+                }
                 start = t;
             }
         }
