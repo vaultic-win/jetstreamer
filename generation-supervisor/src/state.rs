@@ -10,6 +10,7 @@ use std::{
     fs::{self, File, OpenOptions},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use uuid::Uuid;
@@ -410,12 +411,28 @@ impl Epoch {
     }
 }
 
+struct WriterLock {
+    file: File,
+    owner: u32,
+}
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        // A concurrent fork can keep the open file description alive until
+        // exec. Only the owning process may release the shared flock.
+        if self.owner == std::process::id() {
+            let _ = FileExt::unlock(&self.file);
+        }
+    }
+}
+
 pub struct State {
     pub dir: PathBuf,
     pub conn: Connection,
     pub config: Campaign,
     pub generation: i64,
-    _lock: Option<File>,
+    // Drop the connection before releasing the last writer's lock.
+    _lock: Option<Arc<WriterLock>>,
 }
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT NOT NULL);
@@ -530,7 +547,10 @@ impl State {
                 .open(path.join("controller.lock"))?;
             FileExt::try_lock_exclusive(&f)
                 .context("campaign already has a controller, use tui or status")?;
-            Some(f)
+            Some(Arc::new(WriterLock {
+                file: f,
+                owner: std::process::id(),
+            }))
         } else {
             None
         };
@@ -694,7 +714,7 @@ impl State {
     /// Worker threads inherit the same open-file-description lock. They do not
     /// mint a new generation or share SQLite handles across threads.
     pub(crate) fn maintenance(&self) -> Result<Self> {
-        let lock = self._lock.as_ref().context("not controller")?.try_clone()?;
+        let lock = self._lock.clone().context("not controller")?;
         let conn = Connection::open_with_flags(
             self.dir.join("state.db"),
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -710,5 +730,40 @@ impl State {
             conn,
             _lock: Some(lock),
         })
+    }
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::*;
+
+    #[test]
+    fn restart_waits_for_the_last_writer_but_not_an_inherited_descriptor() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state");
+        let cfg = Campaign::new("test".into(), 1, 1, dir.path().join("artifacts"))?;
+        let writer = State::open(&path, Some(cfg), true)?;
+        let generation = writer.generation;
+        // Like fork before exec, dup keeps the same open file description alive.
+        let inherited = writer._lock.as_ref().unwrap().file.try_clone()?;
+        // A child dropping its copy must not unlock its parent's lease.
+        drop(WriterLock {
+            file: inherited.try_clone()?,
+            owner: 0,
+        });
+        assert!(State::open(&path, None, true).is_err());
+        let worker = writer.maintenance()?;
+        let other = worker.maintenance()?;
+        drop(worker);
+        assert!(State::open(&path, None, true).is_err());
+        drop(writer);
+        assert!(State::open(&path, None, true).is_err());
+        other.transaction(|_| Ok(()))?;
+        drop(other);
+        let next = State::open(&path, None, true)?;
+        assert_eq!(next.generation, generation + 1);
+        drop(inherited);
+        assert!(State::open(&path, None, true).is_err());
+        Ok(())
     }
 }
