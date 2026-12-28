@@ -1,5 +1,6 @@
 //! Synchronous AccountsDB maintenance for the E1000 and E1001 proof producers.
 
+use super::rooted_memory::{Queue, Stage, emit};
 use super::{
     Bank, BankForks, DEFAULT_ACCOUNTS_MAINTENANCE_ROOT_STRIDE, DEFAULT_ROOT_INTERVAL, ReplayCursor,
     ReplayFailure, Slot,
@@ -49,10 +50,23 @@ pub(super) fn advance(
     parent: &Arc<Bank>,
     cursor: &ReplayCursor,
     failure: &ReplayFailure,
+    scheduler: Option<&super::TransactionScheduler>,
 ) -> Result<Option<Slot>, String> {
     let slot = parent.slot();
     let work = || {
-        let Some(pass) = due(forks.root(), slot)? else {
+        let root = forks.root();
+        let Some(pass) = due(root, slot)? else {
+            if slot / 128 > parent.parent_slot() / 128 {
+                let banks = forks.banks().len();
+                drop(forks);
+                emit(
+                    parent,
+                    root,
+                    banks,
+                    scheduler.and_then(Queue::read),
+                    Stage::Sample,
+                );
+            }
             return Ok(None);
         };
         if !parent.is_frozen()
@@ -67,15 +81,25 @@ pub(super) fn advance(
             return Err(format!("missing frozen replay parent at slot {slot}"));
         }
         cursor.update_inflight_stage("root_set");
+        emit(
+            parent,
+            root,
+            forks.banks().len(),
+            scheduler.and_then(Queue::read),
+            Stage::BeforeRoot,
+        );
         forks.set_root(slot, None, None);
         if forks.root() != slot || !Arc::ptr_eq(&forks.root_bank(), parent) {
             return Err(format!(
                 "failed to root frozen replay parent at slot {slot}"
             ));
         }
+        let banks = forks.banks().len();
         drop(forks);
-
+        let sample = |stage| emit(parent, slot, banks, scheduler.and_then(Queue::read), stage);
+        sample(Stage::AfterRoot);
         parent.force_flush_accounts_cache();
+        sample(Stage::AfterFlush);
         let db = &parent.rc.accounts.accounts_db;
         check_flush(slot, db.accounts_cache.fetch_max_flush_root())?;
         if pass == Pass::FlushAndClean {
@@ -84,7 +108,9 @@ pub(super) fn advance(
             // that entire chain through flush, clean, and shrink.
             let through = parent.parent_slot().saturating_sub(1);
             db.clean_accounts(Some(through), false, parent.epoch_schedule());
+            sample(Stage::AfterClean);
             parent.shrink_candidate_slots();
+            sample(Stage::AfterShrink);
         }
         Ok(Some(slot))
     };
@@ -181,7 +207,10 @@ mod tests {
             let snapshot_hash = parent.get_snapshot_hash();
             let mut guard = forks.write().unwrap();
             guard.insert(child);
-            assert_eq!(advance(guard, &parent, &cursor, &failure), Ok(expected));
+            assert_eq!(
+                advance(guard, &parent, &cursor, &failure, None),
+                Ok(expected)
+            );
             let guard = forks.try_read().unwrap();
             assert_eq!(guard.working_bank().clock(), clock);
             assert_eq!(parent.hash(), frozen_hash);
@@ -204,7 +233,7 @@ mod tests {
         missing.freeze();
         let failure = ReplayFailure::new(Arc::new(AtomicBool::new(false)));
         let guard = forks.write().unwrap();
-        let error = advance(guard, &missing, &ReplayCursor::new(), &failure).unwrap_err();
+        let error = advance(guard, &missing, &ReplayCursor::new(), &failure, None).unwrap_err();
         assert_eq!(failure.error_message(), Some(error));
         assert!(failure.shutdown_requested());
         assert_eq!(forks.read().unwrap().root(), 0);

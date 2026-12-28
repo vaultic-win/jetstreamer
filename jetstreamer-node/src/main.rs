@@ -60,6 +60,8 @@ mod replay_trace;
 mod replay_trace_wire;
 #[cfg(rooted_proof)]
 mod rooted_maintenance;
+#[cfg(rooted_proof)]
+mod rooted_memory;
 mod source_checkpoint;
 use checkpoint_export::{
     validate_checkpoint_export_directory, validate_checkpoint_export_evidence,
@@ -1225,8 +1227,13 @@ impl BankReplay {
             let next_bank = bank_with_scheduler.clone_without_scheduler();
             #[cfg(rooted_proof)]
             {
-                let rooted =
-                    rooted_maintenance::advance(guard, &frozen_bank, &self.cursor, &self.failure)?;
+                let rooted = rooted_maintenance::advance(
+                    guard,
+                    &frozen_bank,
+                    &self.cursor,
+                    &self.failure,
+                    Some(&self.scheduler),
+                )?;
                 if self.enable_program_cache_prune {
                     prune_request = rooted;
                 }

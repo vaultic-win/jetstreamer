@@ -43,3 +43,26 @@ Per-slot writes, peak memory, storage growth and pass duration still need
 measurement during the approved replay. The synthetic Bank tests in
 `rooted_maintenance::tests` check the schedule, storage calls and Clock
 without certifying those resource limits.
+
+## Memory measurements
+
+For the Linux x86-64 proof producer, add
+`--features tikv-jemallocator/stats` to both build and test commands. Set
+`JETSTREAMER_EXPECT_HEAP_STATS=1` during tests to require working allocator
+counters. The ordinary build has no new feature requirement.
+
+The producer writes a bounded `ROOTED_MEMORY_V1` record on stderr when
+the frozen parent crosses a 128-slot interval. A maintenance pass emits
+records immediately before and after rooting, then after flushing, cleaning
+and shrinking as applicable. The records include the actual parent slot,
+root, Bank count, queue depth in slots when observable, flush watermark,
+index entries and capacity, account data bytes, process RSS and heap stats.
+Missing observations are null. Account cache size counts data alone.
+Jemalloc retained bytes describe virtual address space. They do not measure
+resident memory. Compare allocated, active and resident bytes with anonymous
+RSS at the same root to separate retained live allocations from dirty or
+fragmented pages. These measurements overlap and should never be summed.
+
+The controller keeps numeric diagnostics private. A missing sample or
+interrupted sequence cannot establish replay progress or successful cleanup.
+Use the confirmed applied cursor and verified delivery receipts for those.
