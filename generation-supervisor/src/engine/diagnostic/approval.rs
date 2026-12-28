@@ -7,6 +7,7 @@ mod rooted;
 mod sbpf;
 use document::Document;
 pub use rooted::{approve_rooted_restore, inspect_rooted_restore};
+pub(in crate::engine) use sbpf::vote::proof::accounts as cache_maintenance;
 pub(crate) use sbpf::vote::proof::checked_cache_journal;
 pub use sbpf::vote::proof::{
     approve_proof_restore, inspect_proof_restore, plan_proof_cache, retire_proof_cache,
@@ -15,7 +16,7 @@ pub use sbpf::vote::{approve_vote_restore, inspect_vote_restore};
 pub(super) use sbpf::vote::{check_stopped_accounts, locked_stopped_accounts};
 pub use sbpf::{approve_sbpf_restore, inspect_sbpf_restore};
 
-pub(super) fn quiet(db: &State) -> Result<()> {
+pub(in crate::engine) fn quiet(db: &State) -> Result<()> {
     let c = &db.conn;
     ensure!(
         db.paused()?

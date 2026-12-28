@@ -249,6 +249,8 @@ pub struct LocalScan {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct Sample {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rooted_memory: Option<crate::executor::rooted_memory::History>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_scan: Option<LocalScan>,
     /// Last useful advancement seen by the private guardian, never a poll time.
     #[serde(default, skip_serializing_if = "Option::is_none")]

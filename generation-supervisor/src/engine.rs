@@ -33,6 +33,12 @@ mod corroborate;
 pub(crate) mod diagnostic;
 pub(crate) mod final_check;
 mod handoff;
+pub(crate) mod interruption;
+pub use interruption::{
+    accounts::{plan_interrupted_cache, retire_interrupted_cache},
+    approve_interruption, inspect_interruption,
+    output::{plan_interrupted_output, retire_interrupted_output},
+};
 pub(crate) mod landed;
 mod landing_links;
 mod live_retire;
@@ -2175,6 +2181,7 @@ fn admit(
                 e.epoch,
                 &json!({"action":action,"repairing":repairing,"operation":id}),
             )?;
+            retirement::automatic::enroll(c, &order, &e)?;
             record(c, &mut e, "dispatched")
         });
         if staged.is_some() {
@@ -2364,6 +2371,9 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
         None => false,
     }
  } else { false };
+ if success && matches!(order.action,Action::Replay) {
+    interruption::completed_successor(c,order,&hash)?;
+ }
  if matches!(order.action,Action::Replay | Action::Deliver{..}){
     repair::clear_retry_dispatch(c,n)?;
  }
@@ -2398,7 +2408,10 @@ fn finished(db: &State, e: &mut Epoch, order: &Order, r: &ResultFile) -> Result<
  e.transition(Phase::Reconcile,message)?;e.restart_after=until;
  return record(c,e,"login_gate")
  }
- if matches!(order.action,Action::Replay){record_measurement(c,e,order,message,false)?}
+ if matches!(order.action,Action::Replay){
+    retirement::automatic::queue(c,e,order,&r.owner,Some((r,&hash)))?;
+    record_measurement(c,e,order,message,false)?
+ }
  return fault(c,e,phase,message)
  }
  e.restart_after=0;
@@ -2511,7 +2524,7 @@ fn poll(db: &State) -> Result<Poll> {
     Ok(state)
 }
 
-const LOST_JOB: &str =
+pub(crate) const LOST_JOB: &str =
     "Interrupted job without a trusted terminal receipt. Inspect the attempt before retry.";
 const REVALIDATE_SEAL: &str = "Revalidate original sealed output";
 
@@ -2594,6 +2607,19 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                     .as_ref()
                     .and_then(|progress| local_playback::sample(db, &order, &o, progress))
                     .unzip();
+                let breakdown = if matches!(order.action, Action::Replay)
+                    && matches!(order.plan.epoch, 1000 | 1001)
+                    && o.matched
+                    && !o.remote
+                    && p.as_ref()
+                        .is_some_and(|progress| progress.exe == order.plan.node.path)
+                {
+                    executor::groupdir(&o.cgroup)
+                        .ok()
+                        .map(|dir| executor::rooted_memory::scope(&dir))
+                } else {
+                    None
+                };
                 let same_scope = e.owner.as_ref().is_some_and(|old| {
                     old.iid == o.iid && old.cgroup == o.cgroup && old.boot == o.boot
                 });
@@ -2661,6 +2687,16 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                             .filter(|_| p.phase == Phase::Generate)
                             .and_then(|old| planner::ReplayPace::update(old, &p.sample));
                         p.sample.record_memory(memory, prior);
+                        if breakdown.is_some() || p.sample.rooted_memory.is_some() {
+                            executor::rooted_memory::persist(
+                                c,
+                                &order,
+                                &o,
+                                &mut p,
+                                e.sample.rooted_memory.as_ref().filter(|_| same_scope),
+                                breakdown.as_ref(),
+                            )?;
+                        }
                         if diagnostic {
                             e.reason = format!("Diagnostic replay · {}", p.phase.name());
                         } else if matches!(order.action, Action::Deliver { .. }) {
@@ -2700,6 +2736,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
             dirty = true;
         }
         Check::Lost => {
+            let oom = retirement::automatic::oom(&order, e);
             let msg = LOST_JOB;
             let before_entry = !order.dir.join("owner.json").try_exists()?;
             let no_owned_status = e
@@ -2743,6 +2780,9 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                     e.restart_after = now() + 30 * count as i64;
                     record(c, e, "effect_reconciled")
                 } else {
+                    if let Some(owner) = oom.as_ref() {
+                        retirement::automatic::queue(c, e, &order, owner, None)?;
+                    }
                     e.held = true;
                     e.transition(Phase::Attention, msg)?;
                     record(c, e, "incomplete")
@@ -2872,7 +2912,7 @@ fn peer_link(
     };
     Ok(Some(digest))
 }
-mod retirement;
+pub(crate) mod retirement;
 
 fn close_agave_cache(
     db: &State,
@@ -2920,7 +2960,9 @@ fn retire(
     cfg: &Config,
     release: &Release,
     preferred: Option<storage::ResumeRequest>,
+    fence: &routes::Fence,
 ) -> Result<storage::Maintenance> {
+    retirement::automatic::sweep(db, cfg, fence)?;
     let entries = storage::explain(&db.conn, &db.config.node)?;
     retirement::sweep_failed_bound(
         db,
@@ -3050,6 +3092,10 @@ fn retire(
 }
 fn retain_failed(c: &Connection, e: &mut Epoch, reason: &str) -> Result<()> {
     ensure!(
+        !retirement::automatic::waiting(c, e)?,
+        "failed replay cleanup pending"
+    );
+    ensure!(
         e.operation.is_none() && e.owner.is_none() && !e.imported,
         "unsettled attempt"
     );
@@ -3087,6 +3133,9 @@ fn repair_tick_bound(db: &State, cfg: &repair::Config, runtime: Option<&Config>)
     let mut changed = false;
     for out in repair::tick(db, cfg)? {
         let mut e = db.epoch(out.epoch)?;
+        if retirement::automatic::waiting(&db.conn, &e)? {
+            continue;
+        }
         ensure!(
             e.phase == Phase::Repair && e.operation.is_none() && e.attempt == out.attempt,
             "superseded ticket"
@@ -3778,6 +3827,8 @@ pub struct Options {
 pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     if db.config.first == 1000 {
         diagnostic::checked_cache_journal(&db.conn)?;
+        interruption::accounts::checked_cache_journal(&db.conn)?;
+        interruption::output::removed(&db.conn)?;
     }
     if diagnostic::follow::restricted(db)? {
         ensure!(
@@ -4209,10 +4260,11 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     let other = db.maintenance()?;
                     let config = cfg.clone();
                     let release = release.clone();
+                    let fence = r.fence();
                     maintenance = Some(storage::scans::Batch::spawn(
                         cfg.limits.system_scope.as_ref(),
                         release.valid_until,
-                        move || retire(&other, &config, &release, preferred),
+                        move || retire(&other, &config, &release, preferred, &fence),
                     ));
                     last_gc = now();
                 }

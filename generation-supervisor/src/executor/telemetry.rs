@@ -194,6 +194,7 @@ fn replay_hint(line: &[u8], previous: ReplayHint) -> ReplayHint {
 
 #[derive(Default)]
 pub(super) struct Counters {
+    pub(super) rooted_memory: super::rooted_memory::History,
     pub(super) trace: super::trace::Receiver,
     pub(super) replay: Option<replay::Progress>,
     pub(super) replay_at: i64,
@@ -201,12 +202,27 @@ pub(super) struct Counters {
     pub(super) replay_stderr: String,
     pub(super) execution_mismatch: Option<Mismatch>,
     replay_job: bool,
+    memory_frames: bool,
     delivery: Option<Delivery>,
 }
 
 impl Counters {
+    pub(super) fn for_order(order: &super::Order) -> Shared {
+        let memory_frames =
+            matches!(order.action, Action::Replay) && matches!(order.plan.epoch, 1000 | 1001);
+        Self::configured(&order.action, memory_frames)
+    }
+
+    #[cfg(test)]
     pub(super) fn new(action: &Action) -> Shared {
-        let mut job = Self::default();
+        Self::configured(action, false)
+    }
+
+    fn configured(action: &Action, memory_frames: bool) -> Shared {
+        let mut job = Self {
+            memory_frames,
+            ..Self::default()
+        };
         match action {
             Action::Replay | Action::DiagnosticReplay { .. } => job.replay_job = true,
             Action::Deliver { plan, .. } => {
@@ -385,7 +401,14 @@ pub(super) fn stream(
     let mut data = Vec::new();
     let mut line = Vec::new();
     let mut oversized = false;
-    let inspect = stderr && counters.lock().is_ok_and(|c| c.replay_job);
+    let (inspect, memory_frames) = counters.lock().map_or((false, false), |c| {
+        (stderr && c.replay_job, stderr && c.memory_frames)
+    });
+    // Only an enrolled producer can emit these records. Keep the original
+    // capture, including all delimiters, for every other stream.
+    let is_memory = |line: &[u8]| memory_frames && line.starts_with(super::rooted_memory::PREFIX);
+    let mut line_start = 0;
+    let mut memory_cr = false;
     let mut hint = ReplayHint::Unknown;
     let mut mismatch = None;
     let mut buf = [0; LINE_LIMIT];
@@ -394,7 +417,7 @@ pub(super) fn stream(
             Ok(0) => {
                 if inspect && let Ok(mut c) = counters.lock() {
                     // A partial final line must not leave an earlier hint in place.
-                    c.replay_hint = if line.is_empty() {
+                    c.replay_hint = if line.is_empty() || is_memory(&line) {
                         hint
                     } else {
                         ReplayHint::Unknown
@@ -412,13 +435,39 @@ pub(super) fn stream(
                 break;
             }
         };
-        if capture {
+        if capture && !memory_frames {
             data.extend_from_slice(&buf[..n.min(CAPTURE_LIMIT - data.len())]);
         }
         for &b in &buf[..n] {
+            if memory_cr {
+                memory_cr = false;
+                if b == b'\n' {
+                    continue;
+                }
+            }
+            if capture && memory_frames && data.len() < CAPTURE_LIMIT {
+                data.push(b);
+            }
             if matches!(b, b'\r' | b'\n') {
                 // Inspect only complete lines, even after the separate raw
                 // capture has filled. Only the hint follows the final line.
+                if is_memory(&line) {
+                    // A partial or malformed record cannot produce a point
+                    // or replace a real diagnostic. Only remove complete,
+                    // typed records from the raw bounded transport capture.
+                    if !oversized
+                        && let Ok(mut c) = counters.lock()
+                        && c.rooted_memory.push(&line)
+                    {
+                        data.truncate(line_start);
+                        memory_cr = b == b'\r';
+                    }
+                    line_start = data.len();
+                    line.clear();
+                    oversized = false;
+                    continue;
+                }
+                line_start = data.len();
                 if inspect && !line.is_empty() {
                     hint = if oversized {
                         ReplayHint::Unknown

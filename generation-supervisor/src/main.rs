@@ -598,6 +598,59 @@ enum Cmd {
         #[arg(long)]
         finish_binding: bool,
     },
+    /// Inspect the E1000 interrupted sixth attempt and proposed memory fix. Read-only.
+    InspectInterruption {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        replacement: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        replacement_sha256: String,
+    },
+    /// Apply a reviewed E1000 sixth-attempt interruption disposition offline. Remain paused.
+    ApproveInterruption {
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        /// Finish only the matching interrupted binding.
+        #[arg(long)]
+        finish_binding: bool,
+    },
+    /// Census A6 account scratch with the writer lease. Advances generation, removes nothing.
+    PlanInterruptedCache {
+        /// Already committed interruption review.
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
+    /// Retire only the reviewed superseded A6 account scratch, while stopped and paused.
+    RetireInterruptedCache {
+        /// Separate short-lived approval bound to plan-interrupted-cache output.
+        #[arg(long)]
+        approval: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
+    /// Census A6 partial JET with the writer lease. Advances generation, removes nothing.
+    PlanInterruptedOutput {
+        /// Already committed interruption review.
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
+    /// Retire only the reviewed superseded A6 partial JET, while stopped and paused.
+    RetireInterruptedOutput {
+        /// Separate short-lived approval bound to plan-interrupted-output output.
+        #[arg(long)]
+        approval: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
     /// Inspect the E1000 closed fifth-attempt execution mismatch and a proposed proof program correction. Read-only.
     InspectProofRestore {
         #[arg(long)]
@@ -1283,6 +1336,75 @@ fn main() -> Result<()> {
             finish_binding,
         } => {
             engine::approve_vote_restore(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: review,
+                    sha256,
+                },
+                finish_binding,
+            )?;
+            println!("Reviewed E1000 replacement bound. Campaign paused. Verify before resuming.");
+            Ok(())
+        }
+        Cmd::InspectInterruption {
+            config,
+            sha256,
+            replacement,
+            replacement_sha256,
+        } => {
+            use generation_supervisor::r2::Bound;
+            let db = State::open(&dir, None, false)?;
+            let observation = engine::inspect_interruption(
+                &db,
+                &Bound {
+                    path: config,
+                    sha256,
+                },
+                &Bound {
+                    path: replacement,
+                    sha256: replacement_sha256,
+                },
+            )?;
+            print(&observation)
+        }
+        Cmd::PlanInterruptedCache { review, sha256 } => print(&engine::plan_interrupted_cache(
+            &dir,
+            &generation_supervisor::r2::Bound {
+                path: review,
+                sha256,
+            },
+        )?),
+        Cmd::RetireInterruptedCache { approval, sha256 } => {
+            print(&engine::retire_interrupted_cache(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: approval,
+                    sha256,
+                },
+            )?)
+        }
+        Cmd::PlanInterruptedOutput { review, sha256 } => print(&engine::plan_interrupted_output(
+            &dir,
+            &generation_supervisor::r2::Bound {
+                path: review,
+                sha256,
+            },
+        )?),
+        Cmd::RetireInterruptedOutput { approval, sha256 } => {
+            print(&engine::retire_interrupted_output(
+                &dir,
+                &generation_supervisor::r2::Bound {
+                    path: approval,
+                    sha256,
+                },
+            )?)
+        }
+        Cmd::ApproveInterruption {
+            review,
+            sha256,
+            finish_binding,
+        } => {
+            engine::approve_interruption(
                 &dir,
                 &generation_supervisor::r2::Bound {
                     path: review,

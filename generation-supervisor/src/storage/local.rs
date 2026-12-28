@@ -192,6 +192,17 @@ impl Entry {
     pub(super) fn identity(&self) -> &Identity {
         &self.id
     }
+    pub(super) fn matches_archive(&self, id: &crate::replay::Identity) -> bool {
+        self.id.dev == id.device
+            && self.id.inode == id.inode
+            && self.size == id.length
+            && id.link_count == 1
+            && id.uid == self.uid
+            && id.gid == self.gid
+            && self.mode == id.mode & 0o777
+            && self.modified == (id.modified_seconds, id.modified_nanoseconds)
+            && self.changed == (id.changed_seconds, id.changed_nanoseconds)
+    }
     fn inspect(file: &File, path: String) -> Result<Self> {
         let m = file.metadata()?;
         ensure!(
@@ -359,15 +370,7 @@ impl Manifest {
             }
             if let Some(id) = identities.get(&item.path) {
                 ensure!(
-                    item.id.dev == id.device
-                        && item.id.inode == id.inode
-                        && item.size == id.length
-                        && id.link_count == 1
-                        && id.uid == item.uid
-                        && id.gid == item.gid
-                        && item.mode == id.mode & 0o777
-                        && item.modified == (id.modified_seconds, id.modified_nanoseconds)
-                        && item.changed == (id.changed_seconds, id.changed_nanoseconds),
+                    item.matches_archive(id),
                     "local archive differs from committed producer inode"
                 );
             }
@@ -446,7 +449,7 @@ fn walk(dir: &File, base: &str, items: &mut Vec<Entry>, freeze: bool) -> Result<
 /// Metadata only. An operator can move a root-owned recovery file into a
 /// private recovery directory without changing its owner or opening it for
 /// reading. This is never a content manifest for retirement or transfer.
-pub(super) fn recovery_metadata(dir: &File) -> Result<Manifest> {
+pub(crate) fn recovery_metadata(dir: &File) -> Result<Manifest> {
     recovery_tree(dir, unsafe { libc::geteuid() })
 }
 
@@ -510,7 +513,7 @@ pub(super) fn recovery_remainder(
     Ok(actual.0.len())
 }
 
-pub(super) fn unlink_recovery_member(dir: &File, item: &Entry) -> Result<()> {
+pub(crate) fn unlink_recovery_member(dir: &File, item: &Entry) -> Result<()> {
     ensure!(
         !item.directory && *item == recovery_member(dir, &item.path, unsafe { libc::geteuid() })?,
         "recovery member changed at unlink"
@@ -1586,7 +1589,7 @@ pub fn privileged_census(input: impl Read) -> Result<()> {
     scan_host(&target, &ids)
 }
 
-pub(super) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> {
+pub(crate) fn check_processes(target: &Path, manifest: &Manifest) -> Result<()> {
     if unsafe { libc::geteuid() } == 0 {
         let ids = manifest.0.iter().map(|e| (e.id.dev, e.id.inode)).collect();
         return scan_host(target, &ids);

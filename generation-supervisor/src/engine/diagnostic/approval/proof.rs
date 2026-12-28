@@ -11,7 +11,7 @@ use crate::engine::{
 };
 
 #[path = "proof/accounts.rs"]
-mod accounts;
+pub(in crate::engine) mod accounts;
 pub(crate) use accounts::checked_cache_journal;
 pub use accounts::{plan_proof_cache, retire_proof_cache};
 

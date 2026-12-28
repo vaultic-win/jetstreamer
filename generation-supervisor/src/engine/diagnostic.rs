@@ -11,6 +11,7 @@ pub use approval::{
     approve_vote_restore, inspect_proof_restore, inspect_rooted_restore, inspect_sbpf_restore,
     inspect_vote_restore, plan_proof_cache, retire_proof_cache,
 };
+pub(super) use approval::{cache_maintenance, quiet};
 mod capture;
 pub(crate) use capture::previous_failure;
 pub(crate) mod cleanup;
@@ -18,12 +19,12 @@ pub(super) mod follow;
 pub(super) mod idle;
 mod inputs;
 mod legacy;
-mod replacement;
+pub(super) mod replacement;
 mod request;
 pub(crate) use request::{closed_ticket_digest, ticket_digest};
 mod review;
 pub use request::{check_restore_request, plan_restore};
-mod target;
+pub(super) mod target;
 pub(super) use idle::admit_idle_restore;
 pub(crate) use inputs::comparison;
 pub use review::inspect_restore;
@@ -216,7 +217,7 @@ pub(crate) fn status_drain(
     })
 }
 
-fn receipt(c: &Connection, n: u64, kind: &str, digest: &str) -> Result<Value> {
+pub(super) fn receipt(c: &Connection, n: u64, kind: &str, digest: &str) -> Result<Value> {
     let raw: String = c.query_row(
         "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
         params![n, kind, digest],

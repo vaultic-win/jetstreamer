@@ -115,6 +115,7 @@ const INITIAL: &str = "31c34f689866ab6d6c16201836a536908d477e56d6ae945291be07690
 
 #[derive(Clone, Copy)]
 enum Upgrade {
+    Interrupted,
     Proof,
     Sbpf,
     Vote,
@@ -123,6 +124,11 @@ enum Upgrade {
 impl Upgrade {
     fn source(self) -> (u64, &'static str, &'static str) {
         match self {
+            Self::Interrupted => (
+                6,
+                crate::engine::interruption::NODE,
+                crate::engine::interruption::REVISION,
+            ),
             Self::Sbpf => (3, ROOTED, "95cf9e73f867d858f449cf39829cee60c767e999"),
             Self::Proof => (5, VOTE_NODE, "84ae5f19428f6e533f177647f421a688d102a9e1"),
             Self::Vote => (4, ROOTED_SBPF, "ad4223bd8486068f6ab60d0a9680ac6a8af58493"),
@@ -153,7 +159,15 @@ impl Upgrade {
             .get(&n)
             .context("missing E1000 replacement reader plan")?;
         allowed.replay.readers.insert(n, reader.clone());
-        if matches!(self, Self::Vote | Self::Proof) {
+        if matches!(self, Self::Interrupted) {
+            ensure!(
+                current.limits.ram_per_lane == 196 << 30
+                    && next.limits.ram_per_lane == crate::engine::interruption::NEXT_RAM,
+                "wrong interrupted replay memory policy"
+            );
+            allowed.limits.ram_per_lane = next.limits.ram_per_lane;
+        }
+        if matches!(self, Self::Vote | Self::Proof | Self::Interrupted) {
             let fresh = next
                 .replay
                 .nodes
@@ -162,7 +176,8 @@ impl Upgrade {
             ensure!(
                 ![INITIAL, ROOTED, ROOTED_SBPF, &current.replay.node.sha256]
                     .contains(&fresh.sha256.as_str())
-                    && (!matches!(self, Self::Proof) || fresh.sha256 != VOTE_NODE),
+                    && (!matches!(self, Self::Proof | Self::Interrupted)
+                        || fresh.sha256 != VOTE_NODE),
                 "previous E1000 image cannot be reused"
             );
         }
@@ -229,6 +244,15 @@ pub(in crate::engine::diagnostic) fn check_proof(
     retained: &replay::FileProof,
 ) -> Result<Value> {
     Upgrade::Proof.validate(db, current, proposed, n, attempt, retained)
+}
+
+pub(in crate::engine) fn check_interruption(
+    db: &State,
+    current: &Config,
+    proposed: &r2::Bound,
+    retained: &replay::FileProof,
+) -> Result<Value> {
+    Upgrade::Interrupted.validate(db, current, proposed, EPOCH, 6, retained)
 }
 
 fn checked_reader(

@@ -1,11 +1,92 @@
-//! The failed A5 replay remains pinned. Only the caller can authenticate a
+//! Both failed replays remain pinned. Only the caller can authenticate a
 //! review and commit progress. No storage row changes phase or ownership.
 use super::*;
+use crate::engine::{interruption, proof_dump};
 use crate::storage::local::agave::reviewed::{self as scratch, Cursor, SweepPlan};
 
-const INPUT: Uuid = Uuid::from_u128(0x39b1b666_da82_4d5a_857e_f2fb94fd26d4);
-const CACHE: Uuid = Uuid::from_u128(0x5be665a3_feda_4e11_ab7a_dc3fb7094138);
-const OUTPUT: Uuid = Uuid::from_u128(0x9896faa3_b609_48f8_8480_e1715730df80);
+struct Pins {
+    order: &'static str,
+    artifacts: [Uuid; 3],
+    versions: [u64; 3],
+    directories: [u64; 3],
+    jet_inode: u64,
+    jet_bytes: u64,
+    attempt: u64,
+    generation: u64,
+}
+
+const PROOF: Pins = Pins {
+    order: proof_dump::ORDER,
+    artifacts: [
+        Uuid::from_u128(0x39b1b666_da82_4d5a_857e_f2fb94fd26d4),
+        Uuid::from_u128(0x5be665a3_feda_4e11_ab7a_dc3fb7094138),
+        Uuid::from_u128(0x9896faa3_b609_48f8_8480_e1715730df80),
+    ],
+    versions: [10, 3, 3],
+    directories: [191_046_145, 191_046_146, 191_046_147],
+    jet_inode: 191_046_160,
+    jet_bytes: 0,
+    attempt: 5,
+    generation: 20,
+};
+
+const INTERRUPTED: Pins = Pins {
+    order: interruption::ORDER,
+    artifacts: interruption::ARTIFACTS,
+    versions: [10, 3, 3],
+    directories: [191_046_168, 191_046_169, 191_046_170],
+    jet_inode: 191_046_183,
+    jet_bytes: 2_391_808_853,
+    attempt: 6,
+    generation: 24,
+};
+
+impl Pins {
+    fn for_order(attempt: u64, generation: i64, digest: &str) -> Result<&'static Self> {
+        let pins = match attempt {
+            5 => &PROOF,
+            6 => &INTERRUPTED,
+            _ => bail!("no reviewed account cache for this attempt"),
+        };
+        pins.check(attempt, generation, digest)?;
+        Ok(pins)
+    }
+
+    fn check(&self, attempt: u64, generation: i64, digest: &str) -> Result<()> {
+        ensure!(
+            attempt == self.attempt
+                && generation == i64::try_from(self.generation)?
+                && digest.len() == 64
+                && digest == self.order
+                && self.artifacts.iter().all(|id| !id.is_nil())
+                && BTreeSet::from(self.artifacts).len() == 3
+                && self.versions.iter().all(|v| *v > 0)
+                && self
+                    .directories
+                    .iter()
+                    .all(|v| *v > 0 && *v != self.jet_inode)
+                && BTreeSet::from(self.directories).len() == 3,
+            "different E1000 replay order"
+        );
+        Ok(())
+    }
+
+    fn check_output(&self, parent: &File) -> Result<()> {
+        let output = local::open_dir(parent, &self.artifacts[2].to_string())?;
+        let jet = local::read_file(&output, "epoch-1000.jet")?.metadata()?;
+        ensure!(
+            jet.dev() == 64512
+                && jet.ino() == self.jet_inode
+                && jet.uid() == 1000
+                && jet.gid() == 1001
+                && jet.mode() & 0o7777 == 0o600
+                && jet.len() == self.jet_bytes,
+            "changed E1000 A{} output",
+            self.attempt
+        );
+        Ok(())
+    }
+}
 
 struct Claim {
     row: Artifact,
@@ -19,26 +100,26 @@ impl Claim {
         Ok(Self { row, data })
     }
 
-    fn validate(&self, store: &Store<'_>, path: &Path) -> Result<()> {
+    fn validate(&self, store: &Store<'_>, pins: &Pins, position: usize, path: &Path) -> Result<()> {
         let a = &self.row;
-        let (kind, phase, version, inode) = match a.id {
-            INPUT => (Kind::Snapshot, Retained, 10, 191_046_145),
-            CACHE => (Kind::Cache, Writing, 3, 191_046_146),
-            OUTPUT => (Kind::Archive, Writing, 3, 191_046_147),
-            _ => bail!("foreign A5 artifact"),
-        };
+        let (kind, phase) = [
+            (Kind::Snapshot, Retained),
+            (Kind::Cache, Writing),
+            (Kind::Archive, Writing),
+        ][position];
         ensure!(
-            a.epoch == 1000
-                && a.creator == "e1000-a5"
-                && a.generation == 20
-                && (a.kind, a.phase, a.version) == (kind, phase, version)
+            a.id == pins.artifacts[position]
+                && a.epoch == 1000
+                && a.creator == format!("e1000-a{}", pins.attempt)
+                && a.generation == pins.generation
+                && (a.kind, a.phase, a.version) == (kind, phase, pins.versions[position])
                 && a.lane.is_none()
                 && a.checkout.is_none()
                 && a.set.is_none()
                 && a.epoch_dir.is_some()
                 && a.consumers.len() == 1
                 && store.disk_path(a) == path,
-            "different A5 storage assignment"
+            "different E1000 storage assignment"
         );
         let (parent, name) = store.location(a)?;
         let dir = local::open_dir(&parent, &name)?;
@@ -46,19 +127,20 @@ impl Claim {
         ensure!(
             a.dir == Some(local::identity(&dir)?)
                 && m.dev() == 64512
-                && m.ino() == inode
+                && m.ino() == pins.directories[position]
                 && m.uid() == 1000
                 && m.gid() == 1001
                 && m.mode() & 0o7777 == 0o700,
-            "untrusted A5 storage directory"
+            "untrusted E1000 storage directory"
         );
-        if a.id == INPUT {
+        if kind == Kind::Snapshot {
             ensure!(
-                a.consumers.contains("replay-1000-5")
+                a.consumers
+                    .contains(&format!("replay-1000-{}", pins.attempt))
                     && a.released.len() == 1
                     && a.released.contains(&a.creator)
                     && a.manifest.0.first().map(local::Entry::identity) == a.dir.as_ref(),
-                "A5 snapshot lost its replay pin"
+                "E1000 snapshot lost its replay pin"
             );
         } else {
             ensure!(
@@ -66,7 +148,7 @@ impl Claim {
                     && a.released.is_empty()
                     && a.proofs.is_empty()
                     && a.manifest.0.is_empty(),
-                "A5 cache or output no longer owned exclusively"
+                "E1000 cache or output no longer owned exclusively"
             );
         }
         Ok(())
@@ -83,25 +165,26 @@ struct ReviewedCache<'a> {
 impl<'a> ReviewedCache<'a> {
     fn bind(store: &Store<'_>, order: &'a Order, end: i64) -> Result<Self> {
         store.fence()?;
+        let pins = Pins::for_order(order.attempt, order.generation, &order.digest()?)?;
         ensure!(
             order.node == store.node
-                && order.generation == 20
-                && store.generation >= 20
-                && order.attempt == 5
                 && order.plan.epoch == 1000
-                && order.digest()? == crate::engine::proof_dump::ORDER
+                && store.generation >= pins.generation
                 && unsafe { libc::geteuid() } == 1000
                 && unsafe { libc::getegid() } == 1001,
-            "requires the original E1000 A5 replay"
+            "requires the original E1000 replay"
         );
-        let input = Claim::capture(store, INPUT)?;
-        let work = Claim::capture(store, CACHE)?;
-        let output = Claim::capture(store, OUTPUT)?;
-        input.validate(store, &order.plan.snapshot_dir())?;
-        work.validate(store, &order.plan.cache_path())?;
-        output.validate(store, &order.plan.output_dir())?;
-        let cache =
-            Cache::from_order(order, end, output.row.dir.as_ref().context("no A5 output")?)?;
+        let input = Claim::capture(store, pins.artifacts[0])?;
+        let work = Claim::capture(store, pins.artifacts[1])?;
+        let output = Claim::capture(store, pins.artifacts[2])?;
+        input.validate(store, pins, 0, &order.plan.snapshot_dir())?;
+        work.validate(store, pins, 1, &order.plan.cache_path())?;
+        output.validate(store, pins, 2, &order.plan.output_dir())?;
+        let cache = Cache::from_order(
+            order,
+            end,
+            output.row.dir.as_ref().context("no E1000 output")?,
+        )?;
         let (parent, name) = store.location(&work.row)?;
         let bound = Self {
             cache,
@@ -110,17 +193,7 @@ impl<'a> ReviewedCache<'a> {
             name,
         };
         bound.fence(store)?;
-        let output = local::open_dir(&bound.parent, &OUTPUT.to_string())?;
-        let jet = local::read_file(&output, "epoch-1000.jet")?.metadata()?;
-        ensure!(
-            jet.dev() == 64512
-                && jet.ino() == 191_046_160
-                && jet.uid() == 1000
-                && jet.gid() == 1001
-                && jet.mode() & 0o7777 == 0o600
-                && jet.len() == 0,
-            "changed A5 output"
-        );
+        pins.check_output(&bound.parent)?;
         Ok(bound)
     }
 
@@ -130,7 +203,7 @@ impl<'a> ReviewedCache<'a> {
             state::get::<bool>(store.db, "pause")? == Some(true)
                 && !state::get::<bool>(store.db, "drain")?.unwrap_or(false)
                 && state::get::<serde_json::Value>(store.db, "controller")?.is_none(),
-            "A5 cache requires the stopped paused controller"
+            "E1000 cache requires the stopped paused controller"
         );
         let mut current = store.db.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM storage_artifacts
@@ -144,18 +217,20 @@ impl<'a> ReviewedCache<'a> {
                         params![store.node, row.id.to_string(), row.version, data],
                         |r| r.get(0)
                     )?,
-                "A5 storage claim changed"
+                "E1000 storage claim changed"
             );
             store.verify_dir(row)?;
         }
         Ok(())
     }
+}
 
+impl Cache<'_> {
     // Cache::check also accepts failures during startup. This replay loaded
     // its Bank. Its complete loader layout must survive every sweep prefix.
-    fn loaded(&self, m: &Manifest) -> Result<()> {
-        let slot = self.cache.slot;
-        let extract = format!("scratch/.snapshot-extract-{}", self.cache.archive);
+    pub(super) fn loaded(&self, m: &Manifest) -> Result<()> {
+        let slot = self.slot;
+        let extract = format!("scratch/.snapshot-extract-{}", self.archive);
         let snapshots = format!("{extract}/snapshots");
         let bank = format!("{snapshots}/{slot}");
         let links = format!("{bank}/accounts_hardlinks");
@@ -171,7 +246,7 @@ impl<'a> ReviewedCache<'a> {
             &snapshots,
             &bank,
             &links,
-            &self.cache.scope,
+            &self.scope,
         ]);
         // Only retain the small set of non-account records. The preceding
         // checks verified modes, controls, pointer target, and the entire
@@ -186,19 +261,16 @@ impl<'a> ReviewedCache<'a> {
             }
         }
         let size = |name: &str| files.get(name).copied();
-        let lock = format!(
-            "{}/locks/epoch-{}.lock",
-            self.cache.scope, self.cache.order.plan.epoch
-        );
+        let lock = format!("{}/locks/epoch-{}.lock", self.scope, self.order.plan.epoch);
         ensure!(
             dirs.is_empty()
                 && size(&lock) == Some(0)
-                && size(HASHES) == Some(self.cache.hashes.len() as u64)
+                && size(HASHES) == Some(self.hashes.len() as u64)
                 && size(&format!("{extract}/.stage_unpacked")) == Some(3)
                 && size(&format!("{extract}/.stage_meta_fixed")) == Some(3)
                 && size(&format!("{bank}/{slot}")).is_some_and(|n| n > 0)
                 && size(&format!("{links}/account_path_0")).is_some_and(|n| n > 0),
-            "missing loaded A5 Bank, staging evidence or destination"
+            "missing loaded E1000 Bank, staging evidence or destination"
         );
         // Match ensure_snapshot_meta_files' source precedence. link_or_copy
         // may have produced a different inode, but the sizes must agree.
@@ -209,11 +281,13 @@ impl<'a> ReviewedCache<'a> {
             version.is_some_and(|n| n > 0 && size(&format!("{bank}/version")) == Some(n))
                 && status
                     .is_some_and(|n| n > 0 && size(&format!("{bank}/status_cache")) == Some(n)),
-            "missing or inconsistent A5 loader metadata"
+            "missing or inconsistent E1000 loader metadata"
         );
         Ok(())
     }
+}
 
+impl ReviewedCache<'_> {
     fn census(
         &self,
         _store: &Store<'_>,
@@ -223,11 +297,11 @@ impl<'a> ReviewedCache<'a> {
         guard()?;
         ensure!(
             m.0.first().map(local::Entry::identity) == self.claims[1].row.dir.as_ref(),
-            "A5 cache changed"
+            "E1000 cache changed"
         );
         self.cache
             .check(m, Some(&local::open_dir(&self.parent, &self.name)?))?;
-        self.loaded(m)?;
+        self.cache.loaded(m)?;
         guard()?;
         let path = self.cache.order.plan.cache_path();
         // The cache fd used for reading controls is closed before the probe.
@@ -236,13 +310,17 @@ impl<'a> ReviewedCache<'a> {
             probe(&path)?;
             return guard();
         }
+        // Check the retained archive again on both sides of the sweep.
+        let order = self.cache.order;
+        Pins::for_order(order.attempt, order.generation, &order.digest()?)?
+            .check_output(&self.parent)?;
         local::check_agave_processes(&path, m, &self.cache.archive, self.cache.slot)?;
         guard()
     }
 }
 
 impl Store<'_> {
-    pub(crate) fn inspect_proof_cache(&self, order: &Order, end: i64) -> Result<SweepPlan> {
+    pub(crate) fn inspect_reviewed_cache(&self, order: &Order, end: i64) -> Result<SweepPlan> {
         let bound = ReviewedCache::bind(self, order, end)?;
         let guard = || bound.fence(self);
         let plan = scratch::inspect(
@@ -257,7 +335,7 @@ impl Store<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sweep_proof_cache(
+    pub(crate) fn sweep_reviewed_cache(
         &self,
         order: &Order,
         end: i64,
@@ -311,6 +389,65 @@ mod tests {
     use super::*;
     use crate::replay::{StorageDirs, tests::audit_fixture};
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn proof_and_interruption_require_disjoint_orders_and_artifact_pins() -> Result<()> {
+        let a5 = Pins::for_order(5, 20, proof_dump::ORDER)?;
+        assert_eq!(a5.jet_bytes, 0);
+        let fixture = Pins {
+            order: "5ad3aa66835b5e3ca3d07fbf4bf7c57efc640d999a2455a272dfac8342170060",
+            artifacts: [Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3)],
+            versions: [10, 3, 3],
+            directories: [5, 6, 7],
+            ..INTERRUPTED
+        };
+        assert_eq!(fixture.jet_inode, 191_046_183);
+        assert_eq!(fixture.jet_bytes, 2_391_808_853);
+        fixture.check(6, 24, fixture.order)?;
+        for (attempt, generation, digest) in [
+            (5, 24, proof_dump::ORDER),
+            (6, 20, fixture.order),
+            (6, 24, proof_dump::ORDER),
+            (5, 20, fixture.order),
+            (7, 24, fixture.order),
+            (4, 20, proof_dump::ORDER),
+            (6, 24, ""),
+        ] {
+            assert!(Pins::for_order(attempt, generation, digest).is_err());
+            assert!(fixture.check(attempt, generation, digest).is_err());
+        }
+        let blank = Pins {
+            artifacts: [Uuid::nil(); 3],
+            ..fixture
+        };
+        assert!(blank.check(6, 24, blank.order).is_err());
+        let missing = Pins {
+            directories: [1, 0, 3],
+            ..fixture
+        };
+        assert!(missing.check(6, 24, missing.order).is_err());
+        for bad in [
+            Pins {
+                directories: [1, 2, 2],
+                ..fixture
+            },
+            Pins {
+                directories: [1, 2, fixture.jet_inode],
+                ..fixture
+            },
+            Pins {
+                versions: [0, 3, 3],
+                ..fixture
+            },
+            Pins {
+                artifacts: [fixture.artifacts[0]; 3],
+                ..fixture
+            },
+        ] {
+            assert!(bad.check(6, 24, bad.order).is_err());
+        }
+        Ok(())
+    }
 
     fn complete_layout(cache: &Cache<'_>) -> Result<()> {
         let base = cache.order.plan.cache_path();
@@ -421,7 +558,7 @@ mod tests {
             trace_sender: None,
         };
         // Public entry points must never admit the synthetic fixture.
-        assert!(store.inspect_proof_cache(&order, now()).is_err());
+        assert!(store.inspect_reviewed_cache(&order, now()).is_err());
         let (parent, name) = store.location(&work.row)?;
         let cache = Cache::from_order(&order, now() + 60, output.row.dir.as_ref().unwrap())?;
         complete_layout(&cache)?;
@@ -440,7 +577,7 @@ mod tests {
         )?;
         assert!(
             store
-                .sweep_proof_cache(
+                .sweep_reviewed_cache(
                     &order,
                     now(),
                     &expected,

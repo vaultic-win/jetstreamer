@@ -83,7 +83,7 @@ mod remote;
 mod repository;
 pub(crate) mod scans;
 mod scratch;
-mod superseded;
+pub(crate) mod superseded;
 use local::{Checkout, Identity, Manifest};
 pub use pressure::*;
 pub use remote::{Download, Object, ObjectSpace, R2Scratch, Removal, ScratchBackend, ScratchScope};

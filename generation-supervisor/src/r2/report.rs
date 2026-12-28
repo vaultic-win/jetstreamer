@@ -704,8 +704,11 @@ fn predecessor(db: &State, e: &Epoch, old: &OwnedStatus) -> Result<Value> {
         let proof = carried(db, e, old, hash)?;
         return Ok(json!({"drain":proof.drain, "predecessor_sha256":hash}));
     }
-    let id = serde_json::from_value(last["operation_id"].clone())?;
+    let id: Uuid = serde_json::from_value(last["operation_id"].clone())?;
     let attempt = last["origin_attempt"].as_u64().context("attempt")?;
+    if id.to_string() == crate::engine::interruption::OPERATION {
+        return crate::engine::interruption::predecessor(db, e, &old.owner);
+    }
     drained(
         db,
         e.epoch,
@@ -733,6 +736,10 @@ pub(crate) fn export_predecessor(db: &State, e: &Epoch) -> Result<Value> {
     if let Some(hash) = last.get("predecessor_sha256") {
         return Ok(serde_json::to_value(carried(db, e, &old, hash)?)?);
     }
+    ensure!(
+        last["operation_id"] != crate::engine::interruption::OPERATION,
+        "interruption is local to this campaign"
+    );
     let checked = predecessor(db, e, &old)?;
     let drain: Bound = serde_json::from_value(checked["drain"].clone())?;
     let (drain, drain_sha256) = if let Some(summary) = checked.get("summary") {

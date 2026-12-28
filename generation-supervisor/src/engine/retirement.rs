@@ -1,6 +1,7 @@
 //! A failed attempt has its own artifact IDs, result and physical drain.
 //! Never infer supersession from elapsed time or a missing process.
 use super::*;
+pub(crate) mod automatic;
 use storage::Phase::{Cleared, Removed, Removing, Retained, Writing};
 
 // Give maintenance one opportunity to inspect the superseded replay before
@@ -8,6 +9,9 @@ use storage::Phase::{Cleared, Removed, Removing, Retained, Writing};
 // pins and let the new attempt compete on actual available space.
 pub(super) fn awaiting_cache_review(c: &Connection, e: &Epoch) -> Result<bool> {
     use rusqlite::OptionalExtension;
+    if automatic::waiting(c, e)? {
+        return Ok(true);
+    }
     if e.phase != Phase::Planned || !e.artifacts.is_empty() || e.attempt == 0 {
         return Ok(false);
     }
@@ -22,7 +26,8 @@ pub(super) fn awaiting_cache_review(c: &Connection, e: &Epoch) -> Result<bool> {
         return Ok(false);
     };
     let v: Value = serde_json::from_str(&raw)?;
-    Ok(!preserved_retry(c, &v)?
+    Ok(!(e.epoch >= 1000 && automatic::released_members(c, e)?)
+        && !preserved_retry(c, &v)?
         && v["reason"] == repair::RETRY
         && v["retry"].is_string()
         && get::<bool>(c, &format!("released:{}", sha(&raw)))? != Some(true)
@@ -46,6 +51,9 @@ pub(super) fn sweep_failed_bound(
         .into_iter()
         .filter(|e| e.phase == Phase::Attention && !e.held && !e.imported && e.artifacts.len() == 3)
     {
+        if automatic::waiting(&db.conn, &e)? {
+            continue;
+        }
         let key = format!("failed-replay:{}:{}", e.epoch, e.attempt);
         gate(&db.conn, &key, supersede(db, rows, e))?;
     }
@@ -89,7 +97,8 @@ fn failed(
     let attempt = v["attempt"].as_u64().context("attempt")?;
     let ids: [Uuid; 3] = serde_json::from_value(v["artifacts"].clone())?;
     let e = db.epoch(n)?;
-    if preserved_retry(c, &v)?
+    if v["reason"] == interruption::REASON
+        || preserved_retry(c, &v)?
         || v["reason"] == repair::RETRY && (v["retry"].is_null() || e.attempt > attempt)
     {
         // Older handbacks never authorized cleanup. Once the next attempt
@@ -112,6 +121,14 @@ fn failed(
         "changed supersession evidence"
     );
     let (order, receipt, digest) = terminal(db, n, attempt, &ids)?;
+    if n >= 1000
+        && matches!(order.action, Action::Replay)
+        && let Some(proof) = automatic::completed(c, &order)?
+    {
+        proof.check_order(&order, ids, receipt.observed)?;
+        // The assignment, snapshot and small Agave controls stay pinned until landing.
+        return Ok(());
+    }
     if v["reason"] == diagnostic::follow::REASON {
         // This handoff grants a fresh replay, not pre-landing deletion.
         // Leave the old inputs and output pinned until landed::superseded
@@ -415,7 +432,7 @@ pub(super) fn terminal_with_store(
     Ok((order, receipt, digest))
 }
 
-fn checked_drain(
+pub(super) fn checked_drain(
     c: &Connection,
     order: &Order,
     receipt: &ResultFile,
@@ -563,6 +580,12 @@ fn supersede(db: &State, rows: &[storage::StorageSummary], mut e: Epoch) -> Resu
         "existing supersession"
     );
     let (order, receipt, digest) = terminal(db, n, e.attempt, &ids)?;
+    if n >= 1000
+        && matches!(order.action, Action::Replay)
+        && let Some(proof) = automatic::completed(&db.conn, &order)?
+    {
+        return proof.check_order(&order, ids, receipt.observed);
+    }
     let roles = assignment(rows, n, e.attempt, ids)?;
     ensure!(
         matches!(roles[0].phase, Retained | Cleared)

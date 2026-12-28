@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 mod handback;
 pub(crate) use handback::proof::{proof_disposition, proof_incident, proof_restart};
-pub(crate) use handback::{diagnostic_source, operator_restart, spent_worker};
+pub(crate) use handback::{diagnostic_source, dispatch_scope, operator_restart, spent_worker};
 mod incident;
 mod marker;
 mod replay_site;

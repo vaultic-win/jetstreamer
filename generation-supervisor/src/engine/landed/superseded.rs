@@ -2,6 +2,7 @@
 //! unfinished outputs. A later verified replacement ends that dependency.
 //! Only the exact failed attempt's recorded UUIDs can enter this queue.
 use super::*;
+use crate::engine::interruption;
 
 pub(super) fn output_removed(c: &Connection, id: Uuid) -> Result<bool> {
     Ok(c.query_row(
@@ -114,6 +115,94 @@ fn validate_reason(
     Ok(())
 }
 
+pub(in crate::engine) fn interrupted_attempt(
+    c: &Connection,
+    order: &Order,
+    raw: &str,
+) -> Result<()> {
+    let id = interruption::OPERATION;
+    let path = order.plan.archive_path();
+    let receipt = order.dir.join("archive-batch.json");
+    ensure!(
+        order.id.to_string() == id
+            && order.plan.epoch == 1000
+            && order.attempt == 6
+            && order.generation == 24
+            && matches!(order.action, Action::Replay)
+            && order.plan.storage.is_some()
+            && order.plan.private_tail.is_none()
+            && get::<String>(c, "cleanup:1000:6")?.is_none()
+            && c.query_row::<bool,_,_>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE id=?1 AND epoch=1000
+                     AND kind='warmup' AND generation=24 AND started=?2 AND spec=?3 AND result=?4)
+                 AND NOT EXISTS(SELECT 1 FROM effects WHERE epoch=1000 AND id!=?1
+                     AND json_extract(spec,'$.attempt')=6 AND kind IN ('warmup','generate','local_checks'))
+                 AND NOT EXISTS(SELECT 1 FROM evidence WHERE epoch=1000 AND
+                   ((kind='drain' AND json_extract(data,'$.id')=?1) OR
+                    (kind='archive' AND (json_extract(data,'$.path')=?5 OR
+                       json_extract(data,'$.receipt.path')=?6))))",
+                params![id,order.issued,serde_json::to_string(order)?,raw,
+                    path.to_str().context("non-UTF8 archive path")?,
+                    receipt.to_str().context("non-UTF8 receipt path")?],
+                |r| r.get(0))?,
+        "conflicting E1000 A6 effect or terminal evidence"
+    );
+    Ok(())
+}
+
+// Validate the same retained decision for the artifact sweep and for the
+// operation journal. Resuming the latter may require archived files.
+pub(super) fn interruption_proof(
+    db: &State,
+    order: &Order,
+    raw: &str,
+) -> Result<interruption::Closed> {
+    let c = &db.conn;
+    interrupted_attempt(c, order, raw)?;
+    let closed = interruption::retained(c, order, raw)?;
+    let prior: String = c.query_row(
+        "SELECT v FROM settings WHERE k='superseded:1000:6'",
+        [],
+        |r| r.get(0),
+    )?;
+    let v: Value = serde_json::from_str(&prior)?;
+    let e = db.epoch(1000)?;
+    let landing: String = c.query_row("SELECT proof FROM landings WHERE epoch=1000", [], |r| {
+        r.get(0)
+    })?;
+    let winner = delivery::enrolled(c, 1000, &db.dir, &serde_json::from_str(&landing)?)?
+        .context("missing E1000 delivery successor")?;
+    let delivery = effect(db, winner)?;
+    ensure!(
+        order.node == db.config.node
+            && order.generation <= db.generation
+            && order.dir == db.dir.join("ops").join(interruption::OPERATION)
+            && order.plan.root == db.dir.join("attempts/1000-6")
+            && retirement::has_proof(c, 1000, "superseded", &sha(&prior), &prior)?
+            && v["epoch"] == 1000
+            && v["attempt"] == 6
+            && v["reason"] == interruption::REASON
+            && v["artifacts"] == json!(closed.artifacts)
+            && v["interruption"] == closed.drain
+            && e.phase == Phase::Landed
+            && e.attempt > 6
+            && !e.held
+            && !e.imported
+            && e.private_tail.is_none()
+            && e.artifacts.len() == 3
+            && e.artifacts.iter().all(|id| !closed.artifacts.contains(id))
+            && get::<Uuid>(c, "delivery:1000")? == Some(winner)
+            && delivery.attempt == e.attempt
+            && delivery.plan.epoch == 1000
+            && delivery.node == db.config.node
+            && matches!(delivery.action, Action::Deliver { .. })
+            && delivery.issued >= closed.observed
+            && delivery.plan.output_dir() != order.plan.output_dir(),
+        "unverified replacement for interrupted replay"
+    );
+    Ok(closed)
+}
+
 fn attempt(
     db: &State,
     storage: &Store<'_>,
@@ -155,25 +244,62 @@ fn attempt(
             )?,
         "failed replay still referenced or not superseded"
     );
-    let (order, r, drain) = retirement::terminal_with_store(db, n, attempt, &ids, storage)?;
-    ensure!(
-        matches!(order.action, Action::Replay)
-            && r.result.is_null()
-            && r.owner.matched
-            && !r.owner.remote
-            && r.owner.host == order.node
-            && r.owner.boot == order.boot
-            && r.owner.unit == order.unit()
-            && order.matches_group(&r.owner.cgroup)
-            && order.plan.private_tail == permit.tail.as_ref().map(|p| p.local.epoch)
-            && matches!(fs::symlink_metadata(order.dir.join("archive-batch.json")),
+    let (order, observed, drain, _guardian_lock) = if v["reason"] == interruption::REASON {
+        ensure!(
+            n == 1000 && attempt == 6 && permit.tail.is_none(),
+            "foreign replay interruption"
+        );
+        let order = effect(db, interruption::OPERATION.parse()?)?;
+        let result: String = c.query_row(
+            "SELECT result FROM effects WHERE id=?",
+            [interruption::OPERATION],
+            |r| r.get(0),
+        )?;
+        let closed = interruption_proof(db, &order, &result)?;
+        ensure!(
+            ids == closed.artifacts
+                && v["interruption"] == closed.drain
+                && order.plan.snapshot_dir() == storage.recorded_path(ids[0])?
+                && order.plan.cache_path() == storage.recorded_path(ids[1])?
+                && order.plan.output_dir() == storage.recorded_path(ids[2])?,
+            "changed interrupted replay assignment"
+        );
+        let lock = operations::check_interrupted_files(
+            &db.dir,
+            &order,
+            &result,
+            &closed,
+            &permit.delivery,
+        )?;
+        (order, closed.observed, closed.drain, Some(lock))
+    } else {
+        let (order, r, drain) = retirement::terminal_with_store(db, n, attempt, &ids, storage)?;
+        ensure!(
+            matches!(order.action, Action::Replay)
+                && order.id.to_string() != interruption::OPERATION
+                && r.result.is_null()
+                && r.owner.matched
+                && !r.owner.remote
+                && r.owner.host == order.node
+                && r.owner.boot == order.boot
+                && r.owner.unit == order.unit()
+                && order.matches_group(&r.owner.cgroup)
+                && order.plan.private_tail == permit.tail.as_ref().map(|p| p.local.epoch)
+                && matches!(fs::symlink_metadata(order.dir.join("archive-batch.json")),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound),
-        "not an uncommitted local replay failure"
-    );
-    // Older guardians have a null payload, newer ones bind a redacted
-    // replay_failure beside it. Never confuse either with archive success.
-    executor::checked_failure(&r, &order)?;
-    validate_reason(c, &v, &order, &r, &drain)?;
+            "not an uncommitted local replay failure"
+        );
+        // Older guardians have a null payload, newer ones bind a redacted
+        // replay_failure beside it. Never confuse either with archive success.
+        executor::checked_failure(&r, &order)?;
+        validate_reason(c, &v, &order, &r, &drain)?;
+        let lock = if n >= 1000 && retirement::automatic::completed(c, &order)?.is_some() {
+            Some(operations::check_automatic_files(db, &order, &drain)?)
+        } else {
+            None
+        };
+        (order, r.observed, drain, lock)
+    };
     let rows = storage::explain(c, &db.config.node)?;
     let roles = retirement::assignment(&rows, n, attempt, ids)?;
     ensure!(
@@ -190,7 +316,7 @@ fn attempt(
                     ))),
         "attempt has unresolved scratch custody"
     );
-    storage.retire_superseded(permit, &order, r.observed, ids, &hash, &drain)?;
+    storage.retire_superseded(permit, &order, observed, ids, &hash, &drain)?;
     // The older sweep can now stop retrying its pre-landing cache review.
     put(c, &format!("released:{hash}"), &true)
 }

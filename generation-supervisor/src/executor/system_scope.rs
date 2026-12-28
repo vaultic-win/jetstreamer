@@ -262,22 +262,29 @@ impl Order {
             "relative scope argument"
         );
         let mut cmd = Command::new("/usr/bin/sudo");
-        cmd.env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .args([
-                "-n",
-                "/usr/bin/env",
-                "-i",
-                "PATH=/usr/bin:/bin",
-                "LANG=C.UTF-8",
-                "/usr/bin/systemd-run",
-                "--expand-environment=no",
-                "--system",
-                "--scope",
-                "--quiet",
-                "--collect",
-                "--slice=system.slice",
-            ])
+        cmd.env_clear().env("PATH", "/usr/bin:/bin").args([
+            "-n",
+            "/usr/bin/env",
+            "-i",
+            "PATH=/usr/bin:/bin",
+            "LANG=C.UTF-8",
+            "/usr/bin/systemd-run",
+            "--expand-environment=no",
+            "--system",
+            "--scope",
+            "--quiet",
+        ]);
+        // --collect also unloads failed units. Keep a failed proof replay's
+        // unique unit and its OOM result available to the controller. Clean
+        // inactive scopes are still unloaded by the manager.
+        if !(self.plan.epoch >= 1000
+            && self.agave_replay()
+            && matches!(self.action, Action::Replay)
+            && self.trace_sender.is_none())
+        {
+            cmd.arg("--collect");
+        }
+        cmd.arg("--slice=system.slice")
             .args(self.scope_properties())
             .args(limits.properties(&self.cpus))
             .arg("--");
@@ -731,6 +738,10 @@ mod tests {
                 order.launch_command(&profile, Path::new("/example/supervisor"), Uuid::new_v4())?;
             let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
             let split = args.iter().position(|&s| s == "--").unwrap();
+            assert_eq!(
+                args.contains(&"--collect"),
+                !(epoch >= 1000 && matches!(order.action, Action::Replay))
+            );
             let drop = args.iter().position(|&s| s == "/usr/bin/setpriv").unwrap();
             if expected {
                 assert_eq!(

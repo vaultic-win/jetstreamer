@@ -25,8 +25,10 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+pub(crate) mod memory_guard;
 mod resources;
 mod restore;
+pub(crate) mod rooted_memory;
 mod sender;
 mod system_limits;
 mod system_scope;
@@ -280,7 +282,7 @@ pub enum Check {
 pub(crate) fn systemctl(unit: &str) -> Result<Value> {
     manager_status(unit, false)
 }
-fn manager_status(unit: &str, system: bool) -> Result<Value> {
+pub(crate) fn manager_status(unit: &str, system: bool) -> Result<Value> {
     let mut cmd = Command::new("/usr/bin/systemctl");
     if system {
         cmd.env_clear().env("PATH", "/usr/bin:/bin");
@@ -289,6 +291,7 @@ fn manager_status(unit: &str, system: bool) -> Result<Value> {
         .args([
             if system { "--system" } else { "--user" },
             "show",
+            "--all",
             "--no-pager",
             "--property=InvocationID,LoadState,ActiveState,ControlGroup,Result,Id,Job",
             "--",
@@ -1054,6 +1057,7 @@ fn snapshot(
                 .lock()
                 .map_err(|_| anyhow::anyhow!("telemetry unavailable"))?;
             s.execution = observed.trace.execution();
+            s.rooted_memory = observed.rooted_memory.snapshot();
             if let Some(x) = observed.replay.as_ref()
                 && (!x.warmup || p.phase != Phase::Generate)
             {
@@ -1175,6 +1179,8 @@ struct Failure {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     execution_mismatch: Option<telemetry::Mismatch>,
     resources: resources::FailureResources,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memory_stop: Option<memory_guard::Stop>,
     // Older guardians wrote neither field. Keep their checked projection stable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress_counts: Option<ProgressCounts>,
@@ -1219,6 +1225,14 @@ pub(crate) fn checked_failure(r: &ResultFile, order: &Order) -> Result<Value> {
             && r.exit != Some(0)
             && failure.schema == "generation-supervisor-replay-failure-v2"
             && failure.id == r.id
+            && match &failure.memory_stop {
+                Some(stop) =>
+                    r.error.as_deref() == Some(memory_guard::REASON)
+                        && failure.signal == Some(libc::SIGKILL)
+                        && r.exit.is_none()
+                        && stop.matches(r, order),
+                None => r.error.as_deref() != Some(memory_guard::REASON),
+            }
             && order.id == r.id
             && failure
                 .trace
@@ -1483,7 +1497,8 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             Ok(())
         });
     }
-    let counters = telemetry::Counters::new(&order.action);
+    let memory = memory_guard::arm(order, owner)?;
+    let counters = telemetry::Counters::for_order(order);
     let (mut child, mut listener) = trace::spawn(cmd, order, &counters)?;
     drop(image);
     let pid = child.id();
@@ -1613,6 +1628,43 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
         }
         if let Some(s) = child.try_wait()? {
             break s;
+        }
+        if let Some(path) = &memory {
+            // Read kernel counters before signalling. try_wait can reap the
+            // leader, so never signal after it has returned an exit status.
+            let measurement = memory_guard::measure(path, order, &p);
+            if !matches!(measurement, Ok(None)) {
+                let same = is_live(owner)
+                    && p.live_child(owner).unwrap_or(false)
+                    && unsafe { libc::getpgid(pid as i32) } == pid as i32;
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+                ensure!(same, "cannot establish replay process group");
+                let sent = unsafe { libc::kill(-(pid as i32), libc::SIGKILL) } == 0;
+                let until = Instant::now() + Duration::from_secs(10);
+                let status = loop {
+                    if let Some(status) = child.try_wait()? {
+                        break status;
+                    }
+                    ensure!(Instant::now() < until, "replay memory stop pending");
+                    thread::sleep(Duration::from_millis(25));
+                };
+                if !sent
+                    || std::os::unix::process::ExitStatusExt::signal(&status) != Some(libc::SIGKILL)
+                {
+                    break status;
+                }
+                stopped(rf, &p, Ok(status));
+                let stop = measurement
+                    .context("replay memory counters unavailable")?
+                    .context("missing memory stop measurement")?;
+                rf.replay_failure
+                    .as_mut()
+                    .context("missing replay failure")?["memory_stop"] = json!(stop);
+                rf.error = Some(memory_guard::REASON.into());
+                return Ok(());
+            }
         }
         // A restore probe can stop only an unreaped, identified private
         // replay. The input cursor and cache growth do not prove execution.

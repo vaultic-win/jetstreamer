@@ -6,6 +6,7 @@ mod finish;
 pub(crate) mod held;
 mod operations;
 mod superseded;
+pub(super) use superseded::interrupted_attempt;
 mod tail;
 pub(super) use operations::{prepare_agave_cache, saved_batch};
 pub use tail::explain_private_tail;

@@ -163,7 +163,7 @@ impl Grant {
 
 // Bind this epoch's qualified plan and execution limits. A fresh ownership
 // lease, lane-count adjustment or independent assignment can coexist with it.
-fn dispatch_scope(
+pub(crate) fn dispatch_scope(
     cfg: &engine::Config,
     plan: &replay::ReplayPlan,
     revision: &str,
@@ -290,6 +290,9 @@ pub(crate) fn check_retry_dispatch(
 
 fn check_pending(c: &Connection, e: &Epoch, receipt: &str, scope: &str) -> Result<()> {
     let proof = evidence(c, e.epoch, "lane_retry", receipt)?;
+    if proof.get("interruption").is_some() {
+        return engine::interruption::check_pending(c, e, receipt, scope);
+    }
     let t = lookup(c, proof["ticket"].as_str().context("missing retry ticket")?)?;
     let g: Grant = serde_json::from_value(proof["grant"].clone())?;
     let failure = evidence(c, e.epoch, "repair_failure", &t.evidence)?;

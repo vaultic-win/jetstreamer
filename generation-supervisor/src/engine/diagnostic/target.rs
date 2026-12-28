@@ -2,7 +2,7 @@
 //! production dispatch, or general storage authority comes with a ticket.
 use super::*;
 
-pub(super) fn single_epoch(cfg: &Config, release: &Release) -> Result<u64> {
+pub(in crate::engine) fn single_epoch(cfg: &Config, release: &Release) -> Result<u64> {
     let n = *cfg
         .assigned
         .first()
@@ -70,7 +70,12 @@ pub fn check_diagnostic_ticket(db: &State, pin: &r2::Bound, ticket: &str) -> Res
     Ok(cfg)
 }
 
-pub(super) fn check_inputs(db: &State, cfg: &Config, e: &Epoch, old: &Order) -> Result<()> {
+pub(in crate::engine) fn check_inputs(
+    db: &State,
+    cfg: &Config,
+    e: &Epoch,
+    old: &Order,
+) -> Result<()> {
     let n = e.epoch;
     let mut plan = cfg.plan(n)?;
     plan.root = old.plan.root.clone();

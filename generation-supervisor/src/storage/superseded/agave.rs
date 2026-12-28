@@ -3,12 +3,64 @@
 use super::*;
 use crate::executor::Action;
 use std::os::unix::fs::MetadataExt;
+pub(crate) mod automatic;
 mod reviewed;
 
 const ACCOUNTS: &str = "scratch/accounts-run";
 const RUN: &str = "scratch/accounts-run/run";
 const INDEX: &str = "scratch/accounts-index";
 const HASHES: &str = "epoch-hashes.txt";
+const INTERRUPTED_AT: i64 = 1_798_442_982;
+
+// node_job sets TMPDIR to the private cache. A killed replay can leave
+// one empty top-level tempfile directory. It is never an account target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Temporary {
+    Forbidden,
+    Interrupted,
+    Future,
+}
+
+impl Temporary {
+    fn policy(order: &Order) -> Result<Self> {
+        if order.id.to_string() == interruption::OPERATION {
+            ensure!(
+                order.digest()? == interruption::ORDER,
+                "different A6 cache owner"
+            );
+            return Ok(Self::Interrupted);
+        }
+        if order.issued > INTERRUPTED_AT
+            && order.system_scope.is_some()
+            && order.trace_sender.is_none()
+            && order.plan.private_tail.is_none()
+            && order.plan.bootstrap_handoff.is_none()
+        {
+            return Ok(Self::Future);
+        }
+        Ok(Self::Forbidden)
+    }
+
+    fn check(self, item: &local::Entry, seen: bool) -> Result<()> {
+        ensure!(
+            !seen
+                && item.directory
+                && item.mode == 0o700
+                && item.size == 0
+                && item.hash.is_empty()
+                && item.parts.is_empty()
+                && match self {
+                    Self::Forbidden => false,
+                    Self::Interrupted => item.path == ".tmpvcDGYq",
+                    Self::Future => item.path.strip_prefix(".tmp").is_some_and(
+                        |s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                    ),
+                },
+            "unexpected temporary cache member"
+        );
+        Ok(())
+    }
+}
 
 pub(super) struct Cache<'a> {
     order: &'a Order,
@@ -122,12 +174,21 @@ impl<'a> Cache<'a> {
         ));
         let mut scoped = false;
         let mut hashes = false;
+        let temporary = Temporary::policy(self.order)?;
+        let mut seen_temp = false;
         for item in m.0.iter().skip(1) {
             let path = item.path.as_str();
             ensure!(
                 item.uid == root.uid && item.gid == root.gid,
                 "untrusted Agave cache owner"
             );
+            if path.starts_with(".tmp") {
+                // Applies to every descendant as well, so a nonempty
+                // directory or another tempfile always fails closed.
+                temporary.check(item, seen_temp)?;
+                seen_temp = true;
+                continue;
+            }
             if path.starts_with("destination-") {
                 scoped = true;
                 if item.directory {
@@ -208,6 +269,10 @@ impl<'a> Cache<'a> {
         ensure!(
             !scoped || (dirs.is_empty() && lease.is_none()),
             "incomplete Agave destination"
+        );
+        ensure!(
+            temporary != Temporary::Interrupted || seen_temp,
+            "missing interrupted replay temporary directory"
         );
         // An empty cache is possible if the child never started.
         ensure!(hashes || m.0.len() == 1, "missing Agave checkpoints");

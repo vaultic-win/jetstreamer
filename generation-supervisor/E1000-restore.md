@@ -1,7 +1,8 @@
 # Recover the E1000 historical snapshot load
 
-This procedure covers a single E1000 assignment after the original diagnostic
-handoff, the v1 migration and the failed second GCS attempt. It requires the
+These procedures cover successive failures of a single E1000 assignment
+after the original diagnostic handoff and the v1 migration. Use only the
+section for the current attempt. Each stopped review requires the
 same boot, original approved config, valid release and existing campaign. The
 old ticket, operation files and diagnostic stay evidence of failure. The
 operator authorizes space recovery and a replacement image separately.
@@ -12,7 +13,10 @@ operator authorizes space recovery and a replacement image separately.
 | --- | --- |
 | Spent private diagnostic account pairs and index files | Separate offline retirement below |
 | Diagnostic Bank, status cache, empty link targets, snapshot and workspace | Cleanup after verified landing |
-| Production inputs, caches and outputs from all attempts | Superseded attempt cleanup after verified landing |
+| Disposable production accounts and indexes | Separate A5 or A6 approval, or eligible future replay cleanup below |
+| Interrupted A6 partial JET | Separate output approval after A6 cache retirement |
+| Later nonresumable partial JET | Eligible automatic cleanup after account removal |
+| Other production inputs, caches and outputs | Superseded attempt cleanup after verified landing |
 | Compact delivery evidence and shared inputs | Retain according to their own dependencies |
 
 An extracted accounts directory can have several names for each inode. Count
@@ -424,3 +428,197 @@ follower before separately authorizing resume. Check replay through the
 failed transaction and epoch boundary, then require full verification,
 authenticated readback, playback, canonical marker, status retirement,
 durable landing and physical cleanup.
+
+## Recover the sixth attempt after a missing guardian receipt
+
+This procedure applies only to generation 24 operation
+`89e76161-9118-4537-a51e-b5f8e7b025ee`. The last progress record shows
+slot 432005087 applied, input 432005093 and 6405262 transactions. The kernel
+killed producer PID 1653665 in the 196 GiB scope. PID 1 recorded `oom-kill`.
+The guardian exit is unknown. Keep the lost effect and held Attention state
+for inspection. Never create a result, drain or ticket to fill the gap.
+The partial JET cannot resume or enter delivery.
+
+### Check the stopped campaign and proposed replacement
+
+With maintenance authority, pause the sole follower, settle all effects and
+STATUS writes, stop it cleanly and prevent restart. Use the original account
+(UID 1000, GID 1001), campaign and boot. Confirm the controller registration,
+A6 processes and cgroup are gone. Exclude open tickets, live capture and
+competing readers.
+Keep the original pending replay grant, all 18 claims and the authenticated
+A6 STATUS. Check personal GCS access, zero failures and expired backoff.
+Preserve the exact [operation files and output](src/engine/interruption/incident.rs),
+including the empty `run.lock`. Check the installed process census helper.
+
+Prepare a separate config for revision
+`4684f7dd2b3e1486f1e124da8c9b31e72011ebcc`. Update the E1000 node
+and reader overrides and the ownership pin. Set `limits.ram_per_lane` to
+309237645312 bytes (288 GiB). Leave all other fields unchanged.
+Preserve every reader boundary. Change only
+`provenance_sha256` in the E1000 expectation and update its plan reference.
+Keep ordinary GCS acquisition, automatic repairs disabled and the live
+capture hold. Renew the same authority without shortening its validity.
+Allow at least Warmup plus LocalChecks plus 14900 seconds at approval.
+
+Run these read-only checks in order. Stop on any refusal. Require one
+qualified assignment, no preview and `retry_authorized=false` in the
+complete observation. Use a fresh private file for each inspection.
+
+```sh
+"$GS" --state "$STATE" check-inputs --template "$NEXT_CONFIG" --epoch 1000
+"$GS" --state "$STATE" check --config "$A6_CONFIG" --sha256 "$A6_CONFIG_SHA"
+"$GS" --state "$STATE" check --config "$NEXT_CONFIG" --sha256 "$NEXT_SHA"
+(umask 077 && set -C && "$GS" --state "$STATE" inspect-interruption \
+  --config "$A6_CONFIG" --sha256 "$A6_CONFIG_SHA" \
+  --replacement "$NEXT_CONFIG" --replacement-sha256 "$NEXT_SHA" > "$OBSERVATION")
+```
+
+### Approve one fresh A7 attempt
+
+Use the [typed review and exact hashes](src/engine/interruption/decision.rs).
+Each file pin has `path` and `sha256`. Use canonical absolute paths, single
+links, no group or other write access, lowercase digests and documents at
+most 16 MiB. Independently authenticate each approval digest. Each review
+or removal approval needs Unix seconds `issued_at` and `valid_until`, with
+at most one hour of validity.
+
+* For `kernel_and_pid1`, pin a `generation-supervisor-a6-kernel-review-v1`
+  record. Match `boot`, `operation`, `invocation`, `victim`, `memory_max_bytes`,
+  `kernel_oom_unix_ms`, `pid1_result` and `pid1_failed_unix_ms` to
+  `check_cause`. Set `guardian_exit_known=false`. Verify the underlying
+  kernel and PID 1 records independently and include their `journal` pin.
+* For `qualification`, pin a `generation-supervisor-a7-qualification-v1`
+  record with the observation's exact `replacement`, `epoch=1000`,
+  `runtime_revision` above and the original `snapshot_sha256`,
+  `snapshot_slot=431981560`, `snapshot_bytes=108260267354` and string
+  `snapshot_generation` of `1783867713260395`. Require `flush_slots=1024`,
+  `clean_slots=4096`, `test_count` at least 449, `maintenance_tests=5`,
+  `memory_tests=3`, `exit=0`, `production=false` and true values for
+  `tests_passed`, `heap_stats`, `rooted_runtime_verified` and `physically_drained`.
+  Pin the build JSON as `transcript` (448 unit tests and one archive test)
+  and the 516-byte `a7-reader-in.json` recipe separately as `provenance`.
+  Set `replacement.provenance_sha256` to the digest printed by
+  `tip-provenance`. The transcript also pins the output file including
+  its final newline. Check these three values separately.
+
+  | Value | SHA-256 |
+  | --- | --- |
+  | `provenance.sha256` for `a7-reader-in.json` | `3fbc8ffdd15c1604b4d3e8a0f4c47d04f4b19bd8279f1844f25913d500863515` |
+  | `replacement.provenance_sha256` for the encoded provenance | `25d481549ad4bad90d2825067a95a0d98a8a4b94c90cefc1d50a526476f04328` |
+  | `logs["a7-reader-out"]` for the one-line file | `714ad9cd0c49c03a3d71fa4045823a94882bc39aca7737a9408e5eefab163180` |
+
+* Set `schema` to `generation-supervisor-e1000-interruption-review-v1`.
+  Include both pins above, the `original` and `replacement` config pins,
+  full `observation`, validity window, `one_time_handback=true` and
+  `retain_all_artifacts=true`.
+
+```sh
+"$GS" --state "$STATE" approve-interruption --review "$REVIEW" --sha256 "$REVIEW_SHA"
+```
+
+Verify `interruption_reviewed` followed by `restore_binding_complete`.
+The campaign stays paused in Reconcile. The decision preserves the original
+failure and permits one disjoint A7 acquisition. If a writer advanced the
+generation before commit, inspect again and get a fresh review. After
+commit, use the same command with `--finish-binding` only for that exact
+pending binding. Never repeat the decision.
+
+### Retire A6 account files before the partial JET
+
+Keep the follower stopped and A7 unallocated. Place each plan in a fresh
+private file. Both planning commands take the writer lease, advance the
+generation and record an event without deleting files. Allow Warmup plus
+3725 seconds of remaining ownership before each initial plan and removal.
+Keep other writers out until the corresponding retirement finishes.
+
+```sh
+(umask 077 && set -C && "$GS" --state "$STATE" plan-interrupted-cache \
+  --review "$REVIEW" --sha256 "$REVIEW_SHA" > "$CACHE_PLAN")
+```
+
+Check every inode, alias, mount and reader. Limit the plan to A6 account
+files in `scratch/accounts-run`, `run` and `snapshot/431981560` beneath it,
+plus numeric indexes and `accounts_index_restart` in `scratch/accounts-index`.
+Preserve all directories including the empty `.tmpvcDGYq`, Bank, loader
+records, snapshot and output. Use schema
+`generation-supervisor-interrupted-cache-approval-v1`, the entire `plan`,
+validity window, `remove_only_disposable_accounts_and_indexes=true` and
+`retain_snapshot_bank_output_and_evidence=true`.
+
+```sh
+"$GS" --state "$STATE" retire-interrupted-cache \
+  --approval "$CACHE_APPROVAL" --sha256 "$CACHE_APPROVAL_SHA"
+```
+
+Require `interrupted_accounts_removed`, zero remaining target names and
+unchanged retained files. Check actual free blocks. Only then plan the JET
+removal using the original interruption review.
+
+```sh
+(umask 077 && set -C && "$GS" --state "$STATE" plan-interrupted-output \
+  --review "$REVIEW" --sha256 "$REVIEW_SHA" > "$OUTPUT_PLAN")
+```
+
+Check `epoch-1000.jet`, inode 191046183, length 2391808853 and allocation
+2391814144 bytes. The earlier STATUS reports 2203045649 bytes. Keep it
+intact. Verify `genesis.bin` and all three compact indexes. Use schema
+`generation-supervisor-interrupted-output-approval-v1`, the complete
+`plan`, validity window and true values for `no_safe_resume`,
+`remove_only_interrupted_partial_jet` and
+`retain_genesis_directories_snapshot_cache_and_evidence`.
+
+```sh
+"$GS" --state "$STATE" retire-interrupted-output \
+  --approval "$OUTPUT_APPROVAL" --sha256 "$OUTPUT_APPROVAL_SHA"
+```
+
+Require `interrupted_output_removed`, `verified_absent=true`,
+`directory_synced=true` and the exact remaining tree. Neither removal
+releases an artifact claim, retires STATUS or starts replay.
+
+If either removal stops, keep the controller down. Check the cursor in
+`interrupted-cache:1000:6` or intent in `interrupted-output:1000:6` against
+the events. Replan only the unfinished step under valid ownership and
+obtain a new approval. Recovery verifies the surviving account files in
+removal order. Only a matching prior output intent can explain a missing
+JET after unlink. Never edit the journals or remove files manually.
+
+Measure available blocks again as the service user. Require the full
+2480397439527-byte cold start budget above, plus concurrent growth and
+any higher forecast. Check the 288 GiB lane plus host reserve, CPU, IO,
+watchdog, GCS and remaining lease. Verify one paused follower on the same
+campaign before separately authorizing resume. Check the conditional
+A6 to A7 STATUS transition, full replay, authenticated readback, public
+playback, marker, STATUS retirement, landing and physical cleanup.
+
+### Later failures and memory diagnostics
+
+[Automatic cleanup](src/engine/retirement/automatic.rs) requires a local,
+managed, system-scoped modern replay enrolled as `nonresumable_replay`.
+For this E1000 campaign it starts at A7 and generation 25. It excludes
+diagnostics, imports, audits, bootstrap handoffs, trace senders, private
+tails and delivery. Require an applied slot in Generate before the epoch's
+last slot, a nonempty partial JET and physical drain of all three processes
+and their cgroup. A closed guardian must confirm a nonzero engine exit,
+memory safety stop or memory-limit failure with an OOM kill. Without a
+receipt, the controller must capture PID 1's `oom-kill` for the exact
+invocation while the failed unit is still loaded. That lane stays held.
+
+The running, unpaused controller rechecks exclusive ownership, intake,
+publication, the original claims and reader absence. It records
+`failed_replay_cleanup_queued`, `failed_replay_removing` and
+`failed_replay_cleaned`. Check `discard-replay:<epoch>:<attempt>` and
+`gate:replay_cleanup:<epoch>` on refusal. The sweep removes disposable
+accounts and indexes first, then only the partial JET. It grants no retry
+or space credit. Measure actual free space after completion.
+
+For E1000 and E1001 inspect local `replay_memory` events by operation,
+invocation and child. Compare cgroup counters with `ROOTED_MEMORY_V1`
+samples around root, flush, clean and shrink. The rolling history holds
+16 points. Check `missing` for gaps. Producer samples are diagnostic only.
+The [guardian](src/executor/memory_guard.rs) checks `memory.max` and stops
+the replay group when `anon + shmem + kernel` reaches the limit minus
+8 GiB (280 GiB for A7). Ordinary file cache alone cannot trigger this
+threshold. Confirm a guardian stop with `memory_stop`, matching child,
+SIGKILL and zero cgroup OOM kills. Missing counters cannot prove that stop.

@@ -54,9 +54,17 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
         // terminal cursor before compacting them in this landing transaction.
         crate::engine::diagnostic::checked_cache_journal(c)?;
         keys.push("proof-cache:1000:5".into());
+        crate::engine::interruption::accounts::checked_cache_journal(c)?;
+        keys.push("interrupted-cache:1000:6".into());
+        crate::engine::interruption::output::removed(c)?;
+        keys.push(crate::engine::interruption::output::KEY.into());
+        keys.push(crate::engine::interruption::KEY.into());
     }
     if n == 256 {
         keys.push("transport:256".into());
+    }
+    if n >= 1000 {
+        crate::engine::retirement::automatic::compact(c, n, &mut keys)?;
     }
     attempts(c, n, &mut keys)?;
     let mut effects = c.prepare("SELECT id, result IS NULL FROM effects WHERE epoch=?")?;

@@ -160,8 +160,8 @@ impl Catalog {
         let mut this = Self::default();
         let c = db.conn.unchecked_transaction()?;
         {
-            let mut stmt=c.prepare("SELECT id,epoch,kind,json_extract(spec,'$.attempt'),json_extract(spec,'$.plan.root'),result is null,coalesce(json_extract(result,'$.lost'),0) FROM effects")?;
-            let mut rows = stmt.query([])?;
+            let mut stmt=c.prepare("SELECT id,epoch,kind,json_extract(spec,'$.attempt'),json_extract(spec,'$.plan.root'),result is null,coalesce(json_extract(result,'$.lost'),0) OR coalesce(json_extract(result,'$.error')=?1 AND json_type(result,'$.observed')='integer',0) FROM effects")?;
+            let mut rows = stmt.query([crate::engine::LOST_JOB])?;
             while let Some(r) = rows.next()? {
                 let id: String = r.get(0)?;
                 let n: u64 = r.get(1)?;
@@ -620,6 +620,46 @@ mod tests {
         assert!(!latest(&db.conn)?.unwrap().complete);
         Ok(())
     }
+    #[test]
+    fn a_lost_guardian_is_interrupted_even_without_a_lost_flag() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let db = State::open(
+            &t.path().join("state"),
+            Some(Campaign::new(
+                "test".into(),
+                274,
+                275,
+                t.path().join("root"),
+            )?),
+            true,
+        )?;
+        for (id, result) in [
+            (
+                "lost",
+                Some(serde_json::json!({"error":crate::engine::LOST_JOB,"observed":123})),
+            ),
+            (
+                "other",
+                Some(serde_json::json!({"error":"bad input","observed":123})),
+            ),
+            ("busy", None),
+        ] {
+            db.conn.execute(
+                "INSERT INTO effects VALUES (?,274,1,1,'warmup','{}',?)",
+                rusqlite::params![id, result.map(|r| r.to_string())],
+            )?;
+        }
+        let current = Catalog::read(&db)?;
+        for (id, expected) in [
+            ("lost", "interrupted"),
+            ("other", "drained"),
+            ("busy", "active"),
+        ] {
+            assert_eq!(current.rows[&db.dir.join("ops").join(id)].status, expected);
+        }
+        Ok(())
+    }
+
     #[test]
     fn counts_all_runs_orphans_and_private_hidden_allocations_across_restarts() -> Result<()> {
         let t = tempfile::tempdir()?;

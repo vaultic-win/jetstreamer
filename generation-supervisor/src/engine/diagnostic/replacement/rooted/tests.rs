@@ -299,3 +299,66 @@ fn proof_correction_requires_the_retained_vote_runtime() -> Result<()> {
     assert!(Upgrade::Vote.reader(&old, &next, EPOCH, 4).is_err());
     Ok(())
 }
+
+#[test]
+fn interrupted_replay_requires_the_exact_proof_runtime_and_memory_change() -> Result<()> {
+    let base = json!({"path":"/old","sha256":sha("old")});
+    let old: Config = serde_json::from_value(json!({
+        "destination":{"account":"1".repeat(32),"bucket":r2::BUCKET,"public_origin":r2::PUBLIC_ORIGIN},
+        "assigned":[1000],"rules":base,"ownership":base,"uploader":base,
+        "replay":{"node":base,"reader":base,"threads":2,"root":"/root","genesis":"/genesis",
+            "nodes":{"1000":{"path":"/a6","sha256":crate::engine::interruption::NODE}},
+            "readers":{"1000":base},"manifests":{}}
+    }))?;
+    let mut next = old.clone();
+    for (map, key) in [
+        (&mut next.replay.nodes, "proof-runtime"),
+        (&mut next.replay.readers, "proof-reader"),
+    ] {
+        map.insert(
+            EPOCH,
+            replay::Bound {
+                path: format!("/{key}").into(),
+                sha256: sha(key),
+            },
+        );
+    }
+    let check = |from: &Config, to: &Config| {
+        scoped(&Upgrade::Interrupted.reader(from, to, EPOCH, 6)?, to, EPOCH)
+    };
+    assert!(check(&old, &next).is_err());
+    next.limits.ram_per_lane = crate::engine::interruption::NEXT_RAM;
+    check(&old, &next)?;
+    for edit in [
+        |c: &mut Config| c.limits.ram_per_lane += 1,
+        |c: &mut Config| c.limits.cpu_per_lane += 1,
+        |c: &mut Config| c.limits.floor -= 1,
+        |c: &mut Config| c.limits.ram_floor += 1,
+        |c: &mut Config| c.repairs.enabled = true,
+    ] {
+        let mut changed = next.clone();
+        edit(&mut changed);
+        assert!(check(&old, &changed).is_err());
+    }
+    for (epoch, attempt) in [(999, 6), (1001, 6), (1000, 5), (1000, 7)] {
+        assert!(
+            Upgrade::Interrupted
+                .reader(&old, &next, epoch, attempt)
+                .is_err()
+        );
+    }
+    for hash in [
+        INITIAL,
+        ROOTED,
+        ROOTED_SBPF,
+        VOTE_NODE,
+        &old.replay.node.sha256,
+    ] {
+        let mut changed = next.clone();
+        changed.replay.nodes.get_mut(&EPOCH).unwrap().sha256 = hash.into();
+        assert!(check(&old, &changed).is_err());
+        assert!(check(&changed, &next).is_err());
+    }
+    assert!(Upgrade::Vote.reader(&old, &next, EPOCH, 4).is_err());
+    Ok(())
+}

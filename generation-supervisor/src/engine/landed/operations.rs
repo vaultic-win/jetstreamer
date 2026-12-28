@@ -4,6 +4,7 @@ mod delivery;
 mod interrupted;
 mod unentered;
 use super::*;
+use crate::engine::interruption;
 use crate::storage::local::{self, Manifest};
 use std::io::Read;
 pub(super) use unentered::recover_deliveries;
@@ -13,6 +14,7 @@ type Census<'a> = dyn Fn(&Path, &Manifest, bool) -> Result<()> + 'a;
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Guardian(&'a Order, &'a str),
+    Interrupted(&'a Order, &'a str),
     Unentered(&'a Order),
     EmptyAttempt,
     ReviewedMismatch(&'static mismatch::Pins),
@@ -71,6 +73,7 @@ impl Archive {
     fn layout(m: &Manifest, target: Target<'_>) -> Result<()> {
         let order = match target {
             Target::Guardian(order, _) => Some(order),
+            Target::Interrupted(_, _) => return Self::interruption_layout(m),
             Target::Unentered(_) => return unentered::layout(m),
             Target::EmptyAttempt => None,
             Target::ReviewedMismatch(pin) => return pin.layout(m),
@@ -132,6 +135,84 @@ impl Archive {
             .get(name)
             .map(String::as_str)
             .with_context(|| format!("missing {name}"))
+    }
+
+    // A6 entered its guardian. It is neither an unentered dispatch nor a
+    // terminal operation. No temporary, result or drain file is admissible.
+    fn interruption_layout(m: &Manifest) -> Result<()> {
+        let (root, entries) = m.0.split_first().context("missing interrupted guardian")?;
+        let mut required = BTreeSet::from([
+            "order.json",
+            "owner.json",
+            "progress.json",
+            "spawn.json",
+            "run.lock",
+        ]);
+        ensure!(
+            root.path.is_empty()
+                && root.directory
+                && root.mode == 0o700
+                && entries.iter().all(|entry| {
+                    !entry.directory
+                        && entry.mode == 0o600
+                        && required.remove(entry.path.as_str())
+                        && if entry.path == "run.lock" {
+                            entry.size == 0
+                        } else {
+                            (1..=32 << 20).contains(&entry.size)
+                        }
+                })
+                && required.is_empty(),
+            "unexpected interrupted guardian contents"
+        );
+        Ok(())
+    }
+
+    fn interruption_files(&self, order: &Order, closed: &interruption::Closed) -> Result<()> {
+        Self::interruption_layout(&self.manifest)?;
+        ensure!(
+            order.id.to_string() == interruption::OPERATION
+                && self.path == order.dir
+                && self.files.len() == 5
+                && self.document("order.json")? == serde_json::to_string(order)?
+                && self.document("run.lock")?.is_empty()
+                && order.digest()? == closed.order_sha256
+                && sha(self.document("owner.json")?) == closed.owner_sha256
+                && sha(self.document("progress.json")?) == closed.progress_sha256
+                && sha(self.document("spawn.json")?) == closed.spawn_sha256,
+            "changed interrupted guardian evidence"
+        );
+        Ok(())
+    }
+
+    // completed() authenticates the unique queued event against the durable
+    // disposal journal. Check the same file pins before retiring storage and
+    // again against the archived bytes when resuming guardian retirement.
+    fn automatic_files(&self, c: &Connection, order: &Order, drain: &str) -> Result<()> {
+        let event: String = c.query_row(
+            "SELECT data FROM events WHERE epoch=? AND kind='failed_replay_cleanup_queued'
+             AND json_extract(data,'$.operation')=?",
+            params![order.plan.epoch, order.id.to_string()],
+            |row| row.get(0),
+        )?;
+        let pins: Value = serde_json::from_str(&event)?;
+        ensure!(
+            self.path == order.dir
+                && self.document("order.json")? == serde_json::to_string(order)?
+                && self.document("run.lock")?.is_empty()
+                && pins["closure"] == json!({"guardian":drain})
+                && sha(self.document("drain.json")?) == drain
+                && !self.files.contains_key("scope-fault")
+                && !self.files.contains_key("archive-batch.json"),
+            "changed failed Agave operation"
+        );
+        for key in ["order", "owner", "progress", "spawn", "result"] {
+            ensure!(
+                pins[key] == sha(self.document(&format!("{key}.json"))?),
+                "changed failed Agave {key} receipt"
+            );
+        }
+        Ok(())
     }
 
     fn verify(&self, c: &Connection, order: &Order, raw: &str, fresh: bool) -> Result<()> {
@@ -216,6 +297,14 @@ impl Archive {
         if matches!(order.action, Action::Deliver { .. }) {
             delivery::verify(self, c, order, &r, fresh)?;
         }
+        if n >= 1000
+            && matches!(order.action, Action::Replay)
+            && !r.safe
+            && let Some(proof) = retirement::automatic::completed(c, order)?
+        {
+            self.automatic_files(c, order, &digest)?;
+            Store::check_retired_automatic(c, order, r.observed, &digest, &proof)?;
+        }
         if matches!(order.action, Action::Replay)
             && r.safe
             && r.exit == Some(0)
@@ -278,6 +367,70 @@ impl Archive {
         );
         Ok(())
     }
+}
+
+fn locked_guardian(ops: &File, order: &Order, target: Target<'_>) -> Result<(File, Archive)> {
+    let name = order.id.to_string();
+    let open = || local::read_file(&local::open_dir(ops, &name)?, "run.lock");
+    let lock = open()?;
+    FileExt::try_lock_exclusive(&lock).context("guardian still owns operation")?;
+    let archive = Archive::capture(ops, &order.dir, &name, target)?;
+    let held = lock.metadata()?;
+    let current = open()?.metadata()?;
+    ensure!(
+        (held.dev(), held.ino()) == (current.dev(), current.ino()),
+        "guardian lock replaced"
+    );
+    Ok((lock, archive))
+}
+
+pub(super) fn check_automatic_files(db: &State, order: &Order, drain: &str) -> Result<File> {
+    let raw: String = db.conn.query_row(
+        "SELECT result FROM effects WHERE id=? AND epoch=? AND kind='warmup'",
+        params![order.id.to_string(), order.plan.epoch],
+        |row| row.get(0),
+    )?;
+    let ops = local::open_dir(&local::private_root(&db.dir)?, "ops")?;
+    let (lock, archive) = locked_guardian(&ops, order, Target::Guardian(order, &raw))?;
+    ensure!(
+        archive.document("result.json")? == raw,
+        "changed failure result"
+    );
+    archive.automatic_files(&db.conn, order, drain)?;
+    Ok(lock)
+}
+
+// Storage retirement precedes journal retirement. The original operation
+// must therefore still be complete here, even when resuming a storage unlink.
+pub(super) fn check_interrupted_files(
+    state_dir: &Path,
+    order: &Order,
+    raw: &str,
+    closed: &interruption::Closed,
+    proof: &Value,
+) -> Result<File> {
+    let receipt: r2::Bound = serde_json::from_value(proof["receipt"].clone())?;
+    let pins = reader_files(proof, 1000)?;
+    ensure!(
+        !pins
+            .iter()
+            .chain([&receipt])
+            .any(|pin| pin.path.starts_with(&order.dir) || pin.path.starts_with(&order.plan.root)),
+        "interrupted replay cited by reader"
+    );
+    let base = local::private_root(state_dir)?;
+    let ops = local::open_dir(&base, "ops")?;
+    let attempt = local::open_dir(&base, "attempts")?;
+    local::portable_snapshot(&attempt, "1000-6", |m| {
+        Archive::layout(m, Target::EmptyAttempt)
+    })?;
+    ensure!(
+        order.id.to_string() == interruption::OPERATION,
+        "wrong interrupted guardian"
+    );
+    let (lock, archive) = locked_guardian(&ops, order, Target::Interrupted(order, raw))?;
+    archive.interruption_files(order, closed)?;
+    Ok(lock)
 }
 
 /// A delivery can already own the output. Select the producing operation
@@ -452,6 +605,18 @@ impl Cleanup<'_> {
         );
         match target {
             Target::Unentered(order) => unentered::verify(&archive, order, prior.is_none())?,
+            Target::Interrupted(order, raw) => {
+                ensure!(
+                    self.n == 1000
+                        && parent == "ops"
+                        && name == interruption::OPERATION
+                        && key == format!("operation_retired:{name}"),
+                    "wrong interruption retirement"
+                );
+                let closed = superseded::interruption_proof(db, order, raw)?;
+                Store::check_retired_interruption(&db.conn, &db.config.node, &closed)?;
+                archive.interruption_files(order, &closed)?;
+            }
             Target::Guardian(order, raw) => {
                 archive.verify(&db.conn, order, raw, prior.is_none())?;
                 interrupted::verify(&db.conn, self.n, &archive)?;
@@ -505,7 +670,9 @@ impl Cleanup<'_> {
             pending.is_some(),
             |absent| {
                 (self.census)(&path, &archive.manifest, absent)?;
-                if let Target::Guardian(order, _) | Target::Unentered(order) = target
+                if let Target::Guardian(order, _)
+                | Target::Interrupted(order, _)
+                | Target::Unentered(order) = target
                     && !absent
                 {
                     let op = local::open_dir(&dir, name)?;
@@ -656,12 +823,17 @@ impl Cleanup<'_> {
                     && (current == Some(order.id) || !receipt.path.starts_with(&order.dir)),
                 "guardian files cited by reader"
             );
-            self.remove(
-                "ops",
-                &id,
-                format!("operation_retired:{id}"),
-                Target::Guardian(&order, &raw),
-            )?;
+            let target = if id == interruption::OPERATION {
+                ensure!(
+                    !receipt.path.starts_with(&order.plan.root)
+                        && !pins.iter().any(|p| p.path.starts_with(&order.plan.root)),
+                    "interrupted attempt cited by reader"
+                );
+                Target::Interrupted(&order, &raw)
+            } else {
+                Target::Guardian(&order, &raw)
+            };
+            self.remove("ops", &id, format!("operation_retired:{id}"), target)?;
         }
         // Require the successful guardian's original or journalled evidence
         // before considering an earlier dispatch of the same delivery.
@@ -727,6 +899,7 @@ pub(in crate::engine) fn saved_batch(c: &Connection, a: &replay::Archive) -> Res
 #[cfg(test)]
 mod tests {
     mod interrupted_tests;
+    mod reviewed_interruption;
     mod unentered_tests;
     use super::*;
     use std::cell::Cell;
@@ -901,6 +1074,88 @@ mod tests {
         epoch.phase = Phase::Landed;
         db.save(&mut epoch, "test")?;
         Ok((tmp, db, o, proof))
+    }
+
+    #[test]
+    fn automatic_reclamation_requires_the_same_closed_guardian_until_archived() -> Result<()> {
+        let (root, plan, _, _) = replay::tests::audit_fixture()?;
+        let n = plan.epoch;
+        let db = State::open(
+            &root.path().join("state"),
+            Some(Campaign::new(node()?, n, n, root.path().join("data"))?),
+            true,
+        )?;
+        let id = Uuid::new_v4();
+        let (order, mut result) = make_operation(&db, id, plan, Action::Replay)?;
+        result.exit = Some(1);
+        result.safe = false;
+        result.error =
+            Some("Warm up failed: Warm up engine returned Some(1), outputs retained".into());
+        let raw = serde_json::to_string(&result)?;
+        let owner = serde_json::to_string(&result.owner)?;
+        let spec = serde_json::to_string(&order)?;
+        let digest = sha("drain");
+        db.conn.execute(
+            "INSERT INTO effects VALUES(?,?,?,?,?,?,?)",
+            params![
+                id.to_string(),
+                n,
+                order.generation,
+                order.issued,
+                "warmup",
+                spec,
+                raw
+            ],
+        )?;
+        let mut pins = json!({"operation":id, "closure":{"guardian":digest}});
+        for (field, text) in [
+            ("order", spec.as_str()),
+            ("result", raw.as_str()),
+            ("owner", owner.as_str()),
+            ("progress", "progress"),
+            ("spawn", "spawn"),
+            ("drain", "drain"),
+        ] {
+            publish(&order.dir.join(format!("{field}.json")), text.as_bytes())?;
+            pins[field] = json!(sha(text));
+        }
+        publish(&order.dir.join("run.lock"), b"")?;
+        event(&db.conn, Some(n), "failed_replay_cleanup_queued", &pins)?;
+        let check = || check_automatic_files(&db, &order, &digest);
+        let held = check()?;
+        assert!(check().is_err());
+        drop(held);
+        let ops = local::open_dir(&local::private_root(&db.dir)?, "ops")?;
+        let saved = Archive::capture(
+            &ops,
+            &order.dir,
+            &id.to_string(),
+            Target::Guardian(&order, &raw),
+        )?;
+        let bytes = serde_json::to_vec(&saved)?;
+        saved.automatic_files(&db.conn, &order, &digest)?;
+        for name in saved.files.keys() {
+            let path = order.dir.join(name);
+            let held = order.dir.parent().unwrap().join(name);
+            fs::rename(&path, &held)?;
+            assert!(check().is_err(), "{name}");
+            fs::rename(held, path)?;
+            let mut changed: Archive = serde_json::from_slice(&bytes)?;
+            changed.files.get_mut(name).unwrap().push('!');
+            assert!(
+                changed.automatic_files(&db.conn, &order, &digest).is_err(),
+                "{name}"
+            );
+        }
+        drop(check()?);
+        pins["closure"] = json!({"scope_oom":{"invocation":"lost","unit":order.unit()}});
+        db.conn.execute(
+            "UPDATE events SET data=? WHERE kind='failed_replay_cleanup_queued'",
+            [pins.to_string()],
+        )?;
+        assert!(check().is_err());
+        assert!(saved.automatic_files(&db.conn, &order, &digest).is_err());
+        Ok(())
     }
 
     #[test]

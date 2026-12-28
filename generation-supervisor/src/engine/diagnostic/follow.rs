@@ -77,6 +77,16 @@ pub(in crate::engine) fn settled_with_binding(
     db: &State,
     pending: Option<&r2::Bound>,
 ) -> Result<()> {
+    settled_for(db, pending, None)
+}
+
+// An interrupted replay still owns the grant that admitted it. A separate
+// stopped review may replace just that grant, with every other owner absent.
+pub(in crate::engine) fn settled_for(
+    db: &State,
+    pending: Option<&r2::Bound>,
+    retry: Option<&str>,
+) -> Result<()> {
     let c = &db.conn;
     ensure!(
         db.config.first == N
@@ -115,7 +125,7 @@ pub(in crate::engine) fn settled_with_binding(
                 && e.operation.is_none()
                 && !status_pending(c, e.epoch)?
                 && !handoff::reserved(db, e.epoch)?
-                && repair::pending_retry(c, e.epoch)?.is_none(),
+                && repair::pending_retry(c, e.epoch)?.as_deref() == retry.filter(|_| e.epoch == N),
             "unsettled epoch {}",
             e.epoch
         );
