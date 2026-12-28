@@ -2509,6 +2509,10 @@ fn poll(db: &State) -> Result<Poll> {
     Ok(state)
 }
 
+const LOST_JOB: &str =
+    "Interrupted job without a trusted terminal receipt. Inspect the attempt before retry.";
+const REVALIDATE_SEAL: &str = "Revalidate original sealed output";
+
 fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
     let mut dirty = false;
     let order = effect(db, id)?;
@@ -2694,7 +2698,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
             dirty = true;
         }
         Check::Lost => {
-            let msg = "Interrupted job without a trusted terminal receipt. Inspect the attempt before retry.";
+            let msg = LOST_JOB;
             let before_entry = !order.dir.join("owner.json").try_exists()?;
             let no_owned_status = e
                 .status
@@ -2729,7 +2733,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                         "Interrupted before external writes. Revalidate before retry.",
                     )?;
                     if matches!(order.action, Action::Deliver { .. }) {
-                        e.transition(Phase::LocalChecks, "Revalidate original sealed output")?;
+                        e.transition(Phase::LocalChecks, REVALIDATE_SEAL)?;
                     } else if matches!(order.action, Action::Replay) {
                         e.transition(Phase::Acquire, "Recheck installed snapshot and prior drain")?;
                         e.transition(Phase::Warmup, "Recover original replay reservation")?;

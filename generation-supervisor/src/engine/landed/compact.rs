@@ -189,22 +189,45 @@ fn absent(path: &Path) -> Result<()> {
 }
 
 pub(in crate::engine) fn retired(db: &State, n: u64) -> Result<()> {
+    check_retirement(db, n, None)
+}
+
+// Older versions could issue local_cleanup_complete with a pre-entry
+// delivery directory outstanding. All unrelated work must already be gone.
+pub(super) fn check_retirement(db: &State, n: u64, successor: Option<Uuid>) -> Result<()> {
     let c = &db.conn;
     for dir in ["lane-agents", "diagnostics"] {
         absent(&db.dir.join(dir).join(format!("epoch-{n}")))?;
     }
     absent(&db.config.root.join(format!("epoch-{n}")))?;
-    let mut q = c.prepare("SELECT id,json_extract(spec,'$.attempt') FROM effects WHERE epoch=?")?;
-    for job in q.query_map([n], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))? {
-        let (id, attempt) = job?;
-        ensure!(
-            id.parse::<Uuid>()?.to_string() == id
-                && get::<String>(c, &format!("operation_retired:{id}"))?.is_some(),
-            "unretired operation for epoch {n}"
-        );
-        absent(&db.dir.join("ops").join(&id))?;
-        absent(&db.dir.join("diagnostics").join(id))?;
+    let mut q =
+        c.prepare("SELECT id,json_extract(spec,'$.attempt'),kind FROM effects WHERE epoch=?")?;
+    for job in q.query_map([n], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, u64>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })? {
+        let (id, attempt, kind) = job?;
+        let operation = id.parse::<Uuid>()?;
+        ensure!(operation.to_string() == id, "invalid retired operation");
+        absent(&db.dir.join("diagnostics").join(&id))?;
         absent(&db.dir.join("attempts").join(format!("{n}-{attempt}")))?;
+        let done = get::<String>(c, &format!("operation_retired:{id}"))?.is_some();
+        if let Some(current) = successor {
+            if kind != "diagnostic" {
+                ensure!(
+                    get::<String>(c, &format!("attempt_retired:{n}:{attempt}"))?.is_some(),
+                    "unretired attempt for epoch {n}"
+                );
+            }
+            if kind == "local_checks" && operation != current && !done {
+                continue;
+            }
+        }
+        ensure!(done, "unretired operation for epoch {n}");
+        absent(&db.dir.join("ops").join(&id))?;
     }
     if let Some(key) = get::<String>(c, &format!("reader_removal:{n}"))? {
         let raw: String = c.query_row(
@@ -214,7 +237,15 @@ pub(in crate::engine) fn retired(db: &State, n: u64) -> Result<()> {
         )?;
         ensure!(sha(&raw) == key, "reader removal changed");
         let run: Value = serde_json::from_str(&raw)?;
+        if let Some(current) = successor {
+            ensure!(
+                run["operation"] == json!(current),
+                "foreign reader retirement"
+            );
+        }
         absent(Path::new(run["path"].as_str().context("reader path")?))?;
+    } else {
+        ensure!(successor.is_none(), "missing reader retirement");
     }
     ensure!(
         !c.query_row::<bool, _, _>(
@@ -266,6 +297,28 @@ pub(super) fn run(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Resul
         "cleanup receipt does not match the verified landing"
     );
     storage.check_finished(permit)?;
+    // Older cleanup receipts covered only the successful delivery. They
+    // cannot authorize removal. Recheck the full landing and the live fence.
+    let c = &db.conn;
+    if c.query_row::<bool, _, _>(
+        "SELECT EXISTS(SELECT 1 FROM effects e WHERE e.epoch=? AND e.kind='local_checks'
+          AND NOT EXISTS (SELECT 1 FROM settings WHERE k='operation_retired:'||e.id))",
+        [n],
+        |row| row.get(0),
+    )? {
+        let id = delivery::enrolled(c, n, &db.dir, &permit.delivery)?
+            .context("missing enrolled delivery")?;
+        finish::check_authority(db, permit)?;
+        permit.confirm(true)?;
+        operations::recover_deliveries(
+            db,
+            n,
+            id,
+            &permit.delivery,
+            &|| finish::check_authority(db, permit),
+            &storage::local::check_lane_processes,
+        )?;
+    }
     retired(db, n)?;
     let endpoint = r2::checked_saved(&db.conn, &permit.delivery, n, Some(&permit.archive.path))?;
     permit.confirm(true)?;

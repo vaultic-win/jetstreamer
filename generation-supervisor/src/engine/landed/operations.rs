@@ -1,16 +1,19 @@
-//! Retire closed local guardians. Only the currently landed delivery can
-//! replace its original receipt with the already verified reader bundle.
+//! Retire closed local guardians and reconciled pre-entry dispatches.
+//! Only the landed delivery can replace its receipt with the verified bundle.
 mod delivery;
 mod interrupted;
+mod unentered;
 use super::*;
 use crate::storage::local::{self, Manifest};
 use std::io::Read;
+pub(super) use unentered::recover_deliveries;
 
 type Census<'a> = dyn Fn(&Path, &Manifest, bool) -> Result<()> + 'a;
 
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Guardian(&'a Order, &'a str),
+    Unentered(&'a Order),
     EmptyAttempt,
     ReviewedMismatch(&'static mismatch::Pins),
 }
@@ -68,6 +71,7 @@ impl Archive {
     fn layout(m: &Manifest, target: Target<'_>) -> Result<()> {
         let order = match target {
             Target::Guardian(order, _) => Some(order),
+            Target::Unentered(_) => return unentered::layout(m),
             Target::EmptyAttempt => None,
             Target::ReviewedMismatch(pin) => return pin.layout(m),
         };
@@ -447,6 +451,7 @@ impl Cleanup<'_> {
             "wrong operation archive"
         );
         match target {
+            Target::Unentered(order) => unentered::verify(&archive, order, prior.is_none())?,
             Target::Guardian(order, raw) => {
                 archive.verify(&db.conn, order, raw, prior.is_none())?;
                 interrupted::verify(&db.conn, self.n, &archive)?;
@@ -500,7 +505,7 @@ impl Cleanup<'_> {
             pending.is_some(),
             |absent| {
                 (self.census)(&path, &archive.manifest, absent)?;
-                if let Target::Guardian(order, _) = target
+                if let Target::Guardian(order, _) | Target::Unentered(order) = target
                     && !absent
                 {
                     let op = local::open_dir(&dir, name)?;
@@ -658,6 +663,11 @@ impl Cleanup<'_> {
                 Target::Guardian(&order, &raw),
             )?;
         }
+        // Require the successful guardian's original or journalled evidence
+        // before considering an earlier dispatch of the same delivery.
+        if let Some(id) = current {
+            self.earlier_deliveries(id, &proof, &pins)?;
+        }
         for attempt in attempts {
             self.remove(
                 "attempts",
@@ -717,6 +727,7 @@ pub(in crate::engine) fn saved_batch(c: &Connection, a: &replay::Archive) -> Res
 #[cfg(test)]
 mod tests {
     mod interrupted_tests;
+    mod unentered_tests;
     use super::*;
     use std::cell::Cell;
     use tempfile::TempDir;
@@ -1232,6 +1243,13 @@ mod tests {
     // Build a real local_checks effect with a fresh operation ID and the
     // same archive as setup(). The signed destination is a test fixture.
     fn delivered(verify: bool) -> Result<(TempDir, State, Order, Value)> {
+        delivered_after(verify, |_, _| Ok(()))
+    }
+
+    fn delivered_after(
+        verify: bool,
+        before: impl FnOnce(&State, &Order) -> Result<()>,
+    ) -> Result<(TempDir, State, Order, Value)> {
         use std::os::unix::fs::PermissionsExt;
         let (tmp, db, mut order, mut proof) = setup(false)?;
         let mut result: ResultFile =
@@ -1336,12 +1354,16 @@ mod tests {
             plan: Box::new(plan),
             verify,
         };
+        db.conn.execute("DELETE FROM landings WHERE epoch=?", [N])?;
+        before(&db, &order)?;
+        order.issued = now();
         result.id = id;
         result.spec_sha256 = order.digest()?;
         result.owner.unit = order.unit();
         result.owner.iid = id.simple().to_string();
         result.owner.cgroup = format!("/user.slice/{}", order.unit());
         result.owner.phase = order.action.initial().name().into();
+        result.observed = order.issued;
         result.result = proof.clone();
         for (name, bytes) in [
             ("order.json", serde_json::to_vec(&order)?),
@@ -1351,7 +1373,6 @@ mod tests {
         ] {
             publish(&order.dir.join(name), &bytes)?;
         }
-        db.conn.execute("DELETE FROM landings WHERE epoch=?", [N])?;
         db.conn.execute(
             "INSERT INTO effects VALUES(?,?,?,?,'local_checks',?,NULL)",
             params![
@@ -1365,6 +1386,8 @@ mod tests {
         let mut e = db.epoch(N)?;
         e.operation = Some(id);
         e.phase = Phase::LocalChecks;
+        put(&db.conn, &format!("delivery:{N}"), &id)?;
+        db.save(&mut e, "dispatched")?;
         finished(&db, &mut e, &order, &result)?;
         Ok((tmp, db, order, proof))
     }

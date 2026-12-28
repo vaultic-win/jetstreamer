@@ -1,4 +1,4 @@
-//! The only disposable delivery is the one that produced this landing.
+//! Only the guardian that produced this landing can retire a delivery journal.
 //! Predecessors may still contain the only record of a multipart intent.
 use super::*;
 

@@ -35,26 +35,29 @@ pub(super) fn pending(db: &State, assigned: &BTreeSet<u64>) -> Result<Option<u64
     Ok(None)
 }
 
+pub(super) fn check_authority(db: &State, permit: &Permit<'_>) -> Result<()> {
+    let n = permit.archive.epoch;
+    // The locked store excludes changes to any artifact across the sweep.
+    // Avoid parsing all artifact manifests before each of thousands of parts.
+    permit.fence()?;
+    ensure!(
+        get::<i64>(&db.conn, "generation")? == Some(db.generation),
+        "controller superseded"
+    );
+    ensure!(
+        !get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+            && Intake::load(&db.conn, &db.config)?.includes(n)
+            && !handoff::reserved(db, n)?
+            && repair::pending_retry(&db.conn, n)?.is_none(),
+        "post-landing cleanup still claimed"
+    );
+    Ok(())
+}
+
 pub(super) fn clean(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Result<()> {
     let n = permit.archive.epoch;
     storage.check_finished(permit)?;
-    // The locked store excludes changes to any artifact across the sweep.
-    // Avoid parsing all artifact manifests before each of thousands of parts.
-    let fence = || {
-        permit.fence()?;
-        ensure!(
-            get::<i64>(&db.conn, "generation")? == Some(db.generation),
-            "controller superseded"
-        );
-        ensure!(
-            !get::<bool>(&db.conn, "drain")?.unwrap_or(false)
-                && Intake::load(&db.conn, &db.config)?.includes(n)
-                && !handoff::reserved(db, n)?
-                && repair::pending_retry(&db.conn, n)?.is_none(),
-            "post-landing cleanup still claimed"
-        );
-        Ok(())
-    };
+    let fence = || check_authority(db, permit);
     fence()?;
     permit.confirm(true)?;
     if r2::status_cleanup_pending(db, n)? {
@@ -87,6 +90,7 @@ pub(super) fn clean(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Res
             ready(db, n)? && !r2::status_cleanup_pending(db, n)?,
             "cleanup incomplete"
         );
+        compact::retired(db, n)?;
         let digest = evidence(
             c,
             n,
