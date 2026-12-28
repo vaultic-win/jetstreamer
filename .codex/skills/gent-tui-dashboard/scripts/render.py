@@ -30,9 +30,11 @@ def safe(s):
     return '—' if PRIVATE.search(s) else escape(' '.join(s.split()))
 
 
-def bar(parts, big=False):
+def bar(parts, big=False, tick=None):
     segments = ''.join(f'<i class="{c}" style="width:{min(100, max(0, p)):.2f}%"></i>'
                        for c, p in parts if p)
+    if tick is not None:
+        segments += f'<span class="tick" style="left:{tick:.2f}%" title="Previous stop"></span>'
     return f'<div class="bar{" track" if big else ""}" aria-hidden="true">{segments}</div>'
 
 
@@ -255,10 +257,24 @@ def overview(lines, disk_current, cases=(), disk_partial=False, legend=''):
     return ''.join(page)
 
 
-def lane_progress(stage, progress):
-    pct = re.match(r'[━─ ]*(~?([\d.]+)%)', progress)
-    if pct:
-        return bar([('a', float(pct[2]))]) + f'<b>{pct[1]}</b>'
+# The TUI can replace one cell of the meter with a previous failure marker.
+LANE_METER = re.compile(r'^(?=[━─|]{2,}(?: |$))([━─]*\|?[━─]*)(?: +|$)')
+
+
+def lane_progress(stage, progress, color='a'):
+    meter = LANE_METER.match(progress)
+    tick = None
+    if meter:
+        cells = meter[1]
+        progress = progress[meter.end():]
+        if '|' in cells:
+            # Keep the tick in its terminal cell. Only the printed percentage sets the fill.
+            tick = 100 * (cells.index('|') + 0.5) / len(cells)
+    pct = re.match(r'(~?([0-9]{1,3}(?:\.[0-9]+)?)%)(?: |$)', progress)
+    if pct and float(pct[2]) <= 100:
+        return bar([(color, float(pct[2]))], tick=tick) + f'<b>{pct[1]}</b>'
+    if meter and not progress:
+        return '—'
     label = re.split(r'  +', progress)[0]
     if stage == 'Restore snapshot':
         rate = r'(?:[\d.,]+[kMGT]?B/s|—)'
@@ -362,7 +378,7 @@ def lane_table(cols, rows, states=None):
     for row in rows:
         values = [safe(val) for val in row]
         # The details already have a graphical meter in the summary.
-        values[-1] = safe(re.sub(r'[━─]{2,}', ' ', row[-1]))
+        values[-1] = safe(LANE_METER.sub('', row[-1]))
         total = row[0].startswith('Total')
         if total:
             result.append(lane_list(entries, 'active lane'))
@@ -370,10 +386,10 @@ def lane_table(cols, rows, states=None):
             summary = (f'<details class="lane total"><summary class="line">{values[0]} · '
                        f'{values[13]} TPS · {values[14]} slots/s</summary>')
         else:
-            meter = lane_progress(row[2], row[-1])
             state = values[1]
             label = (states or {}).get(row[0], (None,))[0] if state == 'Diag' else None
             color = 'a' if state == 'Run' or label == 'passed' else 'y'
+            meter = lane_progress(row[2], row[-1], color if state == 'Diag' else 'a')
             stage = (tag(label, 'Diagnostic replay') if label in ('diag', 'passed') else values[2])
             summary = ('<details class="lane"><summary class="grid">'
                        f'<b>{dot(color)}{values[0]}</b><span class="b">{stage}</span>'

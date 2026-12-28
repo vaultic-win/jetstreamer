@@ -18,6 +18,9 @@ h2,h3,p{margin:0}h2{font-weight:650;font-size:16px;letter-spacing:-.3px}h3{font-
 .big{font-size:22px;font-weight:650;letter-spacing:-.5px}
 .bar{display:flex;gap:2px;border-radius:6px;background:var(--line);height:7px;flex:1}
 .bar i{border-radius:6px;background:currentColor}
+.lane .bar{position:relative;height:9px}
+.lane .bar .tick{position:absolute;top:-2px;bottom:-2px;width:2px;transform:translateX(-50%);border-radius:2px;background:var(--ink);box-shadow:0 0 0 1px var(--paper)}
+.lane .bar i.y{background:#f4c145}
 .track{height:11px;margin:6px 0 8px}
 .sep{border-top:1px solid var(--line);padding-top:10px;margin-top:11px}
 .chart{margin:6px 0 2px;display:flex;gap:8px;font-size:11px;color:var(--muted)}

@@ -200,6 +200,10 @@ class Tests(unittest.TestCase):
         self.assertIn('dot y"></i>1001', page)
         self.assertIn('tag passed">Diagnostic replay', page)
         self.assertIn('tag diag">Diagnostic replay', page)
+        self.assertIn('class="a" style="width:37.50%"', page)
+        self.assertIn('class="y" style="width:37.50%"', page)
+        self.assertEqual(page.count('class="tick" style="left:50.00%"'), 2)
+        self.assertNotIn('━━|──', page)
         self.assertIn('tag passed">Replaying</span> <span class="tag thinking">Analyzing', page)
         self.assertIn('2 replaying', page)
         self.assertIn('1 agent active', page)
@@ -245,6 +249,35 @@ class Tests(unittest.TestCase):
         self.assertIn('width:42.10%', text)
         self.assertIn('host PID 123', text)
         self.assertNotIn('━━', text)
+
+    def test_previous_failure_is_a_tick_and_not_the_fill(self):
+        cols = 'Epoch State Stage Elapsed ETA Disk RAM Snapshot .car .jet Ratio Anon File TPS Slots/s Progress'.split()
+        row = ['298', 'Run', 'Generate'] + ['—'] * 12
+        for cells, left in [('|────', '10.00'), ('━━|──', '50.00'), ('━━━━|', '90.00'),
+                            ('━|───────────────────', '7.14')]:
+            with self.subTest(cells=cells):
+                detail = '12.1%  Slot 128,788,159  Passed 128,766,079  PID 705162'
+                html = r.lane_table(cols, [row + [cells + ' ' + detail]])
+                self.assertIn('class="a" style="width:12.10%"', html)
+                self.assertIn(f'class="tick" style="left:{left}%"', html)
+                self.assertIn('<b>12.1%</b>', html)
+                self.assertIn(r.safe(detail), html)
+                self.assertNotRegex(html, '[━─|]')
+
+    def test_percent_is_required_even_with_a_marker(self):
+        for value in ['──|──  Warmup  Prior 432  PID 1', '━|──  Slot 123', '──|──',
+                      'I/O pending  Lane PSI 60s 90%', 'W 5MB/s  Lane PSI 60s 50%',
+                      '──|──  101%', '━|──  2.4.6%', '10GB / 90GB read']:
+            with self.subTest(value=value):
+                text = r.lane_progress('Restore snapshot', value)
+                self.assertNotIn('class="bar"', text)
+                self.assertNotRegex(text, '[━─|]')
+        estimate = r.lane_progress('Public playback', '━━━━─ ~92.7% est · public playback')
+        self.assertIn('width:92.70%', estimate)
+        self.assertIn('~92.7%', estimate)
+        self.assertNotIn('class="tick"', estimate)
+        self.assertIn('class="bar"', r.lane_progress('Warm up', '|──── 0.0%'))
+        self.assertIn('width:100.00%', r.lane_progress('Generate', '100%'))
 
     def test_restore_and_host_gauge(self):
         html = r.render(restore_example(), dict(generation=9, captured=10000, disk_age=1))
