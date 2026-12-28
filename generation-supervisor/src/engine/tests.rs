@@ -94,7 +94,7 @@ fn tip_growth_during_pending_audit_recovers_on_schedule_after_restart() -> Resul
     let db = State::open(&dir, None, true)?;
     let limits = Limits::default();
     assert!(!inventory_due(&db, at - 1)?);
-    finish_cycle(&db, &limits, |_| panic!("stale audit"), None, true)?;
+    finish_cycle(&db, &limits, None, |_| panic!("stale audit"), None, true)?;
     assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(true));
     assert_eq!(
         get::<Vec<r2::Observation>>(&db.conn, "inventory")?,
@@ -107,8 +107,15 @@ fn tip_growth_during_pending_audit_recovers_on_schedule_after_restart() -> Resul
     put(&db.conn, "inventory_at", &at)?;
     put(&db.conn, "next_report", &(at + 1800))?;
     assert!(!inventory_due(&db, at + 1800)?);
-    assert!(finish_cycle(&db, &limits, |_| panic!("busy audit"), None, false)?.is_none());
-    finish_cycle(&db, &limits, |due| r2::report(&db, &dest, due), None, true)?;
+    assert!(finish_cycle(&db, &limits, None, |_| panic!("busy audit"), None, false)?.is_none());
+    finish_cycle(
+        &db,
+        &limits,
+        None,
+        |due| r2::report(&db, &dest, due),
+        None,
+        true,
+    )?;
     assert_eq!(get::<i64>(&db.conn, "status_inventory_at")?, Some(at));
     assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(false));
     assert!(!inventory_due(&db, at + 1799)?);
@@ -142,7 +149,15 @@ fn busy_inventory_stays_pending_through_restart_and_completes_once() -> Result<(
     put(&db.conn, "status_inventory_at", &(at - 1800))?;
     for _ in 0..2 {
         assert!(
-            finish_cycle(&db, &limits, |due| r2::report(&db, &dest, due), None, false)?.is_none()
+            finish_cycle(
+                &db,
+                &limits,
+                None,
+                |due| r2::report(&db, &dest, due),
+                None,
+                false
+            )?
+            .is_none()
         );
     }
     drop(db);
@@ -153,8 +168,28 @@ fn busy_inventory_stays_pending_through_restart_and_completes_once() -> Result<(
         get::<i64>(&db.conn, "status_inventory_at")?,
         Some(at - 1800)
     );
-    assert!(finish_cycle(&db, &limits, |due| r2::report(&db, &dest, due), None, true)?.is_some());
-    assert!(finish_cycle(&db, &limits, |due| r2::report(&db, &dest, due), None, true)?.is_some());
+    assert!(
+        finish_cycle(
+            &db,
+            &limits,
+            None,
+            |due| r2::report(&db, &dest, due),
+            None,
+            true
+        )?
+        .is_some()
+    );
+    assert!(
+        finish_cycle(
+            &db,
+            &limits,
+            None,
+            |due| r2::report(&db, &dest, due),
+            None,
+            true
+        )?
+        .is_some()
+    );
     assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(false));
     assert_eq!(get::<i64>(&db.conn, "status_inventory_at")?, Some(at));
     assert_eq!(get::<i64>(&db.conn, "next_report")?, Some(at + 1800));
@@ -177,10 +212,10 @@ fn long_status_readback_refreshes_only_an_expired_plan() -> Result<()> {
         "UPDATE plans SET at=?,data=? WHERE id=?",
         params![old.at, serde_json::to_string(&old)?, old.id],
     )?;
-    let updated = plan_after_work(&db, &limits, old.at)?;
+    let updated = plan_after_work(&db, &limits, None, old.at)?;
     assert!(updated >= old.at + 75);
-    assert_eq!(plan_after_work(&db, &limits, old.at)?, updated);
-    assert_eq!(plan_after_work(&db, &limits, updated)?, updated);
+    assert_eq!(plan_after_work(&db, &limits, None, old.at)?, updated);
+    assert_eq!(plan_after_work(&db, &limits, None, updated)?, updated);
     assert_eq!(planner::latest(&db.conn)?.unwrap().id, old.id + 1);
     Ok(())
 }

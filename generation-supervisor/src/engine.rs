@@ -3747,6 +3747,7 @@ fn cycle(
     finish_cycle(
         db,
         &cfg.limits,
+        Some(&cfg.assigned),
         |due| {
             if takeover_allowed {
                 takeover::report(db, runtime, due, can_audit)
@@ -3763,6 +3764,7 @@ fn cycle(
 fn finish_cycle(
     db: &State,
     limits: &Limits,
+    assigned: Option<&BTreeSet<u64>>,
     report: impl FnOnce(bool) -> Result<()>,
     dashboard: Option<&crate::dashboard::Board>,
     can_audit: bool,
@@ -3781,7 +3783,7 @@ fn finish_cycle(
     }
     let due = ongoing && get::<i64>(&db.conn, "status_inventory_at")? != Some(accepted);
     if due {
-        planner::replan(db, limits)?;
+        planner::replan_for(db, limits, assigned)?;
     }
     let statuses = report(due);
     let ok = gate(&db.conn, "statuses", statuses)?;
@@ -3807,7 +3809,12 @@ fn finish_cycle(
 
 // Status readbacks can take the plan past the storage/admission freshness
 // limit. A full audit may itself have replanned, so check its persisted time.
-fn plan_after_work(db: &State, limits: &Limits, replanned: i64) -> Result<i64> {
+fn plan_after_work(
+    db: &State,
+    limits: &Limits,
+    assigned: Option<&BTreeSet<u64>>,
+    replanned: i64,
+) -> Result<i64> {
     if (0..60).contains(&(now() - replanned)) {
         return Ok(replanned);
     }
@@ -3816,7 +3823,7 @@ fn plan_after_work(db: &State, limits: &Limits, replanned: i64) -> Result<i64> {
     {
         return Ok(plan.at);
     }
-    Ok(planner::replan(db, limits)?.at)
+    Ok(planner::replan_for(db, limits, assigned)?.at)
 }
 
 pub struct Options {
@@ -4085,6 +4092,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             },
         )?;
         let limits = runtime.as_ref().map_or(&default_limits, |r| &r.cfg.limits);
+        let assigned = enabled.map(|r| &r.cfg.assigned);
         dirty |= process_requests(
             db,
             enabled.is_some() || stream.active(),
@@ -4151,7 +4159,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             sizes.tick(db)?;
         }
         if dirty || now() - replanned >= 60 {
-            replanned = planner::replan(db, limits)?.at;
+            replanned = planner::replan_for(db, limits, assigned)?.at;
         }
         if dirty || now() - last_route >= 10 {
             if let Some(plan) = planner::latest(&db.conn)? {
@@ -4197,7 +4205,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 // reservation. Never fall through to enrollment, repair,
                 // production, cleanup, handoff, or an offload batch.
                 if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
-                    replanned = plan_after_work(db, limits, replanned)?;
+                    replanned = plan_after_work(db, limits, assigned, replanned)?;
                     let admitted = diagnostic::admit_ticket(
                         db,
                         r,
@@ -4227,7 +4235,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     },
                 ));
             } else if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
-                replanned = plan_after_work(db, limits, replanned)?;
+                replanned = plan_after_work(db, limits, assigned, replanned)?;
                 let port = handoff::tick(db, r);
                 dirty |= matches!(port, Ok(true));
                 gate(&db.conn, "scratch_handoff", port.map(|_| ()))?;
@@ -4241,7 +4249,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     let reconciled = gate(&db.conn, "enrollment", enrollment.map(|_| ()))?;
                     gate(&db.conn, "gcloud", refresh_login(db, cfg))?;
                     if dirty {
-                        replanned = planner::replan(db, limits)?.at;
+                        replanned = planner::replan_for(db, limits, assigned)?.at;
                     }
                     if reconciled
                         && !stop.load(Ordering::SeqCst)

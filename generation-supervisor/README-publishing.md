@@ -137,6 +137,14 @@ before output exists. The controller defers the update if it cannot
 establish custody, if a transfer or retry is pending, or while paused
 or draining. A plan alone cannot create a status.
 
+The planner books running jobs first, including workers outside the
+current assignment. It schedules the executor's assigned work before
+assuming any further handoffs. Idle epochs outside the assignment stay
+in the campaign forecast and can fill gaps after the assumed handoff
+time. They cannot reserve a starting slot or delay a repair in the
+current assignment. A shadow plan without a valid executor still
+simulates the full intake.
+
 The forecast includes the wait for a fix, another run and delivery.
 A sealed delivery retry skips production. The repair agent can estimate
 the remaining investigation, testing and release work. Its estimate

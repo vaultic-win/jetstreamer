@@ -679,6 +679,9 @@ fn calendar_rank(e: &Epoch, rows: &[StorageSummary]) -> storage::Refill {
 struct Task<'a> {
     epoch: &'a Epoch,
     blocked: bool,
+    // The full campaign includes conditional work the current executor
+    // cannot start. Keep it in the forecast after booking known claims.
+    outside_assignment: bool,
     refill_rank: storage::Refill,
     portable_return: Option<Use>,
     stages: Vec<Step>,
@@ -716,13 +719,18 @@ impl Task<'_> {
     }
     // Keep this ordering in the optimizer as well as the initial schedule.
     // A cooling-down or oversized attempt still allows calendar backfill.
-    fn priority(&self) -> (bool, bool, storage::Refill) {
+    fn priority(&self) -> (bool, bool, bool, storage::Refill) {
         let rank = if self.delivery_only() {
             storage::Refill::Delivery
         } else {
             self.refill_rank
         };
-        (!self.live(), !self.can_refill(), rank)
+        (
+            !self.live(),
+            self.outside_assignment,
+            !self.can_refill(),
+            rank,
+        )
     }
 }
 fn live(e: &Epoch) -> bool {
@@ -1560,6 +1568,7 @@ fn task<'a>(
     Task {
         epoch: e,
         blocked: blocked || diagnostic,
+        outside_assignment: false,
         refill_rank,
         portable_return,
         stages,
@@ -1729,6 +1738,10 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         let mut time = at;
         if !secs.is_empty() && !j.live() {
             time = time.max(e.restart_after);
+            if j.outside_assignment {
+                reasons.push("Requires execution assignment".into());
+                time = time.max(release);
+            }
             if j.blocked && j.repair.is_none() {
                 reasons.push(if proof_only(e) && !e.held {
                     "Requires authenticated receipt recovery or validation of the existing pair"
@@ -1830,6 +1843,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                         ..Use::default()
                     };
                     let earliest = if j.blocked
+                        || j.outside_assignment
                         || !map_ok
                         || need.ram > cap.ram
                         || need.disk > cap.disk
@@ -2002,6 +2016,7 @@ fn forecast_with_storage(
         at,
         storage,
         &Intake::full(cfg),
+        None,
         &mut ratio::History::default(),
         0,
         &BTreeMap::new(),
@@ -2020,6 +2035,7 @@ fn scoped_forecast(
     at: i64,
     storage: &[StorageSummary],
     intake: &Intake,
+    assigned: Option<&BTreeSet<u64>>,
     history: &mut ratio::History,
     proven: usize,
     repairs: &BTreeMap<u64, repair::Wait>,
@@ -2065,6 +2081,11 @@ fn scoped_forecast(
                 j.blocked = false;
                 j.progress_note = "Outside active range";
                 j.plan_only = false;
+            } else if !j.live()
+                && !j.stages.is_empty()
+                && assigned.is_some_and(|set| !set.contains(&e.epoch))
+            {
+                j.outside_assignment = true;
             }
             j
         })
@@ -2123,7 +2144,7 @@ fn scoped_forecast(
         .chain(order.iter().filter(|&&idx| !due(&jobs[idx])))
     {
         let j = &jobs[idx];
-        if j.live() || placed.lanes >= cap.lanes {
+        if j.live() || j.outside_assignment || placed.lanes >= cap.lanes {
             continue;
         }
         let Some(need) = j.portable_return.or_else(|| j.current()) else {
@@ -2232,6 +2253,7 @@ fn scoped_forecast(
     epochs.sort_by_key(|f| f.epoch);
     let conditional = jobs.iter().any(|j| {
         j.blocked
+            || j.outside_assignment
             || j.restore.seconds > 0
             || !j.delivery_only() && !map_ok
             || j.needs
@@ -2417,6 +2439,10 @@ fn summarize_history(c: &Connection, current: i64) -> Result<()> {
 }
 
 pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
+    replan_for(db, l, None)
+}
+
+pub(crate) fn replan_for(db: &State, l: &Limits, assigned: Option<&BTreeSet<u64>>) -> Result<Plan> {
     let storage = storage::explain(&db.conn, &db.config.node)?;
     let rows = db.epochs()?;
     let h = lane_host(&db.config.root, l.smt_overflow)?;
@@ -2437,6 +2463,7 @@ pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
         at,
         &storage,
         &Intake::load(&db.conn, &db.config)?,
+        assigned,
         &mut history,
         scale.proven,
         &repair::estimates(&db.conn, &rows, &effective, at)?,
@@ -2867,6 +2894,7 @@ mod tests {
                 e.sample.at,
                 &[],
                 &Intake::full(&c),
+                None,
                 &mut ratio::History::default(),
                 0,
                 &BTreeMap::new(),
@@ -3569,6 +3597,114 @@ mod tests {
         Ok(())
     }
 
+    fn executor_plan(
+        c: &Campaign,
+        rows: &[Epoch],
+        l: &Limits,
+        h: &Host,
+        assigned: &[u64],
+        storage: &[StorageSummary],
+    ) -> Result<Plan> {
+        scoped_forecast(
+            c,
+            rows,
+            l,
+            h,
+            &[],
+            false,
+            AT,
+            storage,
+            &Intake::full(c),
+            Some(&assigned.iter().copied().collect()),
+            &mut ratio::History::default(),
+            0,
+            &BTreeMap::new(),
+            None,
+        )
+    }
+
+    #[test]
+    fn assignment_keeps_speculative_backlog_out_of_a_repair_countdown() -> Result<()> {
+        let (mut c, mut rows, mut l, h) = fixture(4);
+        l.max_lanes = 1;
+        rows[0].phase = Phase::External;
+        rows[0].held = true;
+        rows[0].imported = true;
+        rows[1].phase = Phase::Acquire;
+        rows[2].phase = Phase::Repair;
+        rows[3].phase = Phase::Repair;
+        rows[3].since = AT;
+        for e in &mut rows[..3] {
+            e.since = AT - 86400;
+        }
+        let full = forecast(&c, &rows, &l, &h, &[], false, AT)?;
+        let p = executor_plan(&c, &rows, &l, &h, &[204], &[])?;
+        assert!(full.epochs[3].eta > p.epochs[3].eta);
+        assert!(p.conditional);
+        assert_eq!(p.epochs.len(), 4);
+        for e in &p.epochs[..3] {
+            assert!(e.assumption.contains("Requires execution assignment"));
+            assert!(!e.stages.is_empty());
+            assert!(e.start >= p.epochs[3].eta);
+        }
+        c.first = 204;
+        let alone = executor_plan(&c, &rows[3..], &l, &h, &[204], &[])?;
+        assert_eq!(p.epochs[3].start, alone.epochs[0].start);
+        assert_eq!(p.epochs[3].eta, alone.epochs[0].eta);
+        assert_eq!(p.slots, alone.slots);
+        Ok(())
+    }
+
+    #[test]
+    fn assignment_preserves_ready_and_live_claims_ahead_of_repairs() -> Result<()> {
+        let (c, mut rows, mut l, h) = fixture(2);
+        l.max_lanes = 1;
+        rows[1].phase = Phase::Repair;
+        let ready = executor_plan(&c, &rows, &l, &h, &[201, 202], &[])?;
+        let check = |plan: &Plan| {
+            assert_eq!(plan.epochs[0].start, AT);
+            assert!(plan.epochs[1].start >= plan.epochs[0].eta);
+            assert!(
+                !plan.epochs[0]
+                    .assumption
+                    .contains("Requires execution assignment")
+            );
+        };
+        check(&ready);
+        let idle = executor_plan(&c, &rows, &l, &h, &[202], &[])?;
+        assert!(idle.epochs[1].eta < ready.epochs[1].eta);
+        rows[0].imported = true;
+        active(&mut rows[0], l.ram_per_lane);
+        rows[0].operation = None;
+        let live = executor_plan(&c, &rows, &l, &h, &[202], &[])?;
+        check(&live);
+        assert!(live.growth > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn assignment_only_books_an_eligible_portable_return() -> Result<()> {
+        let (c, mut rows, mut l, h) = fixture(2);
+        l.max_lanes = 1;
+        rows[0].phase = Phase::Acquire;
+        let mut storage = [parked(&mut rows[1])];
+        storage[0].creator = format!("offload-{}", storage[0].id);
+        storage[0].kind = storage::Kind::Cache;
+        rows[1] = Epoch::new(rows[1].epoch, AT);
+        rows[1].inventory = "missing".into();
+        rows[1].imported = true;
+        let current = executor_plan(&c, &rows, &l, &h, &[201], &storage)?;
+        assert_eq!(current.epochs[0].start, AT);
+        assert!(current.epochs[1].start >= current.epochs[0].eta);
+        let extended = executor_plan(&c, &rows, &l, &h, &[201, 202], &storage)?;
+        assert_eq!(extended.epochs[1].start, extended.assumed_release);
+        assert_eq!(extended.epochs[0].start, extended.epochs[1].eta);
+        let none = executor_plan(&c, &rows, &l, &h, &[], &storage)?;
+        assert_eq!(none.slots, 0);
+        assert!(none.epochs.iter().all(|e| e.start >= none.assumed_release));
+        Ok(())
+    }
+
     #[test]
     fn repair_wait_separates_live_diagnosis_queue_and_production() -> Result<()> {
         use Phase::*;
@@ -3596,6 +3732,7 @@ mod tests {
                 AT,
                 &[],
                 &Intake::full(&c),
+                None,
                 &mut ratio::History::default(),
                 0,
                 &BTreeMap::from([(e.epoch, wait)]),
@@ -4037,6 +4174,7 @@ mod tests {
                 at,
                 &[],
                 &Intake::full(&c),
+                None,
                 &mut ratio::History::default(),
                 proven,
                 &BTreeMap::new(),
