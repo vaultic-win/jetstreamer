@@ -169,7 +169,97 @@ impl RetryHistory {
     }
 }
 
+// A short-lived worker can finish during a 429 backoff. Only close its
+// obsolete replacement if every send was definitively refused and R2 still
+// has the exact prior object. Never turn an ambiguous send into a new PUT.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Refusal {
+    pub operation: StatusOperation,
+    pub documents: std::collections::BTreeMap<String, String>,
+    observed: i64,
+    predecessor: String,
+}
+
 impl StatusOperation {
+    pub(super) fn rejected_replacement(
+        &self,
+        dir: &Path,
+        live: &LiveR2,
+        status: &EpochStatus,
+        previous: &OwnedStatus,
+    ) -> Result<Option<Refusal>> {
+        self.rejected(dir, live, status, previous)
+    }
+
+    fn rejected(
+        &self,
+        dir: &Path,
+        client: &impl Backend,
+        status: &EpochStatus,
+        previous: &OwnedStatus,
+    ) -> Result<Option<Refusal>> {
+        private_dir(dir)?;
+        self.prior(Some(previous), &Action::Publish(status))?;
+        let request = existing(&dir.join("request.json"))?.context("missing status request")?;
+        let history = RetryHistory::load(dir, &request, client.now())?;
+        if history.throttled.is_none() {
+            return Ok(None);
+        }
+        let intent = existing(&dir.join("intent.json"))?.context("missing status intent")?;
+        ensure!(
+            read_json(&request)? == json!(intent),
+            "foreign refused request"
+        );
+        let mut documents = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("invalid journal name"))?;
+            let proof = existing(&entry.path())?.context("missing refusal journal")?;
+            documents.insert(name, proof.sha256);
+        }
+        // load() walked every numbered retry and refusal. Extra files
+        // include transport uncertainty, an acknowledgement or a result.
+        ensure!(
+            documents.len() == 3 + 2 * history.attempt as usize
+                && documents.contains_key("throttle-0.json")
+                && documents.get("intent.json") == Some(&intent.sha256)
+                && documents.get("request.json") == Some(&request.sha256)
+                && [
+                    "transport.json",
+                    "retry-transport.json",
+                    "reply.json",
+                    "result.json"
+                ]
+                .iter()
+                .all(|key| !documents.contains_key(*key)),
+            "unsettled rejected status"
+        );
+        let observed = client.observe(self.epoch)?;
+        observed.destination.validate()?;
+        Action::Publish(status).allowed(&observed.pair)?;
+        let after = status.encode()?;
+        ensure!(
+            observed.pair.epoch == self.epoch
+                && observed.status.as_ref() == Some(&previous.object)
+                && read_json(&previous.receipt)?["destination"] == json!(observed.destination)
+                && read_json(&intent)?
+                    == json!({
+                "schema":"generation-supervisor-status-intent-v1","operation":self,
+                "key":status_key(self.epoch)?,"destination":observed.destination,
+                "previous":previous,"after":after,"after_sha256":digest(&after),"reason":{"kind":"publish"}}),
+            "different refused status or predecessor"
+        );
+        Ok(Some(Refusal {
+            operation: self.clone(),
+            documents,
+            observed: client.now(),
+            predecessor: previous.receipt.sha256.clone(),
+        }))
+    }
+
     fn prior(&self, old: Option<&OwnedStatus>, action: &Action<'_>) -> Result<()> {
         campaign(self.epoch)?;
         ensure!(
@@ -494,8 +584,14 @@ impl StatusOperation {
                     retry.context("unresolved status request, recheck operation before retry")?;
                 ensure!(
                     action.proposal().is_some()
-                        && previous.is_some_and(|p| p.owner == self.owner)
-                        && self.handoff_sha256.is_none()
+                        && previous.is_some_and(|p| {
+                            (p.owner == self.owner && self.handoff_sha256.is_none())
+                            // Either side of a repair handoff can be throttled.
+                            // Require a definitive refusal and reprove both owners.
+                            || ((self.owner.starts_with("repair:") || p.owner.starts_with("repair:")) && p.owner!=self.owner
+                                && self.handoff_sha256.is_some() && history.throttled.is_some()
+                                && uncertain.is_none())
+                        })
                         && initial.status.as_ref() == before
                         && initial.pair == current.pair
                         && read_json(&request)? == json!(intent),
@@ -592,7 +688,7 @@ impl StatusOperation {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{dest, head, object, status, tmp};
     use super::*;
     use std::cell::{Cell, RefCell};
@@ -700,6 +796,112 @@ mod tests {
         sample.elapsed_execution_millis += 2000;
         sample.jet_size_bytes += 33;
         sample
+    }
+
+    pub(in crate::r2) fn replace_in_memory(
+        dir: &Path,
+        op: &StatusOperation,
+        sample: &EpochStatus,
+        old: &OwnedStatus,
+    ) -> Result<OwnedStatus> {
+        let b = Disposable::empty();
+        b.row.borrow_mut().pair.epoch = op.epoch;
+        b.row.borrow_mut().status = Some(old.object.clone());
+        put(dir, &b, op, sample, Some(old))
+    }
+
+    pub(in crate::r2) fn refused_handoff(dir: &Path, old: &OwnedStatus) -> Result<Refusal> {
+        let b = Disposable::empty();
+        b.row.borrow_mut().pair.epoch = old.epoch;
+        b.row.borrow_mut().status = Some(old.object.clone());
+        let mut next = op(2);
+        next.epoch = old.epoch;
+        next.operation_id = dir.file_name().unwrap().to_string_lossy().into_owned();
+        next.owner = format!("repair:{}", "1".repeat(64));
+        next.origin = next.owner.clone();
+        next.handoff_sha256 = Some("2".repeat(64));
+        let start = old.validated()?.landing()?;
+        let sample = EpochStatus::measured(
+            old.epoch,
+            0,
+            start,
+            start + chrono::Duration::seconds(60),
+            start + chrono::Duration::seconds(660),
+            StatusPhase::Verification,
+        )?;
+        let send = || {
+            next.apply_checked(
+                dir,
+                &b,
+                Some(old),
+                Action::Publish(&sample),
+                || Ok(()),
+                Some(&|_, _| Ok(2)),
+            )
+        };
+        b.throttled.set(true);
+        assert!(send().unwrap_err().is::<live::StatusThrottled>());
+        b.clock.set(1030);
+        assert!(send().unwrap_err().is::<live::StatusThrottled>());
+        assert!(next.rejected(dir, &b, &sample, old).is_err());
+        b.clock.set(1090);
+        let proof = next.rejected(dir, &b, &sample, old)?.unwrap();
+        assert_eq!(proof.documents.len(), 5);
+        assert_eq!(b.writes.get(), 0);
+        Ok(proof)
+    }
+
+    #[test]
+    fn repair_handoff_in_either_direction_can_retry_only_a_bound_throttle() -> Result<()> {
+        for (incoming, throttle) in [(true, true), (true, false), (false, true), (false, false)] {
+            let create = tmp();
+            let replace = tmp();
+            let b = Disposable::empty();
+            let mut prior = op(1);
+            let mut repair = op(2);
+            let ticket = if incoming { &mut repair } else { &mut prior };
+            ticket.owner = format!("repair:{}", "1".repeat(64));
+            ticket.origin = ticket.owner.clone();
+            let old = put(create.path(), &b, &prior, &status(), None)?;
+            repair.handoff_sha256 = Some("2".repeat(64));
+            let mut sample = replacement();
+            sample.phase = StatusPhase::Verification;
+            let send = || {
+                repair.apply_checked(
+                    replace.path(),
+                    &b,
+                    Some(&old),
+                    Action::Publish(&sample),
+                    || Ok(()),
+                    Some(&|_, journaled| {
+                        ensure!(journaled);
+                        Ok(2)
+                    }),
+                )
+            };
+            b.throttled.set(throttle);
+            b.disconnect.set(!throttle);
+            assert!(send().is_err());
+            b.throttled.set(false);
+            assert!(send().is_err());
+            b.clock.set(1030);
+            let closed = || repair.rejected(replace.path(), &b, &sample, &old);
+            if throttle {
+                assert_eq!(closed()?.unwrap().documents.len(), 3);
+                let prior = b.row.borrow_mut().status.replace(object(b"other".to_vec()));
+                assert!(closed().is_err());
+                b.row.borrow_mut().status = prior;
+                let mut foreign = sample.clone();
+                foreign.jet_size_bytes += 1;
+                assert!(repair.rejected(replace.path(), &b, &foreign, &old).is_err());
+            } else {
+                assert!(closed()?.is_none());
+            }
+            assert_eq!(send().is_ok(), throttle);
+            assert!(closed()?.is_none());
+            assert_eq!(b.writes.get(), if throttle { 2 } else { 1 });
+        }
+        Ok(())
     }
 
     #[test]

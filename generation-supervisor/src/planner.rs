@@ -12,6 +12,7 @@ use std::{
 
 mod pace;
 mod ratio;
+mod repair;
 mod sizes;
 pub use pace::ReplayPace;
 pub(crate) use ratio::diagnostic_sizes;
@@ -553,7 +554,7 @@ impl Step {
     fn duration(&self, q: f64) -> i64 {
         // The private replay reservation is independent of production timings.
         if self.phase == Phase::Repair {
-            return self.base as i64;
+            return self.base.ceil().clamp(1., 315_360_000.) as i64;
         }
         let secs = if self.times.len() >= 10 {
             self.times[(q * (self.times.len() - 1) as f64).round() as usize]
@@ -620,6 +621,24 @@ pub(crate) fn active_return(row: &StorageSummary) -> bool {
     }
 }
 
+// An active return already has a lane and staging space. Estimate only
+// the uncompleted work at its current checkpoint. Time spent in this
+// phase cannot pay for a later verification or conditional cleanup.
+fn active_restore_seconds(row: &StorageSummary, snapshot: u64, l: &Limits) -> f64 {
+    use storage::Phase::*;
+    let size = row.bytes.max(snapshot);
+    let whole = storage::scratch_seconds(size, row.scratch_objects, l);
+    let verify = ((size as f64 / l.verify_bps).ceil() as u64).max(1);
+    let pass = whole.saturating_sub(verify) as f64 / 2.;
+    let age = row.age_secs as f64;
+    match row.phase {
+        Restoring => remaining(pass + verify as f64, age) + pass,
+        Installing | Restored => remaining(verify as f64, age) + pass,
+        DeletePending | Deleting => remaining(pass, age),
+        _ => 0.,
+    }
+}
+
 fn calendar_rank(e: &Epoch, rows: &[StorageSummary]) -> storage::Refill {
     use storage::{Phase as S, Refill};
     if controller_snapshot(e, rows).is_some_and(active_return) {
@@ -664,6 +683,7 @@ struct Task<'a> {
     portable_return: Option<Use>,
     stages: Vec<Step>,
     restore: Restore,
+    repair: Option<repair::Wait>,
     reserve: u64,
     // An active diagnostic and the subsequent production attempt have
     // separate windows, even when the same lane can be reused.
@@ -731,7 +751,10 @@ pub(crate) fn diagnostic_generating(e: &Epoch, at: i64) -> bool {
 
 fn proof_only(e: &Epoch) -> bool {
     matches!(e.phase, Phase::ReadyPair | Phase::Landed)
-        || (e.inventory == "ready-pair" && !live(e) && e.artifacts.is_empty())
+        || (e.phase != Phase::Repair
+            && e.inventory == "ready-pair"
+            && !live(e)
+            && e.artifacts.is_empty())
 }
 fn current_phase(e: &Epoch) -> Phase {
     if proof_only(e) {
@@ -929,6 +952,8 @@ struct TaskContext<'a> {
     boot: &'a str,
     at: i64,
     paused: bool,
+    repairs: &'a BTreeMap<u64, repair::Wait>,
+    measurements: &'a Measurements,
 }
 
 impl TaskContext<'_> {
@@ -961,6 +986,97 @@ impl TaskContext<'_> {
             && s.total.is_none())
         .then_some(scan.read)
     }
+
+    fn checked_archive(&self, e: &Epoch) -> Option<LocalScan> {
+        let s = &e.sample;
+        let scan = s.local_scan?;
+        let member = scan.archive?;
+        (matches!(e.phase, Phase::Warmup | Phase::Generate)
+            && ratio::local_replay(e, self.node, self.boot, self.at)
+            && (member == e.epoch || e.private_tail.is_some_and(|t| t.through == member))
+            && scan.total > 0
+            && scan.read <= scan.total
+            && (e.owner.as_ref()?.observed..=s.at).contains(&scan.since)
+            && s.slot.is_none()
+            && s.target.is_none()
+            && s.tx.is_none()
+            && s.bytes.is_none()
+            && s.total.is_none())
+        .then_some(scan)
+    }
+}
+
+// Preserve the shape of an empirical distribution after replacing its
+// midpoint with a live estimate. Step::duration uses the upper middle value.
+fn center(times: &mut [f64], seconds: f64) {
+    if let Some(&p50) = times.get(times.len() / 2) {
+        for t in times {
+            *t = (*t / p50) * seconds;
+        }
+    }
+}
+
+// A clock without a completion cursor can run past its prior. Retain an
+// allowance for the overrun, bounded by one more nominal pass.
+fn remaining(prior: f64, elapsed: f64) -> f64 {
+    (prior - elapsed).max((elapsed * 0.25).min(prior)).max(1.)
+}
+
+// A diagnostic can run well past the legacy runtime limit while it is
+// advancing. Its stall window is a lower bound on the calendar reservation,
+// not a prediction that the production replay has advanced.
+fn diagnostic_seconds(e: &Epoch, at: i64, stages: &[Step]) -> f64 {
+    let s = &e.sample;
+    let Some(changed) = s.diagnostic_progress_at else {
+        return remaining(
+            storage::policy::REPAIR_SECONDS as f64,
+            at.saturating_sub(e.since).max(0) as f64,
+        );
+    };
+    let window = crate::executor::stall::SECONDS as f64;
+    if changed < e.since
+        || !(0..=pace::MAX_GAP).contains(&at.saturating_sub(changed))
+        || (s.at != 0 && !(changed..=at).contains(&s.at))
+    {
+        return window;
+    }
+    let prior = |phase| {
+        stages
+            .iter()
+            .find(|s| s.phase == phase)
+            .map_or(0., |s| s.duration(0.5) as f64)
+    };
+    if s.slot.is_none() {
+        // Before the first slot the copy, startup, and full replay still
+        // belong to this private attempt. Reserve them at comparable rates.
+        return (prior(Phase::Warmup) + prior(Phase::Generate)).max(window);
+    }
+    for phase in [Phase::Generate, Phase::Warmup] {
+        if let Some((total, done, rate)) = counters(e, phase) {
+            let after = if phase == Phase::Warmup {
+                prior(Phase::Generate)
+            } else {
+                0.
+            };
+            // A stationary or first sample still has a known slot range.
+            // The stall timeout alone is not a completion estimate.
+            let left = (total - done) as f64;
+            let seconds =
+                if let Some(r) = rate.filter(|r| r.is_finite() && *r > 0. && *r <= SLOTS as f64) {
+                    left / r
+                } else if s.fresh_through(at).is_some()
+                    && e.owner.as_ref().is_some_and(|owner| {
+                        owner.matched && !owner.remote && s.at >= owner.observed
+                    })
+                {
+                    prior(phase) * left / total as f64
+                } else {
+                    return window;
+                };
+            return (seconds + after).max(window);
+        }
+    }
+    window
 }
 
 fn task<'a>(
@@ -974,9 +1090,19 @@ fn task<'a>(
     use Phase::*;
     let TaskContext { at, paused, .. } = *ctx;
     let proof_only = proof_only(e);
-    let current = current_phase(e);
     let done = e.delivery_complete();
     let live = live(e);
+    let repair = (e.phase == Repair).then(|| {
+        ctx.repairs
+            .get(&e.epoch)
+            .copied()
+            .unwrap_or_else(|| repair::assumed(e, l, at))
+    });
+    let current = if repair.is_some_and(|w| w.delivery) {
+        LocalChecks
+    } else {
+        current_phase(e)
+    };
     let blocked = !done
         && !live
         && (paused
@@ -993,21 +1119,46 @@ fn task<'a>(
     // number of bytes expected to traverse the network.
     let jet = sizes.jet.unwrap_or(budget);
     let cold = sizes.snapshot.unwrap_or(l.cold_snapshot);
+    let clock = ctx.measurements.clock(e.epoch);
+    let stalled = clock.is_some_and(|c| c.stalled(at));
     let scan_rate = l
         .system_scope
         .as_ref()
         .filter(|_| {
-            !e.held
-                && !e.imported
-                && !diagnostic_replay(e)
-                && e.phase != External
-                && (!live || e.operation.is_some())
+            repair.is_some()
+                || !e.held && !e.imported && e.phase != External && (!live || e.operation.is_some())
         })
         .and_then(|scope| scope.snapshot_read_rate());
+    let read_bps = scan_rate.map_or(l.verify_bps, |r| l.verify_bps.min(r.get() as f64));
+    // Agave has to read and unpack the compressed image after the guardian
+    // checksum. Its first slot is a separate event from completing that read.
+    let startup = if e.profile == crate::replay::AGAVE_V3 {
+        (cold as f64 / read_bps).max(180.)
+    } else {
+        180.
+    };
+    let warmup = e.warmup_slots as f64 / l.prior_sps;
+    // A prior attempt may have reached generation and failed much later.
+    // Its measured warmup is still useful for this same snapshot size and
+    // slot range, especially when unpacking costs more than a compressed read.
+    // Never train peers or shorten the cold estimate with a failed attempt.
+    let prior_warmup = if e.profile == crate::replay::AGAVE_V3 && e.snapshot_bytes > 0 {
+        obs.iter().rev().find_map(|o| {
+            (o.epoch == e.epoch
+                && o.profile == e.profile
+                && o.snapshot == e.snapshot_bytes
+                && o.warmup == e.warmup_slots
+                && o.seconds.contains_key(&Generate))
+            .then(|| o.seconds.get(&Warmup).copied())
+            .flatten()
+        })
+    } else {
+        None
+    };
     let sequence = [
         (Preflight, 30.),
         (Acquire, cold as f64 / l.transfer_bps),
-        (Warmup, e.warmup_slots as f64 / l.prior_sps + 180.),
+        (Warmup, warmup + startup),
         (
             Generate,
             SLOTS as f64 * if e.private_tail.is_some() { 2. } else { 1. } / l.prior_sps,
@@ -1032,11 +1183,18 @@ fn task<'a>(
     let mut stages = vec![];
     let mut pct_done = 0f64;
     let mut progress_note = "";
-    let mut plan_only = false;
+    let mut plan_only = repair.is_some();
     let mut completed = 0f64;
     let mut total = 0f64;
+    let final_scan = ctx.checked_archive(e);
     for (i, (phase, fallback)) in sequence.into_iter().enumerate() {
         if proof_only && i < start {
+            continue;
+        }
+        // A successful node can exit between polls with its guardian
+        // still labeled Warmup. Its final archive scan replaces the rest
+        // of replay, including generation, and leaves delivery untouched.
+        if phase == Generate && current == Warmup && final_scan.is_some() {
             continue;
         }
         // One sample per epoch and stage. A retry cannot crowd out peers.
@@ -1096,6 +1254,14 @@ fn task<'a>(
                 }
             }
         }
+        if phase == Warmup
+            && times.len() < 3
+            && let Some(secs) = prior_warmup
+        {
+            // This duration includes the guardian pass. A live slot below
+            // switches to the actual replay pace and drops all setup costs.
+            prior = prior.max(secs as f64 - scan_secs);
+        }
         let median = if times.len() < 3 {
             prior
         } else {
@@ -1107,22 +1273,74 @@ fn task<'a>(
             continue;
         }
         let mut base = median;
-        if running
+        if running && let Some(scan) = final_scan {
+            // The producer exited. Its guardian hashes each archive in
+            // order, including a private tail, before closing this stage.
+            let rate = clock.and_then(pace::Clock::rate);
+            let left = scan.total - scan.read;
+            let tail = if scan.archive == Some(e.epoch) && e.private_tail.is_some() {
+                jet
+            } else {
+                0
+            };
+            base = (left.saturating_add(tail) as f64 / rate.unwrap_or(l.verify_bps)).max(1.);
+            plan_only = rate.is_none() || stalled || left == 0;
+            progress_note = "Guardian archive checksum. Delivery still requires verification";
+            times.clear();
+        } else if running
+            && phase == Acquire
+            && s.local_scan.is_none()
+            && let Some(since) = s.verifying_since.filter(|&t| (e.since..=at).contains(&t))
+        {
+            // The SDK has exited. Its final byte count cannot track the
+            // guardian's independent, possibly throttled integrity check.
+            let elapsed = (at - since) as f64;
+            base = 0.;
+            scan_secs = remaining(cold as f64 / read_bps, elapsed);
+            plan_only = true;
+            progress_note =
+                "Download finished. Snapshot checksum time estimated from size and read rate";
+            times.clear();
+        } else if running
+            && phase == Warmup
+            && s.local_scan.is_none()
+            && s.slot.is_none()
+            && ctx.current_sample(e)
+        {
+            scan_secs = 0.;
+            let elapsed = clock.map_or(0., |c| (s.at - c.advanced) as f64);
+            // Do not subtract dispatch age, checksum pauses or time spent
+            // restoring from the unreplayed warmup slots.
+            let setup = (median - warmup).max(0.);
+            base = median - setup + remaining(setup, elapsed).min(setup);
+            center(&mut times, base);
+            plan_only = true;
+            progress_note = "Restoring the snapshot before the first warmup slot";
+        } else if running
             && !downloading
             && let Some(rate) = rate
         {
-            plan_only = true;
-            if phase == Warmup && s.local_scan.is_none() && ctx.current_sample(e) {
-                // The first node sample replaces the guardian's scan.
-                // Dispatch age also includes the scan and any pauses.
-                scan_secs = 0.;
-                progress_note = "Waiting for the first warmup slot";
+            let read = ctx.checked_snapshot_bytes(e);
+            let measured = read.and_then(|_| clock.and_then(pace::Clock::rate));
+            let cap = rate.get() as f64;
+            scan_secs =
+                cold.saturating_sub(read.unwrap_or(0)) as f64 / measured.unwrap_or(cap).min(cap);
+            plan_only = measured.is_none() || stalled || read == Some(cold);
+            progress_note = if plan_only {
+                "Snapshot read time reserved at the device cap. Pressure may extend it"
             } else {
-                let read = ctx.checked_snapshot_bytes(e).unwrap_or(0);
-                scan_secs = cold.saturating_sub(read) as f64 / rate.get() as f64;
-                progress_note =
-                    "Snapshot read time reserved at the device cap. Pressure may extend it";
-            }
+                "Snapshot checksum follows the guardian's observed read pace"
+            };
+        } else if running
+            && matches!(phase, Acquire | Warmup)
+            && let Some(read) = ctx.checked_snapshot_bytes(e)
+        {
+            let measured = clock.and_then(pace::Clock::rate);
+            base = cold.saturating_sub(read) as f64 / measured.unwrap_or(l.verify_bps)
+                + if phase == Warmup { prior } else { 0. };
+            plan_only = measured.is_none() || stalled || read == cold;
+            progress_note = "Guardian checksum before the next stage";
+            times.clear();
         } else if running {
             let measured = match phase {
                 Readback if e.needs_readback_timing() => {
@@ -1149,12 +1367,7 @@ fn task<'a>(
             };
             if let Some(seconds) = measured {
                 base = seconds as f64;
-                // Step::duration rounds the P50 index up for even lengths.
-                if let Some(&p50) = times.get(times.len() / 2) {
-                    for t in &mut times {
-                        *t = (*t / p50) * base;
-                    }
-                }
+                center(&mut times, base);
                 progress_note = if phase == Readback && plan_only {
                     "Waiting for a fresh ordered hash checkpoint. Time reserved for planning only"
                 } else if phase == Readback {
@@ -1180,20 +1393,45 @@ fn task<'a>(
                     (s.at, 0.8)
                 };
                 if observed_at <= 0
+                    || stalled && !supervised_readback(e, phase)
                     || !(0..=pace::MAX_GAP).contains(&at.saturating_sub(observed_at))
                 {
                     plan_only = true;
                     progress_note = "Last observed progress is stale. ETA uses mostly prior rates";
                     weight = weight.min(0.1);
                 }
-                let baseline = units as f64 / median;
+                let rate = if matches!(phase, Acquire | Upload | Warmup) {
+                    clock.and_then(pace::Clock::rate).or(rate)
+                } else {
+                    rate
+                };
+                // An Agave slot proves startup has ended. Charging the
+                // compressed image again here overstates a short warmup.
+                let baseline = if phase == Warmup && e.profile == crate::replay::AGAVE_V3 {
+                    l.prior_sps
+                } else {
+                    units as f64 / median
+                };
                 let speed = rate
                     .filter(|v| v.is_finite() && *v > 0.)
                     .map_or(baseline, |v| weight * v + (1. - weight) * baseline);
                 base = (units.saturating_sub(done) as f64 / speed.max(0.000001)).max(1.);
-                for t in &mut times {
-                    *t *= base / median
+                if supervised_readback(e, phase) && !plan_only {
+                    // The clock belongs to the ordered checkpoint. Repeated
+                    // polls cannot move that same completion time forward.
+                    let elapsed = at.saturating_sub(observed_at) as f64;
+                    if elapsed < base {
+                        base -= elapsed;
+                    } else {
+                        plan_only = true;
+                        progress_note = "Awaiting another ordered hash checkpoint";
+                    }
                 }
+                if done == units || e.operation.is_some() && rate == Some(0.) {
+                    plan_only = true;
+                    progress_note = "Waiting for fresh progress or a completion receipt";
+                }
+                center(&mut times, base);
             } else {
                 let elapsed = at.saturating_sub(e.since).max(0) as f64;
                 times.retain(|&t| t > elapsed);
@@ -1205,12 +1443,15 @@ fn task<'a>(
                 } else {
                     // Once this floor is reached, each replan would otherwise
                     // advertise the same few minutes left indefinitely.
-                    plan_only = elapsed >= median * 0.90;
-                    (median - elapsed).max(median * 0.10)
+                    plan_only = elapsed >= median * 0.80;
+                    remaining(median, elapsed)
                 };
                 progress_note = if phase == LocalChecks && s.local_playback.is_some() {
                     plan_only = true;
                     "Waiting for fresh movement in each remaining local reader"
+                } else if phase == Commit && s.final_check.is_some() {
+                    plan_only = true;
+                    "Awaiting fresh archive checksum progress"
                 } else if phase == Playback && !e.imported {
                     plan_only = true;
                     "Awaiting public reader progress or final checks"
@@ -1234,22 +1475,7 @@ fn task<'a>(
     // complete any stage or supply resident bytes to the fresh attempt.
     let diagnostic = diagnostic_replay(e);
     if diagnostic {
-        let estimate = if e.sample.diagnostic_progress_at.is_some() {
-            // Project occupancy to the end of the cohort. No forecast
-            // releases a live reservation or stops its guardian.
-            let end = (e.private_tail.map_or(e.epoch, |tail| tail.through) + 1) * SLOTS;
-            let window = crate::executor::stall::SECONDS as f64;
-            e.sample
-                .slot
-                .zip(e.sample.forecast_sps())
-                .filter(|(_, rate)| rate.is_finite() && *rate > 0.)
-                .map_or(window, |(slot, rate)| {
-                    (end.saturating_sub(slot) as f64 / rate).max(window)
-                })
-        } else {
-            let elapsed = at.saturating_sub(e.since).max(0);
-            (storage::policy::REPAIR_SECONDS - elapsed).max(1) as f64
-        };
+        let estimate = diagnostic_seconds(e, at, &stages);
         stages.insert(
             0,
             Step {
@@ -1263,6 +1489,13 @@ fn task<'a>(
         plan_only = true;
     }
     let restore = parked_input(e, storage, l);
+    if let Some(row) = controller_snapshot(e, storage).filter(|r| active_return(r))
+        && let Some(warmup) = stages.first_mut().filter(|s| s.phase == Warmup)
+    {
+        warmup.scan_secs += active_restore_seconds(row, e.snapshot_bytes, l);
+        plan_only = true;
+        progress_note = "Snapshot return and cleanup must finish before warmup";
+    }
     let reserve = if done {
         0
     } else if is_delivery(current) {
@@ -1331,6 +1564,7 @@ fn task<'a>(
         portable_return,
         stages,
         restore,
+        repair,
         reserve,
         needs,
         generation_ram: None,
@@ -1434,6 +1668,7 @@ struct Inputs<'a> {
     limits: &'a Limits,
     at: i64,
     release: i64,
+    paused: bool,
     cap: Use,
     map_ok: bool,
     pinned: &'a [bool],
@@ -1445,6 +1680,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         limits: l,
         at,
         release,
+        paused,
         cap,
         map_ok,
         pinned,
@@ -1493,7 +1729,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         let mut time = at;
         if !secs.is_empty() && !j.live() {
             time = time.max(e.restart_after);
-            if j.blocked {
+            if j.blocked && j.repair.is_none() {
                 reasons.push(if proof_only(e) && !e.held {
                     "Requires authenticated receipt recovery or validation of the existing pair"
                         .into()
@@ -1512,6 +1748,30 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         let mut offset = 0;
         while offset < secs.len() {
             let group = window(j.stages[offset].phase);
+            // Start a fresh production attempt only after the private
+            // diagnostic and the estimated repair work. These waits can
+            // overlap queueing, backoff and a paused campaign.
+            if offset == usize::from(diagnostic_replay(e))
+                && let Some(wait) = j.repair
+            {
+                let diagnostic = if diagnostic_replay(e) { secs[0] } else { 0 };
+                time = time
+                    .max(at + diagnostic + wait.seconds)
+                    .max(e.restart_after);
+                let kind = if wait.delivery {
+                    "delivery retry"
+                } else {
+                    "full retry"
+                };
+                reasons.push(format!(
+                    "{} ({} s) before a {kind}",
+                    wait.basis, wait.seconds
+                ));
+                if paused || e.held || e.imported {
+                    time = time.max(release);
+                    reasons.push("Awaiting handoff or resume".into());
+                }
+            }
             let count = j.stages[offset..]
                 .iter()
                 .take_while(|s| window(s.phase) == group)
@@ -1744,6 +2004,8 @@ fn forecast_with_storage(
         &Intake::full(cfg),
         &mut ratio::History::default(),
         0,
+        &BTreeMap::new(),
+        None,
     )
 }
 
@@ -1760,6 +2022,8 @@ fn scoped_forecast(
     intake: &Intake,
     history: &mut ratio::History,
     proven: usize,
+    repairs: &BTreeMap<u64, repair::Wait>,
+    previous: Option<&Measurements>,
 ) -> Result<Plan> {
     l.validate()?;
     ensure!(
@@ -1775,12 +2039,15 @@ fn scoped_forecast(
         "invalid restart horizon"
     );
     let observed_ratio = history.observe(cfg, rows, obs, &h.boot, at);
-    let measurements = Measurements::collect(rows, obs, history, &cfg.node, &h.boot, at);
+    let mut measurements = Measurements::collect(rows, obs, history, &cfg.node, &h.boot, at);
+    measurements.track(previous, rows, &cfg.node, &h.boot, at);
     let ctx = TaskContext {
         node: &cfg.node,
         boot: &h.boot,
         at,
         paused,
+        repairs,
+        measurements: &measurements,
     };
     let mut jobs = rows
         .iter()
@@ -1887,6 +2154,7 @@ fn scoped_forecast(
         limits: l,
         at,
         release: at + l.assume_unblock_secs,
+        paused,
         cap,
         map_ok,
         pinned: &pinned,
@@ -2158,6 +2426,7 @@ pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
     scale.observe(&rows, &db.config.node, &h, at);
     let mut effective = l.clone();
     effective.max_lanes = scale.limit(l);
+    let prior = latest(&db.conn)?;
     let mut p = scoped_forecast(
         &db.config,
         &rows,
@@ -2170,13 +2439,15 @@ pub fn replan(db: &State, l: &Limits) -> Result<Plan> {
         &Intake::load(&db.conn, &db.config)?,
         &mut history,
         scale.proven,
+        &repair::estimates(&db.conn, &rows, &effective, at)?,
+        prior.as_ref().map(|p| &p.measurements),
     )?;
     p.proven = scale.proven;
     p.target = scale.target(l).min(h.cores.len() / l.cpu_per_lane);
     if p.target < effective.max_lanes.min(h.cores.len() / l.cpu_per_lane) {
         p.trial = p.target + 1;
     }
-    if let Some(old) = latest(&db.conn)? {
+    if let Some(old) = prior {
         explain_change(&mut p, &old);
         p.previous = Some(old.eta);
         p.id = old.id
@@ -2420,6 +2691,8 @@ mod tests {
             boot: "boot",
             at: AT,
             paused: false,
+            repairs: &BTreeMap::new(),
+            measurements: &Measurements::default(),
         };
         let t = task(&e, &[], &l, &ctx, &[], sizes);
         assert_eq!(t.stages[0].phase, Phase::Generate);
@@ -2522,6 +2795,130 @@ mod tests {
             snapshot_io_pause_bp: Some(100),
         });
         (c, e, l, h)
+    }
+
+    #[test]
+    fn agave_retry_uses_a_completed_warmup_without_pricing_the_checksum_twice() -> Result<()> {
+        let (c, mut e, l, h) = scoped_snapshot();
+        e.phase = Phase::Warmup;
+        e.profile = crate::replay::AGAVE_V3.into();
+        let mut o = obs(e.epoch);
+        o.success = false;
+        o.profile = e.profile.clone();
+        o.snapshot = e.snapshot_bytes;
+        o.warmup = e.warmup_slots;
+        o.seconds.insert(Phase::Warmup, 24000);
+        let seconds = |e: &Epoch, o: &Observation| -> Result<i64> {
+            Ok(forecast(
+                &c,
+                std::slice::from_ref(e),
+                &l,
+                &h,
+                std::slice::from_ref(o),
+                false,
+                AT,
+            )?
+            .epochs[0]
+                .phase_eta
+                - AT)
+        };
+        assert_eq!(seconds(&e, &o)?, 24000);
+        for i in 0..5 {
+            let mut wrong = o.clone();
+            match i {
+                0 => wrong.epoch += 1,
+                1 => wrong.snapshot += 1,
+                2 => wrong.warmup += 1,
+                3 => wrong.profile.clear(),
+                _ => {
+                    wrong.seconds.remove(&Phase::Generate);
+                }
+            }
+            assert!(seconds(&e, &wrong)? < 24000);
+        }
+        active(&mut e, l.ram_per_lane);
+        e.sample.local_scan = Some(LocalScan {
+            archive: None,
+            total: e.snapshot_bytes,
+            read: 160 << 20,
+            since: AT,
+        });
+        assert_eq!(seconds(&e, &o)?, 23990);
+        e.sample.local_scan = None;
+        e.sample.slot = Some(e.epoch * SLOTS - 61);
+        assert_eq!(seconds(&e, &o)?, 30);
+        Ok(())
+    }
+
+    #[test]
+    fn clock_separates_scan_startup_warmup_and_a_restarted_owner() -> Result<()> {
+        let (c, mut e, l, h) = scoped_snapshot();
+        e.phase = Phase::Warmup;
+        e.profile = crate::replay::AGAVE_V3.into();
+        active(&mut e, l.ram_per_lane);
+        let next = |e: &Epoch, previous: Option<&Measurements>| {
+            scoped_forecast(
+                &c,
+                std::slice::from_ref(e),
+                &l,
+                &h,
+                &[],
+                false,
+                e.sample.at,
+                &[],
+                &Intake::full(&c),
+                &mut ratio::History::default(),
+                0,
+                &BTreeMap::new(),
+                previous,
+            )
+        };
+        e.sample.local_scan = Some(LocalScan {
+            archive: None,
+            total: e.snapshot_bytes,
+            read: 0,
+            since: AT,
+        });
+        let first = next(&e, None)?;
+        let scan = e.snapshot_bytes as f64 / (16 << 20) as f64;
+        let slots = e.warmup_slots as f64 / l.prior_sps;
+        assert_eq!(
+            first.epochs[0].phase_eta - AT,
+            (scan * 2. + slots).ceil() as i64
+        );
+        e.sample.at += 60;
+        e.sample.local_scan.as_mut().unwrap().read = (8 << 20) * 60;
+        let slow = next(&e, Some(&first.measurements))?;
+        assert_eq!(
+            slow.epochs[0].phase_eta - AT,
+            (scan * 3. + slots).ceil() as i64
+        );
+        assert!(!slow.epochs[0].plan_only);
+        let saved = serde_json::from_slice(&serde_json::to_vec(&slow.measurements)?)?;
+        e.sample.at += 120;
+        let idle = next(&e, Some(&saved))?;
+        e.sample.at += 61;
+        let stalled = next(&e, Some(&idle.measurements))?;
+        assert!(stalled.epochs[0].plan_only);
+        e.sample.at += 60;
+        e.sample.local_scan = None;
+        let startup = next(&e, Some(&stalled.measurements))?;
+        assert_eq!(
+            startup.epochs[0].phase_eta - e.sample.at,
+            (scan + slots).ceil() as i64
+        );
+        e.sample.at += 60;
+        let later = next(&e, Some(&startup.measurements))?;
+        assert_eq!(later.epochs[0].phase_eta, startup.epochs[0].phase_eta);
+        e.owner.as_mut().unwrap().iid.push('2');
+        let changed = next(&e, Some(&later.measurements))?;
+        assert_eq!(changed.epochs[0].phase_eta, later.epochs[0].phase_eta + 60);
+        assert_eq!(changed.epochs[0].pct, 0.);
+        e.sample.slot = Some(e.epoch * SLOTS - 61);
+        let warm = next(&e, Some(&changed.measurements))?;
+        assert_eq!(warm.epochs[0].phase_eta - e.sample.at, 30);
+        assert_eq!(warm.epochs[0].pct, 50.);
+        Ok(())
     }
 
     #[test]
@@ -2656,6 +3053,12 @@ mod tests {
         assert_eq!(make(&e, &l)?.epochs[0].phase_eta - AT, 6454);
         e.sample.verifying_since = Some(AT);
         assert_eq!(make(&e, &l)?.epochs[0].phase_eta - AT, 6453);
+        e.since -= 7200;
+        e.sample.verifying_since = Some(AT - 600);
+        let verifying = make(&e, &l)?;
+        assert_eq!(verifying.epochs[0].phase_eta - AT, 5853);
+        assert!(verifying.epochs[0].plan_only);
+        assert_eq!(verifying.epochs[0].pct, 0.);
         e.phase = Phase::Warmup;
         active(&mut e, l.ram_per_lane);
         e.sample = Sample {
@@ -2670,10 +3073,13 @@ mod tests {
         };
         let mut ordinary = l.clone();
         ordinary.system_scope = None;
+        let hashing = make(&e, &l)?;
         assert_eq!(
-            make(&e, &l)?.epochs[0].phase_eta,
+            hashing.epochs[0].phase_eta,
             make(&e, &ordinary)?.epochs[0].phase_eta
         );
+        assert_eq!(hashing.epochs[0].stages[1].phase, Phase::LocalChecks);
+        assert_eq!(hashing.epochs[0].observed_pct(&e), None);
         Ok(())
     }
 
@@ -3164,6 +3570,95 @@ mod tests {
     }
 
     #[test]
+    fn repair_wait_separates_live_diagnosis_queue_and_production() -> Result<()> {
+        use Phase::*;
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Repair;
+        e.archive_bytes = 200 * GB;
+        e.inventory = "ready-pair".into();
+        e.sample.slot = Some(e.epoch * SLOTS + 12_000);
+        e.sample.sps = Some(2.);
+        e.sample.diagnostic_progress_at = Some(AT);
+        let make = |e: &Epoch, delivery, paused| {
+            let wait = repair::Wait {
+                seconds: 300,
+                basis: "Repair estimate from the active ticket",
+                delivery,
+            };
+            scoped_forecast(
+                &c,
+                std::slice::from_ref(e),
+                &l,
+                &h,
+                &[],
+                paused,
+                AT,
+                &[],
+                &Intake::full(&c),
+                &mut ratio::History::default(),
+                0,
+                &BTreeMap::from([(e.epoch, wait)]),
+                None,
+            )
+        };
+        let full = make(e, false, false)?;
+        let f = &full.epochs[0];
+        assert!(f.plan_only && f.assumption.starts_with("Repair estimate"));
+        assert_eq!(
+            (f.start, f.pct, f.epoch_pct, full.growth),
+            (AT + 300, 0., 0., 0)
+        );
+        let phases = [
+            Preflight,
+            Acquire,
+            Warmup,
+            Generate,
+            LocalChecks,
+            Upload,
+            Readback,
+            Playback,
+            Commit,
+        ];
+        assert!(f.stages.iter().map(|s| s.phase).eq(phases));
+        let retry = make(e, true, false)?;
+        assert_eq!(retry.epochs[0].reserve, l.staging);
+        assert!(
+            retry.epochs[0]
+                .stages
+                .iter()
+                .map(|s| s.phase)
+                .eq(phases.into_iter().skip(4))
+        );
+        e.restart_after = AT + 600;
+        assert_eq!(make(e, false, false)?.epochs[0].start, AT + 600);
+        assert_eq!(
+            make(e, false, true)?.epochs[0].start,
+            AT + l.assume_unblock_secs.max(600)
+        );
+        active(e, l.ram_per_lane);
+        let live = make(e, false, false)?;
+        let f = &live.epochs[0];
+        assert_eq!((f.start, f.pct, f.epoch_pct), (AT, 0., 0.));
+        assert_eq!(f.stages[0].phase, Repair);
+        assert_eq!(f.phase_eta, AT + 210_000);
+        assert_eq!(f.stages[1].start, f.phase_eta + 300);
+        assert!(f.stages[1..].iter().map(|s| s.phase).eq(phases));
+        e.sample.sps = None;
+        assert_eq!(make(e, false, false)?.epochs[0].phase_eta, f.phase_eta);
+        e.sample.sps = Some(0.);
+        assert_eq!(make(e, false, false)?.epochs[0].phase_eta, f.phase_eta);
+        e.sample.slot = None;
+        let copying = make(e, false, false)?;
+        assert!(copying.epochs[0].phase_eta > AT + 216_000);
+        e.sample.slot = Some(e.epoch * SLOTS + 12_000);
+        e.since -= 1000;
+        e.sample.diagnostic_progress_at = Some(AT - 181);
+        assert_eq!(make(e, false, false)?.epochs[0].phase_eta, AT + 1800);
+        Ok(())
+    }
+
+    #[test]
     fn advancing_repairs_keep_their_reservation_beyond_the_old_deadline() -> Result<()> {
         let (c, mut rows, l, h) = fixture(2);
         let e = &mut rows[0];
@@ -3544,6 +4039,8 @@ mod tests {
                 &Intake::full(&c),
                 &mut ratio::History::default(),
                 proven,
+                &BTreeMap::new(),
+                None,
             )
         };
         let cold = build(&rows, 7, AT, false)?;
@@ -4022,6 +4519,20 @@ mod tests {
             assert_eq!(p.epochs[1].start, AT);
             assert_eq!(p.epochs[0].start, p.epochs[1].eta);
             assert!(!p.epochs[1].assumption.contains("Restore"));
+            let verify = 300;
+            let pass = (15 * GB).div_ceil(65_000_000) as i64;
+            let left = if phase == storage::Phase::Restoring {
+                2 * pass + verify
+            } else {
+                pass + verify
+            };
+            assert_eq!(p.epochs[1].phase_eta - AT, 180 + left);
+            assert!(p.epochs[1].plan_only);
+            storage[0].age_secs = 60;
+            let later = plan(&storage)?;
+            assert_eq!(later.epochs[1].phase_eta, p.epochs[1].phase_eta - 60);
+            assert_eq!(later.epochs[1].reserve, p.epochs[1].reserve);
+            storage[0].age_secs = 0;
             storage[0].controller_restore = false;
             assert_eq!(plan(&storage)?.epochs[0].start, AT);
             storage[0].controller_restore = true;
@@ -4241,6 +4752,9 @@ mod tests {
         assert_eq!(idle.epochs[0].phase_eta, burst.epochs[0].phase_eta);
         assert_eq!(idle.epochs[0].reserve, l.staging);
         assert_eq!(rows[0].sample.bps, Some(0.));
+        rows[0].sample.at = AT + 30;
+        let repeated = forecast(&c, &rows, &l, &h, &[], false, AT + 30)?;
+        assert_eq!(repeated.epochs[0].phase_eta, burst.epochs[0].phase_eta);
         // The guardian continues polling, but the hash stream has stopped.
         rows[0].sample.at = AT + 181;
         let stale = forecast(&c, &rows, &l, &h, &[], false, AT + 181)?;

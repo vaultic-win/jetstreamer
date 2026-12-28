@@ -261,12 +261,12 @@ mod mutation;
 mod report;
 pub use mutation::StatusOperation;
 pub use report::report;
-#[cfg(test)]
-pub(crate) use report::tests::managed_replay_status;
 pub(crate) use report::{
-    cleanup_landed_status, export_predecessor, import_predecessor, report_with_takeover,
+    cleanup_landed_status, export_predecessor, import_predecessor, report_inner,
     status_cleanup_pending,
 };
+#[cfg(test)]
+pub(crate) use report::{report_with_takeover, tests::managed_replay_status};
 
 #[cfg(test)]
 #[allow(dead_code)]

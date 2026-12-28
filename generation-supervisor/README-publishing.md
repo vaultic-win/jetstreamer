@@ -86,8 +86,15 @@ including idle epochs, and reconciles individual owner and phase changes
 between cycles. Progress uses the measured archive size, elapsed execution,
 forecast remaining milliseconds, sample time in UTC and phase
 (`verification`, `replay`, `upload` or `readback`). Imported, held and
-unowned jobs cannot publish. A matched executor and a fresh forecast are
-required. Repair tasks with no such executor do not get a fresh countdown.
+unowned jobs cannot publish. A live executor or an eligible open repair
+ticket must have a fresh forecast.
+
+The controller checks phase and owner changes between inventories. It
+refreshes an expired estimate or a shift of at least 10% of the newly
+estimated time left, with that threshold bounded between one and 30 minutes.
+The countdown ends at the expected readiness commit. Finishing replay
+still leaves local checks, upload, readback and public playback.
+
 An executing controller automatically checks for **orphaned status files**
 on each accepted inventory. It can also use the last audited inventory while
 it is fresh after a restart or a change of assignment. Only epochs in both
@@ -118,15 +125,35 @@ and a fresh matching pair. The separate `retire_inactive` API requires
 terminal and drain evidence plus a caller-supplied all-host inactivity check,
 including on recovery. A missing local PID never authorizes removal.
 
-### Diagnostic replay status
+### Repair and diagnostic status
+
+After a failure, the exclusive controller can replace its own previous
+countdown with `verification` while the ticket remains open. It checks the
+original order, failed result, physical drain, any diagnostic drain and
+the current production file. The repair clock starts when the ticket
+opens. The size is the measured production JET length, including zero
+before output exists. The controller defers the update if it cannot
+establish custody, if a transfer or retry is pending, or while paused
+or draining. A plan alone cannot create a status.
+
+The forecast includes the wait for a fix, another run and delivery.
+A sealed delivery retry skips production. The repair agent can estimate
+the remaining investigation, testing and release work. Its estimate
+expires after six hours or at the predicted retry time, whichever comes
+first. With no current estimate the planner uses the remaining duration
+of comparable repairs that lasted at least this long. If fewer than
+three qualify, it uses ticket age and the configured unblock allowance.
+An unresolved dependency can push the date out again. Estimates grant
+no retry or publication authority.
 
 While a repair runs a private diagnostic, the controller reports `replay`
 only after fresh slot progress from the live child. It checks the active
 ticket, worker identity and private workspace and measures the epoch’s
 actual JET bytes. The clock starts with that diagnostic invocation.
-The estimated arrival includes the remaining diagnostic, a fresh production
-run and delivery through checksum publication. A queued ticket, setup copy
-or stale sample cannot take ownership. A missed sample is retried on the
+The estimate includes the rest of the diagnostic, repair, scheduling,
+a fresh production run and delivery through checksum publication. A
+diagnostic still copying its inputs or reporting stale progress cannot
+take over the countdown. The controller retries a missed sample on the
 next fresh tick.
 
 Only progress metadata leaves the host. Diagnostic files remain in the

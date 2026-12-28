@@ -169,6 +169,7 @@ mod tests {
             decision: goal::Decision {
                 outcome: Outcome::RequestMoreTime,
                 handover: None,
+                repair_seconds: None,
                 activity: None,
                 restart_stage: false,
                 basis: String::new(),

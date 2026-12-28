@@ -26,7 +26,7 @@ struct Archive {
 pub(crate) fn status_cleanup_pending(db: &State, n: u64) -> Result<bool> {
     Ok(db.conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM evidence WHERE epoch=?1 AND kind IN
-             ('status_result','status_predecessor','status_unsent','status_event','status_journal_archive'))
+             ('status_result','status_predecessor','status_unsent','status_refused','status_event','status_journal_archive'))
          AND NOT EXISTS(SELECT 1 FROM evidence WHERE epoch=?1 AND kind='status_journals_removed')",
         [n],
         |r| r.get(0),
@@ -117,10 +117,11 @@ fn capture(db: &State, n: u64) -> Result<Archive> {
     let base = db.dir.join("status");
     let mut archive = Archive::default();
     let mut owned = BTreeMap::new();
+    let mut refused = BTreeMap::new();
     let mut events = BTreeSet::new();
     let mut stmt = db.conn.prepare(
         "SELECT kind,sha,data FROM evidence WHERE epoch=? AND kind IN
-         ('status_result','status_predecessor','status_unsent','status_event')",
+         ('status_result','status_predecessor','status_unsent','status_refused','status_event')",
     )?;
     let mut rows = stmt.query([n])?;
     while let Some(row) = rows.next()? {
@@ -154,6 +155,15 @@ fn capture(db: &State, n: u64) -> Result<Archive> {
                         && owned.insert(id, Some(b)).is_none(),
                     "foreign or duplicate status path"
                 );
+            }
+            "status_refused" => {
+                let proof: mutation::Refusal = serde_json::from_str(&raw)?;
+                let id = proof.operation.operation_id.parse()?;
+                ensure!(
+                    proof.operation.epoch == n && owned.insert(id, None).is_none(),
+                    "conflicting refused status"
+                );
+                refused.insert(id, proof);
             }
             "status_unsent" => {
                 let op: StatusOperation = serde_json::from_str(&raw)?;
@@ -261,6 +271,19 @@ fn capture(db: &State, n: u64) -> Result<Archive> {
                                 .context("missing status request")?
                         )?,
                 "unbound status journal"
+            );
+        } else if let Some(proof) = refused.get(&id) {
+            ensure!(
+                documents.len() == proof.documents.len()
+                    && documents
+                        .iter()
+                        .all(|(name, raw)| proof.documents.get(name) == Some(&state::sha(raw)))
+                    && documents.contains_key("throttle-0.json")
+                    && !documents.contains_key("result.json")
+                    && !documents.contains_key("reply.json")
+                    && !documents.contains_key("transport.json")
+                    && !documents.contains_key("retry-transport.json"),
+                "changed refused status journal"
             );
         } else {
             ensure!(
@@ -472,6 +495,28 @@ mod tests {
         journal::commit(path, "request.json", b"{}")?;
         assert!(cleanup_landed_status(&db, 253, i64::MAX).is_err());
         receipt.verify()?;
+        Ok(())
+    }
+
+    #[test]
+    fn refused_repair_handoff_preserves_the_whole_request_chain() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "test")?;
+        let e = published(&db)?;
+        let old = prior(&e)?.unwrap();
+        let id = Uuid::new_v4();
+        let dir = db.dir.join("status").join(id.to_string());
+        state::private(&dir)?;
+        let proof = mutation::tests::refused_handoff(&dir, &old)?;
+        state::evidence(&db.conn, e.epoch, "status_refused", &proof)?;
+        land(&db, e)?;
+        let archived = capture(&db, 253)?;
+        assert_eq!(archived.journals[&id].documents.len(), 5);
+        journal::commit(&dir, "retry-transport.json", b"{}")?;
+        assert!(capture(&db, 253).is_err());
+        fs::remove_file(dir.join("retry-transport.json"))?;
+        fs::remove_file(dir.join("throttle-1.json"))?;
+        assert!(capture(&db, 253).is_err());
         Ok(())
     }
 

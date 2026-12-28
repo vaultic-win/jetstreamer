@@ -52,6 +52,12 @@ struct Session {
     status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activity: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_estimate"
+    )]
+    repair_eta: Option<RepairEstimate>,
     #[serde(flatten, with = "goal::stored")]
     focus: Focus,
     due: i64,
@@ -225,6 +231,7 @@ impl Session {
             self.offload_generation = None;
             self.repeated = 0;
             self.last_answer.clear();
+            self.repair_eta = None;
         }
     }
 
@@ -274,11 +281,72 @@ impl Session {
             && goal::resume_command(&db.dir, n).is_some()
         {
             self.status = INTERVENTION.into();
+            self.repair_eta = None;
             self.recheck = recheck(&db.conn)?;
             self.due = 0;
         }
         Ok(())
     }
+}
+
+// Mature investigations can wait four hours between turns. Give a fresh
+// assessment one such interval plus two hours for an investigation in flight.
+const ESTIMATE_MAX_AGE: i64 = 6 * 3600;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepairEstimate {
+    ticket_sha256: String,
+    decision: u64,
+    estimated_at: i64,
+    ready_at: i64,
+}
+
+// Optional monitor data must never block the coordinator from reading Session.
+fn optional_estimate<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<RepairEstimate>, D::Error> {
+    Ok(serde_json::from_value(V::deserialize(d)?).ok())
+}
+
+impl RepairEstimate {
+    fn current(&self, decision: u64, at: i64) -> bool {
+        self.decision == decision
+            && decision > 0
+            && self.estimated_at > 0
+            && (0..=ESTIMATE_MAX_AGE).contains(&at.saturating_sub(self.estimated_at))
+            && self.ready_at > at
+            && self.ready_at - self.estimated_at <= goal::MAX_REPAIR_SECONDS
+    }
+}
+
+/// Advisory only. Polls, merge checks and restarts keep the original clock.
+pub(crate) fn repair_ready_at(c: &Connection, ticket: &str, at: i64) -> Result<Option<i64>> {
+    #[derive(Deserialize)]
+    struct Forecast {
+        decisions: u64,
+        repair_eta: RepairEstimate,
+    }
+
+    let row: Option<(String, String)> = c
+        .query_row(
+            "SELECT s.v,t.request FROM tickets t JOIN settings s ON s.k=?2
+             WHERE t.id=?1 AND t.result IS NULL",
+            params![ticket, key(ticket)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((session, request)) = row else {
+        return Ok(None);
+    };
+    let Ok(forecast) = serde_json::from_str::<Forecast>(&session) else {
+        return Ok(None);
+    };
+    let eta = forecast.repair_eta;
+    Ok(
+        (eta.current(forecast.decisions, at) && eta.ticket_sha256 == sha(request))
+            .then_some(eta.ready_at),
+    )
 }
 
 #[derive(Deserialize)]
@@ -576,7 +644,8 @@ struct Job {
     handle: JoinHandle<AgentResult>,
 }
 enum Response {
-    Chat(Box<Reply>, Option<V>),
+    // Keep the response timestamp even if the controller pauses before collection.
+    Chat(Box<Reply>, Option<V>, i64),
     Merge(Box<Review>),
 }
 type AgentResult = std::result::Result<Response, Failure>;
@@ -641,7 +710,7 @@ impl Queue {
                             return Err(Failure::Cancelled);
                         }
                         goal::run(cfg, n, focus, prompt, cancel, activity)
-                            .map(|r| Response::Chat(Box::new(r), opinion))
+                            .map(|r| Response::Chat(Box::new(r), opinion, now()))
                     })
             },
         )
@@ -793,6 +862,7 @@ impl Queue {
                 // patch. Reuse the exact same one-shot grant and drain gates.
                 s.next("waiting for capacity");
                 s.capacity_only = true;
+                s.repair_eta = None;
                 s.due = now() + 60;
                 db.transaction(|c| {
                     put(c, &key(id), &s)?;
@@ -1067,7 +1137,7 @@ fn finish(
         if current {
             // A disposition can supersede a final, not-yet-polled update.
             let update = match &reply {
-                Ok(Response::Chat(answer, _)) => answer.decision.activity.clone().or(activity),
+                Ok(Response::Chat(answer, ..)) => answer.decision.activity.clone().or(activity),
                 _ => activity,
             };
             if let Some(update) = update {
@@ -1099,7 +1169,7 @@ fn finish(
             s.review = Some((**review).clone());
             message["role"] = json!("controller");
             message["pull_request"] = status;
-        } else if let Ok(Response::Chat(answer, opinion)) = &reply {
+        } else if let Ok(Response::Chat(answer, opinion, received)) = &reply {
             let revision = runtime.map(|(r, a)| (a.revision.as_str(), r.ownership.sha256.as_str()));
             s.count_block(id, revision, request, current && can_hand_back, answer)?;
             if let Some(review) = request.get("second_opinion") {
@@ -1117,6 +1187,26 @@ fn finish(
             s.record_review(current, answer, now());
             let source = s.focus;
             s.decisions += 1;
+            s.repair_eta = if current
+                && request["review_only"] == false
+                && request["cycle"] == s.decisions
+                && revision.is_none_or(|(r, _)| answer.revision == r)
+                && answer.goal_status == "blocked"
+                && answer.decision.outcome != Outcome::ResolvedRetry
+                && let Some(seconds) = answer.decision.repair_seconds
+                && let Some(ready_at) = received.checked_add(seconds)
+                && let Ok(ticket_sha256) = engine::diagnostic::ticket_digest(db, n, id)
+            {
+                Some(RepairEstimate {
+                    ticket_sha256,
+                    decision: s.decisions,
+                    estimated_at: *received,
+                    ready_at,
+                })
+                .filter(|eta| eta.current(s.decisions, now()))
+            } else {
+                None
+            };
             s.provider_delay = 0;
             s.provider_resume = 0;
             let signature = sha(serde_json::to_vec(&answer.decision)?);
@@ -1336,6 +1426,17 @@ mod tests {
         outcome: Outcome,
         status: &str,
     ) -> Result<()> {
+        enqueue_reply(db, queue, outcome, status, None, now())
+    }
+
+    fn enqueue_reply(
+        db: &State,
+        queue: &mut Queue,
+        outcome: Outcome,
+        status: &str,
+        repair_seconds: Option<i64>,
+        received: i64,
+    ) -> Result<()> {
         put(&db.conn, GENERATION, &db.generation)?;
         put(&db.conn, "pause", &false)?;
         queue.poll = 0;
@@ -1346,6 +1447,7 @@ mod tests {
                 decision: goal::Decision {
                     outcome,
                     handover: None,
+                    repair_seconds,
                     activity: Some("Checking frame order".into()),
                     restart_stage: false,
                     basis: if outcome == Outcome::ResolvedRetry {
@@ -1371,7 +1473,7 @@ mod tests {
                 goal_status: status.into(),
             };
             Ok(thread::spawn(move || {
-                Ok(Response::Chat(Box::new(reply), None))
+                Ok(Response::Chat(Box::new(reply), None, received))
             }))
         })?;
         assert_eq!(queue.len(), 1);
@@ -1386,6 +1488,130 @@ mod tests {
         queue.poll_with(db, None, 6, |_, _, _, _, _| {
             panic!("duplicate repair session")
         })
+    }
+
+    #[test]
+    fn repair_eta_keeps_its_original_clock_and_never_changes_the_handback() -> Result<()> {
+        let (_root, db, n, ticket) = review_fixture(None)?;
+        let mut q = Queue::default();
+        let epoch = db.epoch(n)?;
+        let at = now() - 90;
+        enqueue_reply(
+            &db,
+            &mut q,
+            Outcome::RequestMoreTime,
+            "blocked",
+            Some(7200),
+            at,
+        )?;
+        assert_eq!(repair_ready_at(&db.conn, &ticket, now())?, None);
+        collect(&db, &mut q)?;
+        let eta = |time| repair_ready_at(&db.conn, &ticket, time);
+        assert_eq!(eta(at - 1)?, None);
+        assert_eq!(eta(at)?, Some(at + 7200));
+        assert_eq!(eta(at + 7199)?, Some(at + 7200));
+        assert_eq!(eta(at + 7200)?, None);
+        assert_eq!(db.epoch(n)?, epoch);
+        let history = chat::export(&db.conn, n)?;
+        assert!(!serde_json::to_string(&history)?.contains("repair_seconds"));
+        let mut session = get::<Session>(&db.conn, &key(&ticket))?.unwrap();
+        assert_eq!(session.status, "continuing");
+        assert!(session.due < at + 7200);
+        let signature = session.last_answer.clone();
+        let dir = db.dir.clone();
+        drop(db);
+        let db = State::open(&dir, None, true)?;
+        assert_eq!(
+            repair_ready_at(&db.conn, &ticket, at + 3600)?,
+            Some(at + 7200)
+        );
+        session.due = 0;
+        put(&db.conn, &key(&ticket), &session)?;
+        enqueue_with_status(&db, &mut q, Outcome::RequestMoreTime, "blocked")?;
+        collect(&db, &mut q)?;
+        assert_eq!(repair_ready_at(&db.conn, &ticket, now())?, None);
+        let stored = get::<Session>(&db.conn, &key(&ticket))?.unwrap();
+        assert_eq!(stored.last_answer, signature);
+        assert_eq!(stored.repeated, 1);
+        assert!(stored.repair_eta.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn repair_eta_requires_a_fresh_assessment_of_the_same_open_ticket() -> Result<()> {
+        let (_root, db, _, ticket) = review_fixture(None)?;
+        let mut q = Queue::default();
+        let at = now();
+        enqueue_reply(
+            &db,
+            &mut q,
+            Outcome::RequestMoreTime,
+            "blocked",
+            Some(goal::MAX_REPAIR_SECONDS),
+            at,
+        )?;
+        collect(&db, &mut q)?;
+        let eta = |time| repair_ready_at(&db.conn, &ticket, time);
+        assert_eq!(
+            eta(at + ESTIMATE_MAX_AGE)?,
+            Some(at + goal::MAX_REPAIR_SECONDS)
+        );
+        assert_eq!(eta(at + ESTIMATE_MAX_AGE + 1)?, None);
+        let k = key(&ticket);
+        let original = get::<V>(&db.conn, &k)?.unwrap();
+        for (path, bad) in [
+            ("/repair_eta/decision", json!(2)),
+            ("/repair_eta/ticket_sha256", json!(sha("foreign"))),
+            ("/repair_eta/estimated_at", json!(at + 1)),
+            ("/repair_eta/estimated_at", json!(i64::MIN)),
+            ("/repair_eta/ready_at", json!(i64::MAX)),
+            ("/repair_eta/ready_at", json!(at)),
+            ("/repair_eta/ready_at", json!("tomorrow")),
+            ("/repair_eta", V::Null),
+            ("/repair_eta", json!([30])),
+        ] {
+            let mut row = original.clone();
+            *row.pointer_mut(path).unwrap() = bad;
+            put(&db.conn, &k, &row)?;
+            assert_eq!(eta(at)?, None, "{path}");
+            let loaded = get::<Session>(&db.conn, &k)?.unwrap();
+            assert_eq!(loaded.status, "continuing");
+        }
+        put(&db.conn, &k, &original)?;
+        db.conn.execute(
+            "UPDATE tickets SET request=request||' ' WHERE id=?",
+            [&ticket],
+        )?;
+        assert_eq!(eta(at)?, None);
+        db.conn.execute(
+            "UPDATE tickets SET request=rtrim(request), result='{}' WHERE id=?",
+            [&ticket],
+        )?;
+        assert_eq!(eta(at)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn stale_agent_answer_cannot_supply_an_estimate() -> Result<()> {
+        let (_root, db, n, ticket) = review_fixture(None)?;
+        let mut q = Queue::default();
+        enqueue_reply(
+            &db,
+            &mut q,
+            Outcome::RequestMoreTime,
+            "blocked",
+            Some(1800),
+            now(),
+        )?;
+        let mut e = db.epoch(n)?;
+        e.held = true;
+        db.save(&mut e, "operator hold")?;
+        collect(&db, &mut q)?;
+        let s = get::<Session>(&db.conn, &key(&ticket))?.unwrap();
+        assert_eq!(s.status, "stale response");
+        assert!(s.repair_eta.is_none());
+        assert_eq!(repair_ready_at(&db.conn, &ticket, now())?, None);
+        Ok(())
     }
 
     #[test]

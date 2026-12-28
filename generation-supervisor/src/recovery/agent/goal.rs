@@ -50,16 +50,38 @@ pub(crate) struct Decision {
     // Display text must never change the decision signature or merge evidence.
     #[serde(default, skip_serializing)]
     pub activity: Option<String>,
+    #[serde(default, skip_serializing, deserialize_with = "repair_seconds")]
+    pub repair_seconds: Option<i64>,
     // One local advisory note, never copied into a receipt or retry basis.
     #[serde(default, skip_serializing)]
     pub handover: Option<String>,
 }
 
+pub(in crate::recovery) const MAX_REPAIR_SECONDS: i64 = 7 * 24 * 3600;
+const REPAIR_GUIDANCE: &str = concat!(
+    "Estimate repair_seconds from now until this ticket is ready for retry. ",
+    "Include remaining investigation, fixes, testing, merge and release qualification. ",
+    "Exclude queue delays, diagnostic runtime, the next production replay and delivery. ",
+    "Give a realistic best estimate even when uncertain. Use 0 if already ready, unknown or beyond seven days. ",
+    "This estimate only informs status."
+);
+
+// A bad forecast must not invalidate an otherwise valid disposition.
+fn repair_seconds<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<i64>, D::Error> {
+    Ok(Value::deserialize(d)?
+        .as_i64()
+        .filter(|s| (1..=MAX_REPAIR_SECONDS).contains(s)))
+}
+
 fn output_schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["outcome","basis","restart_stage","focus","advice","activity","handover"],
+    json!({"type":"object","additionalProperties":false,"required":["outcome","basis","restart_stage","focus","advice","activity","handover","repair_seconds"],
         "properties":{"outcome":{"type":"string","enum":["request_more_time","reset_goal","offload_for_capacity","resolved_retry"]},
         "basis":{"type":"string"},"restart_stage":{"type":"boolean"},"focus":{"type":"string","enum":Focus::ALL},
-        "advice":schema(),"activity":{"type":"string"},"handover":{"type":"string"}}})
+        "advice":schema(),"activity":{"type":"string"},"handover":{"type":"string"},
+        "repair_seconds":{"type":"integer","minimum":0,"maximum":MAX_REPAIR_SECONDS,
+            "description":REPAIR_GUIDANCE}}})
 }
 
 fn decision(raw: &str) -> Result<Decision> {
@@ -75,7 +97,7 @@ fn decision(raw: &str) -> Result<Decision> {
         }else if detail.starts_with("unknown field"){
             "unexpected field, use only the fields listed by the schema".to_owned()
         }else{
-            "wrong type, restart_stage must be a boolean, advice an object, all remaining values strings".to_owned()
+            "wrong type, restart_stage must be a boolean, repair_seconds an integer, advice an object, all remaining values strings".to_owned()
         };
         anyhow::anyhow!("line {}, column {}: {safe_detail}",err.line(),err.column())
     })?;
@@ -1068,6 +1090,11 @@ pub(crate) fn run(
     if !input::allowed(&question.to_string()) {
         return Err(Failure::Source);
     }
+    // Never displace evidence to make room for optional display guidance.
+    question["repair_guidance"] = json!(REPAIR_GUIDANCE);
+    if !input::allowed(&question.to_string()) {
+        question.as_object_mut().unwrap().remove("repair_guidance");
+    }
     let decision = server.decide(thread, question, &mut comments)?;
     if goal_status == "complete" && decision.outcome != Outcome::ResolvedRetry {
         server.block(30, thread, &objective)?;
@@ -1431,6 +1458,50 @@ mod tests {
             Err(Failure::Protocol)
         ));
         assert!(comments.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn repair_seconds_are_optional_bounded_and_excluded_from_signed_decisions() -> Result<()> {
+        let schema = output_schema();
+        let field = &schema["properties"]["repair_seconds"];
+        assert!(safe(REPAIR_GUIDANCE));
+        assert_eq!(field["type"], "integer");
+        assert_eq!(field["minimum"], 0);
+        assert_eq!(field["maximum"], MAX_REPAIR_SECONDS);
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("repair_seconds"))
+        );
+        let mut answer = json!({"outcome":"request_more_time","basis":"","restart_stage":false,"focus":"exchange",
+            "advice":{"summary":"Compare frames","next":"Examine exchange","original":"","replacement":""}});
+        let old = decision(&answer.to_string())?;
+        assert_eq!(old.repair_seconds, None);
+        let bytes = serde_json::to_vec(&old)?;
+        for (value, seconds) in [
+            (json!(1), Some(1)),
+            (json!(MAX_REPAIR_SECONDS), Some(MAX_REPAIR_SECONDS)),
+            (json!(MAX_REPAIR_SECONDS + 1), None),
+            (json!(u64::MAX), None),
+            (json!(0), None),
+            (json!(-1), None),
+            (json!(23.5), None),
+            (json!("3600"), None),
+            (json!({"basis":"fake"}), None),
+            (json!([30]), None),
+            (json!(true), None),
+            (Value::Null, None),
+        ] {
+            answer["repair_seconds"] = value;
+            let parsed = disposition(&answer.to_string(), &Value::Null)?;
+            assert_eq!(parsed.repair_seconds, seconds);
+            assert_eq!(serde_json::to_vec(&parsed)?, bytes);
+        }
+        answer["repair_seconds"] = json!(60);
+        answer["outcome"] = json!("resolved_retry");
+        assert!(disposition(&answer.to_string(), &Value::Null).is_err());
         Ok(())
     }
 

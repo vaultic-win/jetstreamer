@@ -19,6 +19,8 @@ struct Point {
     long_warmup: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     written: Option<(u64, u64)>, // (attempt, JET bytes), never a peer sample
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clock: Option<super::pace::Clock>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -44,10 +46,31 @@ impl Measurements {
                     cache: o.cache_apparent.unwrap_or(o.cache),
                     long_warmup: o.warmup > 43200,
                     written: None,
+                    clock: None,
                 },
             );
         }
         Self(data)
+    }
+
+    pub(super) fn clock(&self, epoch: u64) -> Option<&super::pace::Clock> {
+        self.0.get(&epoch)?.clock.as_ref()
+    }
+
+    pub(super) fn track(
+        &mut self,
+        previous: Option<&Self>,
+        rows: &[Epoch],
+        node: &str,
+        boot: &str,
+        at: i64,
+    ) {
+        for e in rows {
+            let prior = previous.and_then(|m| m.clock(e.epoch));
+            if let Some(clock) = super::pace::Clock::observe(e, prior, node, boot, at) {
+                self.0.entry(e.epoch).or_default().clock = Some(clock);
+            }
+        }
     }
 
     pub(super) fn collect(

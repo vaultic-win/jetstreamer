@@ -541,6 +541,7 @@ mod tests {
             thread: Uuid::new_v4(),
             decision: Decision {
                 handover: None,
+                repair_seconds: None,
                 activity: None,
                 outcome: Outcome::RequestMoreTime,
                 focus,

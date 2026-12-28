@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 use uuid::Uuid;
 
+mod repair_output;
+mod repair_status;
 mod retire;
 pub(crate) use retire::{cleanup_landed_status, status_cleanup_pending};
 
@@ -29,6 +31,29 @@ struct Pending {
     sample: Option<EpochStatus>,
     previous: Option<OwnedStatus>,
     landing: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repair: Option<repair_status::Claim>,
+}
+
+impl Pending {
+    fn check_owner(&self) -> Result<()> {
+        // Retirement retains the last reporter, even if the retry committed
+        // before a live uploader could replace the repair estimate.
+        let valid = match (&self.sample, &self.landing) {
+            (Some(_), None) => self.repair.is_some() == self.op.owner.starts_with("repair:"),
+            (None, Some(_)) => {
+                self.repair.is_none()
+                    && self.op.handoff_sha256.is_some()
+                    && self
+                        .previous
+                        .as_ref()
+                        .is_some_and(|prior| prior.owner == self.op.owner)
+            }
+            _ => false,
+        };
+        ensure!(valid, "wrong pending status owner");
+        Ok(())
+    }
 }
 
 fn dir(db: &State, effect: Uuid) -> PathBuf {
@@ -116,6 +141,10 @@ fn delivery_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
 
 fn active_phase(e: &Epoch, directory: &Path) -> Result<Option<StatusPhase>> {
     Ok(Some(match e.phase {
+        Phase::Warmup | Phase::Generate if e.sample.local_scan.is_some() => {
+            StatusPhase::Verification
+        }
+        Phase::Warmup if e.sample.slot.is_none() => StatusPhase::Verification,
         Phase::Warmup | Phase::Generate => StatusPhase::Replay,
         Phase::Repair if live_diagnostic(e, state::now()) => StatusPhase::Replay,
         Phase::Preflight | Phase::Acquire => StatusPhase::Verification,
@@ -645,7 +674,7 @@ impl Predecessor {
                 && digest(&serde_json::to_vec(&self.drain)?) == self.drain_sha256
                 && owner.matched
                 && !owner.remote
-                && owner.iid == old.owner
+                && owner.iid == repair_status::guardian(status, old)?
                 && lower_hex(&owner.iid, 32)
                 && status["origin_attempt"] == self.attempt
                 && match (
@@ -714,7 +743,7 @@ fn predecessor(db: &State, e: &Epoch, old: &OwnedStatus) -> Result<Value> {
         e.epoch,
         id,
         attempt,
-        Some(&old.owner),
+        Some(&repair_status::guardian(last, old)?),
         last.get("diagnostic"),
     )
 }
@@ -820,11 +849,20 @@ fn missed_diagnostic_cut(c: &rusqlite::Connection, previous: &EpochStatus) -> Re
     Ok(state::get::<i64>(c, "status_inventory_at")?.is_some_and(|at| sampled < at))
 }
 
+// Ignore sub-minute model jitter. As commit approaches, a few minutes of
+// drift matter more than they do at the beginning of a multi-day replay.
+fn due(previous: &EpochStatus, eta: i64, now: i64) -> Result<bool> {
+    let prior = previous.landing()?.timestamp();
+    let threshold = (eta.saturating_sub(now) / 10).clamp(60, 1800) as u64;
+    Ok(prior <= now || prior.abs_diff(eta) >= threshold)
+}
+
 fn candidate(
     db: &State,
     e: &Epoch,
     plan: &Plan,
     cycle: bool,
+    gate: Option<&repair_status::Gate<'_>>,
 ) -> Result<Option<(Pending, Option<Value>)>> {
     let old = prior(e)?;
     let last = e.status.as_ref();
@@ -832,6 +870,7 @@ fn candidate(
     let old_sample = old.as_ref().map(|p| p.validated()).transpose()?;
     let epoch = e.epoch;
     let now = state::now();
+    let mut repair = None;
     let (operation_id, owner, origin, origin_started, producer_clock, sample, landing, file) =
         if e.phase == Phase::Landed {
             let Some(o) = &old else { return Ok(None) };
@@ -870,6 +909,28 @@ fn candidate(
                 Some(path),
                 None,
             )
+        } else if repair_status::idle(e) {
+            let (Some(gate), Some(previous)) = (gate, old_sample.as_ref()) else {
+                return Ok(None);
+            };
+            let Some((claim, sample, file)) =
+                repair_status::proposal(db, e, plan, cycle, gate, previous)?
+            else {
+                return Ok(None);
+            };
+            let owner = claim.owner()?;
+            let fields = (
+                claim.original,
+                owner.clone(),
+                owner,
+                claim.created,
+                false,
+                Some(sample),
+                None,
+                file,
+            );
+            repair = Some(claim);
+            fields
         } else {
             let (Some(id), Some(o)) = (e.operation, e.owner.as_ref()) else {
                 return Ok(None);
@@ -890,19 +951,13 @@ fn candidate(
                 && !transferred
                 && !last.is_some_and(|v| v["refresh_after_recovery"] == true)
                 && let Some(previous) = old_sample.as_ref()
+                && old.as_ref().is_some_and(|p| p.owner == o.iid)
+                && previous.phase == phase
+                && !due(previous, row.eta, now)?
+                // Catch up on a missed diagnostic cut at the next fresh tick.
+                && (e.phase != Phase::Repair || !missed_diagnostic_cut(&db.conn, previous)?)
             {
-                let eta = previous.landing()?;
-                if old.as_ref().is_some_and(|p| p.owner == o.iid)
-                    && previous.phase == phase
-                    && eta.timestamp() > now
-                    && eta.timestamp().abs_diff(row.eta) < 1800
-                    // If a scheduled cut caught a stale diagnostic sample,
-                    // catch up on the next fresh tick without a second audit.
-                    && (e.phase != Phase::Repair
-                        || !missed_diagnostic_cut(&db.conn, previous)?)
-                {
-                    return Ok(None);
-                }
+                return Ok(None);
             }
             ensure!(
                 row.eta > now && plan.at <= now && now - plan.at <= 1800,
@@ -971,11 +1026,14 @@ fn candidate(
         let model = plan.epochs.iter().find(|f| f.epoch == epoch);
         let model_sha256 = state::evidence(c, epoch, "status_model", &model)?;
         let plan_sha256 = state::sha(serde_json::to_vec(plan)?);
-        let event = json!({
+        let mut event = json!({
             "campaign":db.config.id, "epoch":e.epoch, "phase":e.phase,
             "version":e.version, "attempt":e.attempt, "operation":operation_id,
             "owner":e.owner, "origin":origin, "sample":sample, "file":file, "landing":landing
         });
+        if let Some(claim) = &repair {
+            event["repair"] = json!(claim);
+        }
         let evidence_sha256 = state::evidence(c, epoch, "status_event", &event)?;
         let transfer = old
             .as_ref()
@@ -1012,6 +1070,7 @@ fn candidate(
             producer_clock,
             sample,
             previous: old,
+            repair,
             landing,
             attempt: e.attempt,
         };
@@ -1128,18 +1187,39 @@ fn retry_evidence(
         .context("missing latest forecast")?;
     let old = e.status.as_ref().context("missing prior status")?;
     let owner = e.owner.as_ref().context("missing status owner")?;
+    let continuity = if let Some(previous) = p
+        .previous
+        .as_ref()
+        .filter(|s| s.owner.starts_with("repair:"))
+    {
+        // The new invocation starts its own clock. The mutation journal
+        // separately requires a definitive 429 and no lost transport.
+        ensure!(
+            journaled
+                && prior(e)?.as_ref() == Some(previous)
+                && old.get("repair").is_some()
+                && old["owner_iid"] == previous.owner,
+            "changed repair owner"
+        );
+        repair_status::check_handoff(db, e, p, previous)?;
+        p.op.origin == owner.iid
+            && p.origin_started == owner.observed
+            && p.producer_clock == matches!(e.phase, Phase::Warmup | Phase::Generate)
+    } else {
+        old["owner_iid"] == owner.iid
+            && old["origin_attempt"] == e.attempt
+            && old["operation_id"] == json!(p.operation_id)
+            && old["origin_iid"] == p.op.origin
+            && old["origin_started"] == p.origin_started
+            && old["producer_clock"] == p.producer_clock
+    };
     ensure!(
         !e.held
             && !e.imported
             && e.operation == Some(p.operation_id)
             && e.attempt == p.attempt
             && owner.iid == p.op.owner
-            && old["owner_iid"] == owner.iid
-            && old["origin_attempt"] == e.attempt
-            && old["operation_id"] == json!(p.operation_id)
-            && old["origin_iid"] == p.op.origin
-            && old["origin_started"] == p.origin_started
-            && old["producer_clock"] == p.producer_clock
+            && continuity
             && active_phase(e, &dir(db, p.operation_id))? == Some(status.phase)
             && (journaled || status.phase == StatusPhase::Replay)
             && !db.paused()?
@@ -1191,13 +1271,41 @@ fn separate_diagnostic_pin(e: &Epoch, record: &mut Value) {
     }
 }
 
-fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> Result<bool> {
+fn publication_record(
+    e: &Epoch,
+    p: &Pending,
+    file: &Option<Value>,
+    status: &EpochStatus,
+    owned: &OwnedStatus,
+    sent: bool,
+) -> Value {
+    // Preserve the exact original sample on recovery, then force a fresh
+    // measured update on the next normal pass even if ETA barely moved.
+    let mut record = json!({"refresh_after_recovery":sent,"payload":status,"sampled_at_utc":status.sampled_at_utc,"owned":owned,
+            "etag":owned.object.etag,"sha256":digest(&owned.object.bytes),"origin_iid":p.op.origin,
+            "owner_iid":p.op.owner,"origin_started":p.origin_started,"origin_attempt":p.attempt,
+            "operation_id":p.operation_id,"producer_clock":p.producer_clock,"file":file});
+    if let Some(claim) = &p.repair {
+        record["repair"] = json!(claim);
+    }
+    separate_diagnostic_pin(e, &mut record);
+    record
+}
+
+fn next(
+    db: &State,
+    live: &LiveR2,
+    e: &mut Epoch,
+    cycle: bool,
+    plan: &Plan,
+    gate: Option<&repair_status::Gate<'_>>,
+) -> Result<bool> {
     let epoch = e.epoch;
     let pending_key = format!("pending_status_{epoch}");
     let saved = state::get::<Option<(Pending, Option<Value>)>>(&db.conn, &pending_key)?.flatten();
     let (p, file) = if let Some(saved) = saved {
         saved
-    } else if let Some(action) = candidate(db, e, plan, cycle)? {
+    } else if let Some(action) = candidate(db, e, plan, cycle, gate)? {
         action
     } else {
         return Ok(false);
@@ -1206,7 +1314,17 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
     let log = db.dir.join("status").join(current_id.to_string());
     state::private(&log)?;
     let opdir = dir(db, p.operation_id);
-    let _lock = if opdir.try_exists()? {
+    // Serialize ticket updates against a new binding or incoming handoff.
+    // Never create a status barrier inside a closed delivery operation.
+    let _controller_lock = if p.repair.is_some() {
+        let directory = File::open(&db.dir)?;
+        fs2::FileExt::try_lock_exclusive(&directory)
+            .context("range transfer or release change in progress")?;
+        Some(directory)
+    } else {
+        None
+    };
+    let _lock = if p.repair.is_none() && opdir.try_exists()? {
         private_dir(&opdir)?;
         let lock = File::options()
             .read(true)
@@ -1242,15 +1360,50 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
             state::put(c, &pending_key, &Value::Null)
         })
     };
+    p.check_owner()?;
     let (receipt, record) = if let Some(status) = &p.sample {
+        let check_repair = || match gate {
+            Some(gate) => repair_status::check(db, e, &p, &file, plan, gate),
+            None => Ok(false),
+        };
         let current = e.operation == Some(p.operation_id)
             && e.owner.as_ref().is_some_and(|o| o.iid == p.op.owner)
             && p.attempt == e.attempt
             && p.op.generation == generation;
+        // A preflight can finish before the first handoff's backoff ends.
+        // Reprice an expired or superseded repair update from the retained
+        // predecessor only after an authenticated, definitive refusal.
+        if sent
+            && p.op.generation == generation
+            && let Some(old) = &prior
+            && (old.owner.starts_with("repair:") || p.repair.is_some())
+            && (status.landing()?.timestamp() <= state::now()
+                || p.repair.is_none()
+                    && (!current || active_phase(e, &opdir)? != Some(status.phase)))
+            && let Some(proof) = p.op.rejected_replacement(&log, live, status, old)?
+        {
+            if _lock.is_some() {
+                clear_barrier(&opdir, current_id)?;
+            }
+            db.transaction(|c| {
+                ensure!(
+                    db.epoch(epoch)? == *e
+                        && state::get::<Value>(c, &pending_key)? == Some(json!([p, file])),
+                    "changed pending replacement"
+                );
+                state::evidence(c, epoch, "status_refused", &proof)?;
+                state::put(c, &pending_key, &Value::Null)
+            })?;
+            return Ok(true);
+        }
         if !sent
-            && (!current
-                || active_phase(e, &opdir)? != Some(status.phase)
-                || status.landing()?.timestamp() <= state::now())
+            && (if p.repair.is_some() {
+                p.op.generation != generation || !check_repair()?
+            } else {
+                !current
+                    || active_phase(e, &opdir)? != Some(status.phase)
+                    || status.landing()?.timestamp() <= state::now()
+            })
         {
             if _lock.is_some() {
                 clear_barrier(&opdir, current_id)?;
@@ -1260,12 +1413,29 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
         }
         let retrying = std::cell::Cell::new(false);
         let retry = |request: &Bound, journaled: bool| {
-            let writer = retry_claim(db, e, &p, &file, plan, request, journaled)?;
+            let writer = if p.repair.is_some() {
+                ensure!(
+                    journaled && check_repair()?,
+                    "repair retry no longer current"
+                );
+                retry_source(
+                    db,
+                    &p.op,
+                    request,
+                    journaled,
+                    DateTime::parse_from_rfc3339(&status.sampled_at_utc)?.timestamp(),
+                )?;
+                generation
+            } else {
+                retry_claim(db, e, &p, &file, plan, request, journaled)?
+            };
             retrying.set(true);
             Ok(writer)
         };
         let mut check = || {
-            if current || retrying.get() {
+            if p.repair.is_some() && (!sent || retrying.get()) {
+                ensure!(check_repair()?, "repair estimate no longer current");
+            } else if current || retrying.get() {
                 let checked = assert_current(db, e, e.owner.as_ref())?;
                 // retry_claim already remeasures progress immediately before
                 // consuming a retry. Afterwards only the writer fence applies.
@@ -1303,13 +1473,7 @@ fn next(db: &State, live: &LiveR2, e: &mut Epoch, cycle: bool, plan: &Plan) -> R
             clear_barrier(&opdir, current_id)?;
         }
         let owned = outcome?;
-        // Preserve the exact original sample on recovery, then force a fresh
-        // measured update on the next normal pass even if ETA barely moved.
-        let mut record = json!({"refresh_after_recovery":sent,"payload":status,"sampled_at_utc":status.sampled_at_utc,"owned":owned,
-            "etag":owned.object.etag,"sha256":digest(&owned.object.bytes),"origin_iid":p.op.origin,
-            "owner_iid":p.op.owner,"origin_started":p.origin_started,"origin_attempt":p.attempt,
-            "operation_id":p.operation_id,"producer_clock":p.producer_clock,"file":file});
-        separate_diagnostic_pin(e, &mut record);
+        let record = publication_record(e, &p, &file, status, &owned, sent);
         (owned.receipt, Some(record))
     } else {
         if p.op.generation != generation && !sent {
@@ -1390,25 +1554,27 @@ fn completed_intake(db: &State, e: &Epoch) -> Result<bool> {
 /// inventory cut. Events otherwise issue targeted reads, never a second poll.
 /// Individual errors stay visible without preventing independent work.
 pub fn report(db: &State, dest: &Destination, cycle: bool) -> Result<()> {
-    report_inner(db, dest, cycle, None)
+    report_inner(db, dest, cycle, None, None)
 }
 
 type Reconcile<'a> = dyn Fn(&Epoch, &Observation) -> Result<bool> + 'a;
 
+#[cfg(test)]
 pub(crate) fn report_with_takeover(
     db: &State,
     dest: &Destination,
     cycle: bool,
     cleanup: impl Fn(&Epoch, &Observation) -> Result<bool>,
 ) -> Result<()> {
-    report_inner(db, dest, cycle, Some(&cleanup))
+    report_inner(db, dest, cycle, Some(&cleanup), None)
 }
 
-fn report_inner(
+pub(crate) fn report_inner(
     db: &State,
     dest: &Destination,
     cycle: bool,
     cleanup: Option<&Reconcile<'_>>,
+    gate: Option<&repair_status::Gate<'_>>,
 ) -> Result<()> {
     dest.validate()?;
     db.transaction(|_| Ok(()))?;
@@ -1512,7 +1678,7 @@ fn report_inner(
                     .get(&n)
                     .is_some_and(|reason| local_sample_race(reason))
             {
-                if e.phase != Phase::Landed {
+                if e.phase != Phase::Landed && !repair_status::idle(&e) {
                     return completed_intake(db, &e);
                 }
                 // A missed local sample cannot postpone status retirement
@@ -1527,7 +1693,8 @@ fn report_inner(
                 || e.held
                 || (!pending
                     && e.operation.is_none()
-                    && (e.phase != Phase::Landed || e.status.is_none()))
+                    && (e.phase != Phase::Landed || e.status.is_none())
+                    && !(gate.is_some() && repair_status::idle(&e)))
             {
                 return Ok(cycle);
             }
@@ -1540,6 +1707,7 @@ fn report_inner(
                 &mut e,
                 cycle,
                 &plan,
+                gate,
             )
         })();
         if let Err(err) = result {
@@ -2091,7 +2259,7 @@ pub(super) mod tests {
         Ok(())
     }
 
-    fn closed_effect(db: &State, e: &Epoch) -> Result<(Uuid, Owner)> {
+    pub(super) fn closed_effect(db: &State, e: &Epoch) -> Result<(Uuid, Owner)> {
         use crate::executor::ResultFile;
         let order = replay_order(db, e);
         let id = order.id;
@@ -2154,7 +2322,7 @@ pub(super) mod tests {
         published_for(db, e, id, owner)
     }
 
-    fn published_for(db: &State, mut e: Epoch, id: Uuid, owner: Owner) -> Result<Epoch> {
+    pub(super) fn published_for(db: &State, mut e: Epoch, id: Uuid, owner: Owner) -> Result<Epoch> {
         let sample = EpochStatus::measured(
             e.epoch,
             15,
@@ -2268,6 +2436,7 @@ pub(super) mod tests {
             producer_clock: true,
             sample: Some(sample),
             previous: Some(old),
+            repair: None,
             landing: None,
         };
         let check = |epoch: &Epoch, plan: &Plan, p: &Pending, file: &Option<Value>| {
@@ -2463,7 +2632,7 @@ pub(super) mod tests {
             e.phase = Phase::Landed;
             e.landed = Some(state::now());
             db.save(&mut e, "landed")?;
-            let (p, _) = candidate(&db, &e, &idle_plan(state::now()), false)?.unwrap();
+            let (p, _) = candidate(&db, &e, &idle_plan(state::now()), false, None)?.unwrap();
             assert_eq!(p.previous.as_ref(), Some(&owned));
             assert!(p.op.handoff_sha256.is_some());
             assert!(p.op.generation > 2);

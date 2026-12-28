@@ -283,7 +283,7 @@ mod tests {
                 assert_eq!(opinion.is_some(), turn == 4);
                 let mut reply = blocked();
                 reply.revision = agent.revision.clone();
-                Ok(thread::spawn(move || Ok(Response::Chat(Box::new(reply), opinion))))
+                Ok(thread::spawn(move || Ok(Response::Chat(Box::new(reply), opinion, now()))))
             })?;
             assert_eq!(q.len(), 1);
             while !q.jobs[&id].handle.is_finished() {

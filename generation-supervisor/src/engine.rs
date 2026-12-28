@@ -3135,7 +3135,9 @@ fn repair_tick_bound(db: &State, cfg: &repair::Config, runtime: Option<&Config>)
     let mut changed = false;
     for out in repair::tick(db, cfg)? {
         let mut e = db.epoch(out.epoch)?;
-        if retirement::automatic::waiting(&db.conn, &e)? {
+        // A throttled conditional write must retain the ticket and original
+        // files for its retry until the outstanding status is reconciled.
+        if status_pending(&db.conn, e.epoch)? || retirement::automatic::waiting(&db.conn, &e)? {
             continue;
         }
         ensure!(
@@ -3745,7 +3747,14 @@ fn cycle(
     finish_cycle(
         db,
         &cfg.limits,
-        |due| takeover::report(db, runtime, due, can_audit && takeover_allowed),
+        |due| {
+            if takeover_allowed {
+                takeover::report(db, runtime, due, can_audit)
+            } else {
+                // A targeted diagnostic cannot publish for parked tickets.
+                r2::report(db, &runtime.cfg.destination, due)
+            }
+        },
         cfg.dashboard.as_ref(),
         can_audit,
     )

@@ -1404,6 +1404,16 @@ fn diagnosed_replay(diagnostic: bool) -> Result<(TempDir, State, Epoch, ReplayPl
                 "config":sha(serde_json::to_vec(&cfg)?),"evidence_seq":0}),
         )
     })?;
+    let pending = format!("pending_status_{n}");
+    put(&db.conn, &pending, &json!({"request":"sent"}))?;
+    assert!(!repair_tick(&db, &cfg)?);
+    assert_eq!(db.epoch(n)?.phase, Phase::Repair);
+    assert!(db.conn.query_row(
+        "SELECT result IS NULL FROM tickets WHERE epoch=?",
+        [n],
+        |r| r.get::<_, bool>(0)
+    )?);
+    put(&db.conn, &pending, &Value::Null)?;
     assert!(repair_tick(&db, &cfg)?);
     e = db.epoch(n)?;
     assert_eq!(e.restart_after, 0);

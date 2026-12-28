@@ -6,6 +6,25 @@ const SWEEP: &str = "orphan_status_sweep";
 
 pub(super) fn report(db: &State, r: &routes::Runtime, cycle: bool, idle: bool) -> Result<()> {
     let dest = &r.cfg.destination;
+    let repair_gate = |e: &Epoch| -> Result<bool> {
+        let n = e.epoch;
+        if !r.cfg.assigned.contains(&n)
+            || !Intake::load(&db.conn, &db.config)?.active(n)
+            || db.paused()?
+            || get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+            || get::<String>(&db.conn, "mode")?.as_deref() != Some("execute")
+            || handoff::reserved(db, n)?
+            || retirement::automatic::waiting(&db.conn, e)?
+            || orphan_request(&db.conn, n)?.is_some()
+        {
+            return Ok(false);
+        }
+        let release = r.fence().release(db)?;
+        Ok(release.destination == *dest
+            && release.exclusive.contains(&n)
+            && release.prior_writer_drained
+            && release.conditional_writes_verified)
+    };
     let at = get::<i64>(&db.conn, "inventory_at")?.unwrap_or_default();
     let intake = Intake::load(&db.conn, &db.config)?;
     let mark = (
@@ -23,7 +42,7 @@ pub(super) fn report(db: &State, r: &routes::Runtime, cycle: bool, idle: bool) -
         || (!cycle && get::<i64>(&db.conn, "status_inventory_at")? != Some(at))
         || get(&db.conn, SWEEP)? == Some(mark.clone())
     {
-        return r2::report(db, dest, cycle);
+        return r2::report_inner(db, dest, cycle, None, Some(&repair_gate));
     }
     let scope = Scope {
         db,
@@ -36,17 +55,23 @@ pub(super) fn report(db: &State, r: &routes::Runtime, cycle: bool, idle: bool) -
             regenerate::fence(db, e, &r.release)
         },
     };
-    let result = r2::report_with_takeover(db, dest, cycle, |e, row| {
-        if e.imported && regenerate::selected(&r.release, e.epoch)? {
-            regenerate::extension(db, &r.cfg, &r.release)?;
-        }
-        scope.reconcile(
-            e,
-            row,
-            || r.client.inspect(e.epoch),
-            |object| r.client.remove_orphan(e.epoch, object),
-        )
-    });
+    let result = r2::report_inner(
+        db,
+        dest,
+        cycle,
+        Some(&|e, row| {
+            if e.imported && regenerate::selected(&r.release, e.epoch)? {
+                regenerate::extension(db, &r.cfg, &r.release)?;
+            }
+            scope.reconcile(
+                e,
+                row,
+                || r.client.inspect(e.epoch),
+                |object| r.client.remove_orphan(e.epoch, object),
+            )
+        }),
+        Some(&repair_gate),
+    );
     if get::<i64>(&db.conn, "status_inventory_at")? == Some(at) {
         db.transaction(|c| put(c, SWEEP, &mark))?;
     }

@@ -1,10 +1,101 @@
 //! Generation ETA uses elapsed time between matched slot counters. A single
 //! burst of skipped slots should not set the pace for days of remaining work.
+use super::{Epoch, Phase, counters};
 use crate::state::Sample;
 use serde::{Deserialize, Serialize};
 
 pub(super) const MAX_GAP: i64 = 180;
 const HORIZON: i64 = 1800;
+
+// Keep one timing point in the latest plan only. A fresh guardian heartbeat
+// does not reset the age of an unchanged cursor. Startup begins with the
+// first child sample after the guardian checksum, never at dispatch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Clock {
+    operation: uuid::Uuid,
+    iid: String,
+    phase: Phase,
+    since: i64,
+    archive: Option<u64>,
+    units: u64,
+    first: (i64, u64),
+    observed: i64,
+    position: u64,
+    pub advanced: i64,
+}
+
+impl Clock {
+    pub fn observe(
+        e: &Epoch,
+        previous: Option<&Self>,
+        node: &str,
+        boot: &str,
+        at: i64,
+    ) -> Option<Self> {
+        let o = e.owner.as_ref()?;
+        let s = &e.sample;
+        if e.imported
+            || e.held
+            || !o.matched
+            || o.remote
+            || o.host != node
+            || o.boot != boot
+            || o.iid.is_empty()
+            || s.at < e.since.max(o.observed)
+            || s.fresh_through(at).is_none()
+        {
+            return None;
+        }
+        let (since, units, position) = if let Some(scan) = s.local_scan {
+            (scan.since, scan.total, scan.read)
+        } else if let Some((total, done, _)) = counters(e, e.phase) {
+            (e.since, total, done)
+        } else if e.phase == Phase::Warmup && s.slot.is_none() {
+            (e.since, 0, 0)
+        } else {
+            return None;
+        };
+        let mut next = Self {
+            operation: e.operation?,
+            iid: o.iid.clone(),
+            phase: e.phase,
+            since,
+            archive: s.local_scan.and_then(|scan| scan.archive),
+            units,
+            first: (s.at, position),
+            position,
+            observed: s.at,
+            advanced: s.at,
+        };
+        if let Some(old) = previous
+            && old.operation == next.operation
+            && old.iid == next.iid
+            && old.phase == next.phase
+            && old.since == since
+            && old.units == units
+            && old.archive == next.archive
+            && old.position <= position
+            && (since..=old.advanced).contains(&old.first.0)
+            && old.first.1 <= old.position
+            && (since..=old.observed).contains(&old.advanced)
+            && (0..=MAX_GAP).contains(&s.at.saturating_sub(old.observed))
+        {
+            next.first = old.first;
+            if old.position == position {
+                next.advanced = old.advanced;
+            }
+        }
+        Some(next)
+    }
+    pub fn rate(&self) -> Option<f64> {
+        let elapsed = self.advanced.checked_sub(self.first.0)?;
+        let delta = self.position.checked_sub(self.first.1)?;
+        (elapsed >= 30 && delta > 0).then(|| delta as f64 / elapsed as f64)
+    }
+    pub fn stalled(&self, at: i64) -> bool {
+        at.saturating_sub(self.advanced) > MAX_GAP
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReplayPace {
