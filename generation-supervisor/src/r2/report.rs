@@ -849,12 +849,24 @@ fn missed_diagnostic_cut(c: &rusqlite::Connection, previous: &EpochStatus) -> Re
     Ok(state::get::<i64>(c, "status_inventory_at")?.is_some_and(|at| sampled < at))
 }
 
-// Ignore sub-minute model jitter. As commit approaches, a few minutes of
-// drift matter more than they do at the beginning of a multi-day replay.
+// The public countdown is anchored to its sample. Elapsed time alone
+// doesn't change the prediction, but even a small replan supersedes it.
 fn due(previous: &EpochStatus, eta: i64, now: i64) -> Result<bool> {
-    let prior = previous.landing()?.timestamp();
-    let threshold = (eta.saturating_sub(now) / 10).clamp(60, 1800) as u64;
-    Ok(prior <= now || prior.abs_diff(eta) >= threshold)
+    let prior = previous.landing()?;
+    Ok(prior <= timestamp(now)? || prior != timestamp(eta)?)
+}
+
+// A local intent may have waited behind the commit lock across a replan.
+// Once a request is on disk, only its original journal can reconcile it.
+fn unsent_forecast_current(e: &Epoch, sample: &EpochStatus, plan: &Plan, now: i64) -> Result<bool> {
+    let Some(row) = plan.epochs.iter().find(|row| row.epoch == e.epoch) else {
+        return Ok(false);
+    };
+    Ok((0..=1800).contains(&now.saturating_sub(plan.at))
+        && (e.phase != Phase::Repair
+            || repair_status::idle(e)
+            || diagnostic_forecast(e, plan.at, row))
+        && !due(sample, row.eta, now)?)
 }
 
 fn candidate(
@@ -1370,13 +1382,15 @@ fn next(
             && e.owner.as_ref().is_some_and(|o| o.iid == p.op.owner)
             && p.attempt == e.attempt
             && p.op.generation == generation;
-        // A preflight can finish before the first handoff's backoff ends.
-        // Reprice an expired or superseded repair update from the retained
-        // predecessor only after an authenticated, definitive refusal.
+        // A worker can advance or exit during backoff. Reprice an obsolete
+        // replacement only after every send was definitively refused and
+        // authenticated readback still matches the original predecessor.
         if sent
             && p.op.generation == generation
             && let Some(old) = &prior
-            && (old.owner.starts_with("repair:") || p.repair.is_some())
+            && (old.owner.starts_with("repair:")
+                || p.repair.is_some()
+                || (old.owner == p.op.owner && p.op.handoff_sha256.is_none()))
             && (status.landing()?.timestamp() <= state::now()
                 || p.repair.is_none()
                     && (!current || active_phase(e, &opdir)? != Some(status.phase)))
@@ -1397,13 +1411,12 @@ fn next(
             return Ok(true);
         }
         if !sent
-            && (if p.repair.is_some() {
-                p.op.generation != generation || !check_repair()?
-            } else {
-                !current
-                    || active_phase(e, &opdir)? != Some(status.phase)
-                    || status.landing()?.timestamp() <= state::now()
-            })
+            && (!unsent_forecast_current(e, status, plan, state::now())?
+                || if p.repair.is_some() {
+                    p.op.generation != generation || !check_repair()?
+                } else {
+                    !current || active_phase(e, &opdir)? != Some(status.phase)
+                })
         {
             if _lock.is_some() {
                 clear_barrier(&opdir, current_id)?;
@@ -1622,7 +1635,11 @@ pub(crate) fn report_inner(
         state::get::<BTreeMap<u64, String>>(&db.conn, "status_failures")?.unwrap_or_default();
     let mut client = None;
     let intake = state::Intake::load(&db.conn, &db.config)?;
-    for mut e in db.epochs()? {
+    // Poll and publish live samples before spending their freshness window
+    // on serial readbacks for parked tickets. Preserve order within groups.
+    let mut epochs = db.epochs()?;
+    epochs.sort_by_key(repair_status::idle);
+    for mut e in epochs {
         let n = e.epoch;
         if !intake.includes(n)
             && !(e.phase == Phase::Landed

@@ -89,9 +89,10 @@ forecast remaining milliseconds, sample time in UTC and phase
 unowned jobs cannot publish. A live executor or an eligible open repair
 ticket must have a fresh forecast.
 
-The controller checks phase and owner changes between inventories. It
-refreshes an expired estimate or a shift of at least 10% of the newly
-estimated time left, with that threshold bounded between one and 30 minutes.
+Between inventories, the controller checks for changes in phase, owner
+and predicted landing time. Each change in the accepted landing estimate
+triggers a refresh at the next eligible status check. The public sample
+time anchors the countdown, so elapsed time alone needs no extra write.
 The countdown ends at the expected readiness commit. Finishing replay
 still leaves local checks, upload, readback and public playback.
 

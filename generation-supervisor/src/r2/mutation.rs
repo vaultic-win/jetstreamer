@@ -945,6 +945,34 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn obsolete_same_owner_update_needs_definitive_refusal_and_exact_predecessor() -> Result<()> {
+        for uncertain in [false, true] {
+            let create = tmp();
+            let replace = tmp();
+            let d = replace.path();
+            let b = Disposable::empty();
+            let old = put(create.path(), &b, &op(1), &status(), None)?;
+            let next = op(2);
+            let sample = replacement();
+            b.throttled.set(!uncertain);
+            b.disconnect.set(uncertain);
+            assert!(put(d, &b, &next, &sample, Some(&old)).is_err());
+            let close = || next.rejected(d, &b, &sample, &old);
+            if uncertain {
+                assert!(close()?.is_none());
+            } else {
+                assert!(close().is_err());
+                b.clock.set(1030);
+                assert_eq!(close()?.unwrap().documents.len(), 3);
+                b.row.borrow_mut().status.as_mut().unwrap().etag = "changed".into();
+                assert!(close().is_err());
+            }
+            assert_eq!(b.writes.get(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn durable_429_backoff_doubles_rechecks_and_recovers_once() -> Result<()> {
         let create = tmp();
         let replace = tmp();

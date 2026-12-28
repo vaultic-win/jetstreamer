@@ -235,7 +235,28 @@ fn new_ticket_needs_exclusive_controller_and_complete_fresh_plan() -> Result<()>
 }
 
 #[test]
-fn forecast_refresh_tightens_near_landing_and_tracks_restore() -> Result<()> {
+fn never_send_a_superseded_local_forecast_after_waiting_for_custody() -> Result<()> {
+    let root = tmp();
+    let (db, mut e, _, mut plan) = setup(root.path())?;
+    let (pending, _) = candidate(&db, &e, &plan, false, Some(&|_| Ok(true)))?.unwrap();
+    let sample = pending.sample.unwrap();
+    let now = plan.at;
+    for phase in [Phase::Repair, Phase::Generate, Phase::Playback] {
+        e.phase = phase;
+        assert!(unsent_forecast_current(&e, &sample, &plan, now)?);
+        assert!(!unsent_forecast_current(&e, &sample, &plan, now - 1)?);
+        assert!(!unsent_forecast_current(&e, &sample, &plan, now + 1801)?);
+        plan.epochs[0].eta += 1;
+        assert!(!unsent_forecast_current(&e, &sample, &plan, now)?);
+        plan.epochs[0].eta -= 1;
+    }
+    plan.epochs.clear();
+    assert!(!unsent_forecast_current(&e, &sample, &plan, now)?);
+    Ok(())
+}
+
+#[test]
+fn refresh_on_every_landing_change_but_not_countdown_ticks() -> Result<()> {
     let at = state::now();
     let sample = |seconds| {
         EpochStatus::measured(
@@ -247,11 +268,22 @@ fn forecast_refresh_tightens_near_landing_and_tracks_restore() -> Result<()> {
             StatusPhase::Replay,
         )
     };
-    assert!(due(&sample(100)?, at + 121, at + 100)?);
-    assert!(!due(&sample(120)?, at + 160, at)?);
-    assert!(due(&sample(120)?, at + 181, at)?);
-    assert!(!due(&sample(86400)?, at + 86500, at)?);
-    assert!(due(&sample(86400)?, at + 88200, at)?);
+    for seconds in [120, 86_400, 21 * 86_400] {
+        let mut previous = sample(seconds)?;
+        let eta = at + seconds;
+        assert!(!due(&previous, eta, at + 60)?);
+        assert!(due(&previous, eta - 1, at + 60)?);
+        assert!(due(&previous, eta + 1, at + 60)?);
+        assert!(due(&previous, eta, eta)?);
+        previous.estimated_remaining_millis += 1;
+        assert!(due(&previous, eta, at + 60)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn restore_needs_slot_progress_before_reporting_replay() -> Result<()> {
+    let at = state::now();
     let mut e = Epoch::new(232, at);
     e.phase = Phase::Warmup;
     let d = tmp();
