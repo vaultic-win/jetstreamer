@@ -58,6 +58,8 @@ mod checkpoint_export;
 mod ready_entry_drain;
 mod replay_trace;
 mod replay_trace_wire;
+#[cfg(rooted_proof)]
+mod rooted_maintenance;
 mod source_checkpoint;
 use checkpoint_export::{
     validate_checkpoint_export_directory, validate_checkpoint_export_evidence,
@@ -441,10 +443,9 @@ const PROGRAM_CACHE_PRUNE_PROGRESS_INTERVAL: Duration = Duration::from_secs(30);
 const ACCOUNTS_MAINTENANCE_PROGRESS_INTERVAL: Duration = Duration::from_secs(30);
 const DEFAULT_PROGRAM_CACHE_PRUNE_ENABLED: bool = true;
 const DEFAULT_ACCOUNTS_MAINTENANCE_ENABLED: bool = true;
-// Roots are set every `DEFAULT_ROOT_INTERVAL` slots; running the accounts
-// maintenance pass (flush + clean + shrink, ~30-40s of replay-visible drag)
-// on every 10th root spaces it to roughly 10k slots.
-const DEFAULT_ACCOUNTS_MAINTENANCE_ROOT_STRIDE: u64 = 10;
+// The proof producer flushes every root. This stride only schedules clean and shrink
+// there. Other builds run the combined pass roughly every 10k slots by default.
+const DEFAULT_ACCOUNTS_MAINTENANCE_ROOT_STRIDE: u64 = if cfg!(rooted_proof) { 4 } else { 10 };
 const DEFAULT_ACCOUNTS_INDEX_ON_DISK: bool = false;
 const DEFAULT_READY_ENTRY_QUEUE_CAPACITY: usize = 8192;
 // A simulated retry cannot replace committed updates. The E1001 producer
@@ -1118,10 +1119,12 @@ impl BankReplay {
             Ok(guard) => guard,
             Err(_) => {
                 self.cursor.update_inflight_stage("bank_for_slot_lock_wait");
-                let guard = self
-                    .bank_forks
-                    .write()
-                    .map_err(|_| "bank forks lock poisoned".to_string())?;
+                let guard = self.bank_forks.write().map_err(|_| {
+                    let message = "bank forks lock poisoned".to_string();
+                    #[cfg(rooted_proof)]
+                    self.failure.record(message.clone());
+                    message
+                })?;
                 let waited = lock_start.elapsed();
                 if waited >= BANK_FOR_SLOT_WARN_AFTER {
                     warn!(
@@ -1176,7 +1179,8 @@ impl BankReplay {
             set_alpenglow_ticks(&next_bank);
             self.cursor.update_inflight_stage("insert_bank");
             let bank_with_scheduler = guard.insert(next_bank);
-            if let Some(interval) = self.root_interval
+            if !cfg!(rooted_proof)
+                && let Some(interval) = self.root_interval
                 && interval > 0
             {
                 let root_slot = parent_slot.saturating_sub(parent_slot % interval);
@@ -1219,6 +1223,15 @@ impl BankReplay {
             }
             self.cursor.update_inflight_stage("clone_without_scheduler");
             let next_bank = bank_with_scheduler.clone_without_scheduler();
+            #[cfg(rooted_proof)]
+            {
+                let rooted =
+                    rooted_maintenance::advance(guard, &frozen_bank, &self.cursor, &self.failure)?;
+                if self.enable_program_cache_prune {
+                    prune_request = rooted;
+                }
+            }
+            #[cfg(not(rooted_proof))]
             drop(guard);
             if let Some(root_slot) = accounts_maintenance_request {
                 let inflight = self.accounts_maintenance_inflight.clone();
@@ -12821,7 +12834,11 @@ async fn run_geyser_replay(
     plugin::reset();
     info!("direct plugin notifier enabled");
     let ledger_dir = ledger_dir.to_path_buf();
-    let root_interval = bank_root_interval();
+    let root_interval = if cfg!(rooted_proof) {
+        Some(DEFAULT_ROOT_INTERVAL)
+    } else {
+        bank_root_interval()
+    };
     if let Some(interval) = root_interval {
         info!("bank root pruning interval: {interval}");
     } else {
@@ -13294,12 +13311,22 @@ async fn run_geyser_replay(
     } else {
         info!("program cache pruning disabled");
     }
-    let enable_accounts_maintenance = env_truthy_default(
-        "JETSTREAMER_ACCOUNTS_MAINTENANCE",
-        DEFAULT_ACCOUNTS_MAINTENANCE_ENABLED,
-    );
-    let accounts_maintenance_root_stride = accounts_maintenance_root_stride();
-    if enable_accounts_maintenance {
+    let (enable_accounts_maintenance, accounts_maintenance_root_stride) = if cfg!(rooted_proof) {
+        (true, DEFAULT_ACCOUNTS_MAINTENANCE_ROOT_STRIDE)
+    } else {
+        (
+            env_truthy_default(
+                "JETSTREAMER_ACCOUNTS_MAINTENANCE",
+                DEFAULT_ACCOUNTS_MAINTENANCE_ENABLED,
+            ),
+            accounts_maintenance_root_stride(),
+        )
+    };
+    if cfg!(rooted_proof) {
+        info!(
+            "accounts maintenance enabled (flush every root, clean and shrink every {accounts_maintenance_root_stride} intervals)"
+        );
+    } else if enable_accounts_maintenance {
         if root_interval.is_some() {
             info!(
                 "accounts maintenance enabled (flush+clean+shrink every {} root(s))",
