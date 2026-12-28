@@ -130,6 +130,21 @@ pub struct SupervisorPlan {
 }
 
 impl SupervisorPlan {
+    // Forecast hint only. Mirror the uploader's supervised staged pin,
+    // including the exact number of multipart boundaries for this order.
+    pub(crate) fn has_staged_layout(&self) -> bool {
+        let Some((hash, count)) = self.staged_etag.as_deref().and_then(|t| t.split_once('-'))
+        else {
+            return false;
+        };
+        let mib = self.delivery.part_size_mib;
+        if self.replace_archive.is_some() || !(5..=5120).contains(&mib) {
+            return false;
+        }
+        let parts = self.archive_length.div_ceil(mib << 20);
+        (1..=10_000).contains(&parts) && lower_hex(hash, 32) && count == parts.to_string()
+    }
+
     pub(super) fn body(&self, verify: bool) -> Result<(Vec<String>, Vec<u8>)> {
         self.destination.validate()?;
         ensure!(

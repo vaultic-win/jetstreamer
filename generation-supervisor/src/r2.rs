@@ -119,7 +119,7 @@ fn lower_hex(value: &str, length: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-pub(crate) fn etag(tag: &str) -> Result<()> {
+fn etag(tag: &str) -> Result<()> {
     // The CLI emits normalized ETags. Only accept a strong ASCII value
     // that can be quoted exactly once as an HTTP condition.
     ensure!(

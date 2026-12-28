@@ -966,22 +966,25 @@ struct StageEstimates {
 // timing, never upload or publication authorization.
 fn reused_archives(c: &Connection, rows: &[Epoch]) -> Result<BTreeSet<uuid::Uuid>> {
     let mut reuse = BTreeSet::new();
+    // The local_checks effect also owns readback through commit. Keep
+    // skipped work out of the percentage after the phase advances.
     for e in rows
         .iter()
-        .filter(|e| e.phase == Phase::LocalChecks && !e.imported)
+        .filter(|e| !e.imported && is_delivery(e.phase) && e.phase != Phase::Upload)
     {
         let Some(id) = e.operation else { continue };
-        let raw: Option<String> = c
+        let effect: Option<(i64, String)> = c
             .query_row(
-                "SELECT spec FROM effects WHERE id=? AND epoch=?
-             AND kind='local_checks' AND result IS NULL",
+                "SELECT generation,spec FROM effects WHERE id=? AND epoch=?
+                 AND kind='local_checks' AND result IS NULL",
                 params![id.to_string(), e.epoch],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some(raw) = raw
+        if let Some((generation, raw)) = effect
             && let Ok(order) = serde_json::from_str::<crate::executor::Order>(&raw)
             && order.id == id
+            && order.generation == generation
             && order.attempt == e.attempt
             && order.plan.epoch == e.epoch
             && order.reused_archive_bytes() == Some(e.archive_bytes)

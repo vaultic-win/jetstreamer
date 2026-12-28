@@ -1370,7 +1370,7 @@ fn staged_delivery_omits_only_upload_and_never_teaches_a_false_rate() -> Result<
                 },
                 archive_length: e.archive_bytes,
                 archive_sha256: sha("archive"),
-                staged_etag: reuse.then(|| "matched".into()),
+                staged_etag: reuse.then(|| format!("{}-2981", "a".repeat(32))),
                 replace_archive: replacing.then(|| r2::ArchiveReplacement {
                     etag: "b".repeat(32) + "-1",
                     length: 123,
@@ -1380,13 +1380,21 @@ fn staged_delivery_omits_only_upload_and_never_teaches_a_false_rate() -> Result<
             }),
         };
         let (mut order, _) = intent(&db, &mut e, &plan, action)?;
-        let stages = |o: &Order| -> Result<Vec<Phase>> {
+        let forecast = |o: &Order| -> Result<planner::Forecast> {
             db.conn.execute(
                 "UPDATE effects SET spec=? WHERE id=?",
                 params![serde_json::to_string(o)?, o.id.to_string()],
             )?;
-            let model = planner::replan(&db, &Limits::default())?;
-            Ok(model.epochs[0].stages.iter().map(|s| s.phase).collect())
+            // Keep the final-minute difference below the 99.9% display cap.
+            let limits = Limits {
+                prior_sps: 50.,
+                ..Limits::default()
+            };
+            let model = planner::replan(&db, &limits)?;
+            Ok(model.epochs.into_iter().next().unwrap())
+        };
+        let stages = |o: &Order| -> Result<Vec<Phase>> {
+            Ok(forecast(o)?.stages.iter().map(|s| s.phase).collect())
         };
         // An archive-only inventory or even a pin from another operation is insufficient.
         let all = vec![LocalChecks, Upload, Readback, Playback, Commit];
@@ -1397,7 +1405,14 @@ fn staged_delivery_omits_only_upload_and_never_teaches_a_false_rate() -> Result<
         recipe.operation_id = order.id.to_string();
         if reuse {
             assert_eq!(stages(&order)?, [LocalChecks, Readback, Playback, Commit]);
-            for bad in ["", "W/foreign"] {
+            for bad in [
+                "",
+                "W/foreign",
+                "matched",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2980",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-02981",
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-2981",
+            ] {
                 let mut changed = order.clone();
                 let Action::Deliver { plan, .. } = &mut changed.action else {
                     unreachable!()
@@ -1408,7 +1423,37 @@ fn staged_delivery_omits_only_upload_and_never_teaches_a_false_rate() -> Result<
             let mut mismatch = order.clone();
             mismatch.attempt += 1;
             assert_eq!(stages(&mismatch)?, all);
+            let mut mismatch = order.clone();
+            let Action::Deliver { plan, .. } = &mut mismatch.action else {
+                unreachable!()
+            };
+            plan.delivery.part_size_mib = 0;
+            assert_eq!(stages(&mismatch)?, all);
+            let mut mismatch = order.clone();
+            mismatch.generation += 1;
+            let Action::Deliver { plan, .. } = &mut mismatch.action else {
+                unreachable!()
+            };
+            plan.generation = mismatch.generation as u64;
+            assert_eq!(stages(&mismatch)?, all);
             assert!(!stages(&order)?.contains(&Upload));
+
+            // The same effect owns the subsequent phases. Skipping upload
+            // must not turn into completed upload time on the next poll.
+            let mut fresh = order.clone();
+            let Action::Deliver { plan, verify, .. } = &mut fresh.action else {
+                unreachable!()
+            };
+            plan.staged_etag = None;
+            *verify = false;
+            for phase in [Readback, Playback, Commit] {
+                e.transition(phase, "continue delivery")?;
+                db.save(&mut e, "phase")?;
+                let uploaded = forecast(&fresh)?;
+                let reused = forecast(&order)?;
+                assert_eq!(reused.stages[0].phase, phase);
+                assert!(reused.epoch_pct < uploaded.epoch_pct, "{phase:?}");
+            }
         } else {
             assert_eq!(stages(&order)?, all);
         }

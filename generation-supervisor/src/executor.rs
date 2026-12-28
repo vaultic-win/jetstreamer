@@ -486,12 +486,7 @@ impl Order {
             && plan.attempt_id == format!("{}-{}", plan.epoch, self.attempt)
             && self.generation > 0
             && plan.generation == self.generation as u64
-            && plan.archive_length > 0
-            && plan.replace_archive.is_none()
-            && plan
-                .staged_etag
-                .as_ref()
-                .is_some_and(|tag| r2::etag(tag).is_ok()))
+            && plan.has_staged_layout())
         .then_some(plan.archive_length)
     }
 
