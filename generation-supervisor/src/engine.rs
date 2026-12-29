@@ -72,7 +72,7 @@ pub use diagnostic::{
 pub use handoff::accept_handoff;
 pub use landed::compact::restore_stats;
 pub use landed::explain_private_tail;
-pub use routes::bind;
+pub use routes::{bind, plan_worker_repairs};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ScratchLocation {

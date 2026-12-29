@@ -1,39 +1,75 @@
-//! One reviewed replacement on a failed historical epoch. Release approval
-//! and the controller's one-use permission to retry remain separate.
+//! One reviewed historical worker may address several failed epochs. The
+//! issuer and the controller still qualify each ticket independently.
 use super::*;
 use replay::WorkerRepair;
+mod plan;
+pub use plan::plan_worker_repairs;
 
-fn shape(old: &Config, active: &Release, next: &Config, release: &Release) -> Result<u64> {
-    let mut additions = next
-        .replay
-        .worker_repairs
-        .iter()
-        .filter(|(n, _)| !old.replay.worker_repairs.contains_key(n));
-    let (&n, fix) = additions.next().context("missing scoped repair")?;
+// The directory lock serializes issuers, but the controller adopts each
+// binding on a later poll. Do not stack a change on an unobserved release.
+pub(super) fn require_adopted(c: &Connection, expected: &str) -> Result<()> {
+    let last: String = c
+        .query_row(
+            "SELECT data FROM events WHERE epoch IS NULL AND kind='release_bound'
+         ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .context("missing controller adoption")?;
     ensure!(
-        additions.next().is_none()
-            && old.assigned.contains(&n)
-            && active.exclusive.contains(&n)
-            && !old.replay.private_tails.contains_key(&n),
-        "expected one assigned singleton repair"
+        serde_json::from_str::<String>(&last)? == expected,
+        "wait for adoption of the previous binding before adding worker repairs"
     );
+    Ok(())
+}
+
+fn shape(old: &Config, active: &Release, next: &Config, release: &Release) -> Result<Vec<u64>> {
     let mut cfg = old.clone();
     cfg.ownership = next.ownership.clone();
-    cfg.replay.worker_repairs.insert(n, fix.clone());
     let mut grant = active.clone();
     let sender = grant
         .trace_sender
         .as_mut()
         .context("missing production sender")?;
     sender.validate(&old.replay)?;
-    sender.worker_repairs.insert(n, fix.clone());
+    let mut additions = Vec::new();
+    let mut build = None;
+    let mut tickets = BTreeSet::new();
+    let mut failures = BTreeSet::new();
+    let mut drains = BTreeSet::new();
+    for (&n, fix) in &next.replay.worker_repairs {
+        ensure!(
+            tickets.insert(&fix.ticket_sha256)
+                && failures.insert(&fix.failure_sha256)
+                && drains.insert(&fix.diagnostic_drain_sha256),
+            "worker repair reuses evidence across tickets"
+        );
+        if old.replay.worker_repairs.contains_key(&n) {
+            continue;
+        }
+        let identity = (&fix.worker, &fix.base_worker_sha256, &fix.source_revision);
+        ensure!(
+            *build.get_or_insert(identity) == identity,
+            "worker repairs must share the same original and corrected build"
+        );
+        ensure!(
+            old.assigned.contains(&n)
+                && active.exclusive.contains(&n)
+                && !old.replay.private_tails.contains_key(&n),
+            "expected an assigned singleton repair for epoch {n}"
+        );
+        cfg.replay.worker_repairs.insert(n, fix.clone());
+        sender.worker_repairs.insert(n, fix.clone());
+        additions.push(n);
+    }
+    ensure!(!additions.is_empty(), "missing scoped repair");
     sender.validate(&cfg.replay)?;
     ensure!(
         serde_json::to_value(&cfg)? == serde_json::to_value(next)?
             && serde_json::to_value(&grant)? == serde_json::to_value(release)?,
         "worker repair cannot change another input, approval or policy"
     );
-    Ok(n)
+    Ok(additions)
 }
 
 pub(super) fn renewal(
@@ -43,14 +79,17 @@ pub(super) fn renewal(
     next: &Config,
     release: &Release,
 ) -> Result<()> {
-    let n = shape(old, active, next, release)?;
-    let mut expected = old.plan(n)?;
-    expected.worker = next.replay.worker_repairs[&n].worker.clone();
-    ensure!(
-        expected == next.plan(n)?,
-        "only the repaired worker may change"
-    );
-    check_open(db, next, n, &next.replay.worker_repairs[&n])?;
+    for n in shape(old, active, next, release)? {
+        let fix = &next.replay.worker_repairs[&n];
+        let mut expected = old.plan(n)?;
+        expected.worker = fix.worker.clone();
+        ensure!(
+            expected == next.plan(n)?,
+            "only the repaired worker may change"
+        );
+        check_open(db, next, n, fix)
+            .with_context(|| format!("unqualified worker repair for epoch {n}"))?;
+    }
     // Do not silently change any prior pending dispatch or disposition.
     for &epoch in &old.assigned {
         if repair::pending_retry(&db.conn, epoch)?.is_some() {
@@ -133,15 +172,19 @@ pub(super) fn check_adoption(db: &State, e: &Epoch, cfg: &Config, release: &Rele
     )
 }
 
-pub(crate) fn check_open(db: &State, cfg: &Config, n: u64, fix: &WorkerRepair) -> Result<()> {
-    let e = db.epoch(n)?;
-    let ticket: String = db.conn.query_row(
+fn open_ticket(db: &State, n: u64) -> Result<String> {
+    Ok(db.conn.query_row(
         "SELECT id FROM tickets WHERE epoch=?1 AND result IS NULL
          AND rowid=(SELECT MAX(rowid) FROM tickets WHERE epoch=?1)
          AND (SELECT COUNT(*) FROM tickets WHERE epoch=?1 AND result IS NULL)=1",
         [n],
         |row| row.get(0),
-    )?;
+    )?)
+}
+
+pub(crate) fn check_open(db: &State, cfg: &Config, n: u64, fix: &WorkerRepair) -> Result<()> {
+    let e = db.epoch(n)?;
+    let ticket = open_ticket(db, n)?;
     ensure!(
         diagnostic::ticket_digest(db, n, &ticket)? == fix.ticket_sha256
             && repair::pending_retry(&db.conn, n)?.is_none(),
@@ -172,18 +215,21 @@ pub(crate) fn check_open(db: &State, cfg: &Config, n: u64, fix: &WorkerRepair) -
     cfg.plan(n)?.verify_enrollment()
 }
 
+fn retired(db: &State, epoch: &Epoch) -> Result<bool> {
+    Ok(epoch.phase == Phase::Landed
+        && epoch.landed.is_some()
+        && epoch.inventory == "ready-pair"
+        && epoch.delivery_complete()
+        && landed::compact::confirmed(&db.conn, epoch.epoch)?)
+}
+
 // On restart a consumed ticket may already be in acquisition, delivery or
 // cleanup. Reuse only its original committed grant, never mutable diagnostic
 // state from a subsequent attempt.
 pub(super) fn review(db: &State, cfg: &Config, release: &Release) -> Result<()> {
     for (&n, fix) in &cfg.replay.worker_repairs {
         let epoch = db.epoch(n)?;
-        if epoch.phase == Phase::Landed
-            && epoch.landed.is_some()
-            && epoch.inventory == "ready-pair"
-            && epoch.delivery_complete()
-            && landed::compact::confirmed(&db.conn, n)?
-        {
+        if retired(db, &epoch)? {
             continue;
         }
         if repair::pending_retry(&db.conn, n)?.is_some() {
@@ -200,10 +246,7 @@ pub(super) fn review(db: &State, cfg: &Config, release: &Release) -> Result<()> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn scoped_worker_only_replaces_the_named_epoch_and_requires_both_approvals() -> Result<()> {
-        let tmp = tempfile::tempdir()?;
-        let dir = tmp.path();
+    fn fixture(dir: &Path) -> Result<(Config, Release, WorkerRepair)> {
         let n = 290;
         let mut template = replay::tests::single_epoch(dir, n);
         let worker = template.workers[replay::runtime(n)?].clone();
@@ -233,6 +276,17 @@ mod tests {
             failure_sha256: sha("failure"),
             diagnostic_drain_sha256: sha("drain"),
         };
+        Ok((old, active, fix))
+    }
+
+    #[test]
+    fn scoped_worker_only_replaces_the_named_epoch_and_requires_both_approvals() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let n = 290;
+        let (old, active, fix) = fixture(dir)?;
+        let template = &old.replay;
+        let worker = &template.workers[replay::runtime(n)?];
         let mut next = old.clone();
         next.ownership.sha256 = sha("new owner");
         next.replay.worker_repairs.insert(n, fix.clone());
@@ -243,7 +297,7 @@ mod tests {
             .unwrap()
             .worker_repairs
             .insert(n, fix.clone());
-        assert_eq!(shape(&old, &active, &next, &release)?, n);
+        assert_eq!(shape(&old, &active, &next, &release)?, [n]);
         let prior = active.trace_sender.as_ref().unwrap();
         let sender = release.trace_sender.as_ref().unwrap();
         assert_eq!(
@@ -295,6 +349,120 @@ mod tests {
             );
         }
         assert!(fix.validate(232, &worker.sha256).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn shared_release_preserves_prior_grants_and_isolates_every_order() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let (mut old, mut active, fix) = fixture(tmp.path())?;
+        let peers = [273, 280, 290, 295];
+        for n in [273, 280, 291, 295, 298] {
+            let root = tmp.path().join(n.to_string());
+            fs::create_dir(&root)?;
+            let m = replay::tests::single_epoch(&root, n);
+            old.replay.manifests.extend(m.manifests);
+            old.replay.car_bytes.extend(m.car_bytes);
+            old.assigned.insert(n);
+            active.exclusive.insert(n);
+        }
+        old.replay.worker_repairs.insert(298, fix.clone());
+        active.trace_sender.as_mut().unwrap().worker_repairs = old.replay.worker_repairs.clone();
+        let mut next = old.clone();
+        next.ownership.sha256 = sha("shared repair");
+        for n in peers {
+            next.replay.worker_repairs.insert(
+                n,
+                WorkerRepair {
+                    ticket_sha256: sha(format!("ticket-{n}")),
+                    failure_sha256: sha(format!("failure-{n}")),
+                    diagnostic_drain_sha256: sha(format!("drain-{n}")),
+                    ..fix.clone()
+                },
+            );
+        }
+        let grant = |cfg: &Config| {
+            let mut r = active.clone();
+            r.trace_sender.as_mut().unwrap().worker_repairs = cfg.replay.worker_repairs.clone();
+            r
+        };
+        let release = grant(&next);
+        assert_eq!(shape(&old, &active, &next, &release)?, peers);
+        let sender = release.trace_sender.as_ref().unwrap();
+        for n in peers {
+            let scoped = sender.for_epoch(n);
+            assert_eq!(scoped.worker_repairs.len(), 1);
+            assert_eq!(scoped.worker_repairs[&n], next.replay.worker_repairs[&n]);
+            let mut plan = old.plan(n)?;
+            plan.worker = fix.worker.clone();
+            assert_eq!(next.plan(n)?, plan);
+            scoped.verify_plan(&plan)?;
+        }
+        for n in [291, 298] {
+            let prior = active.trace_sender.as_ref().unwrap();
+            let plan = old.plan(n)?;
+            assert_eq!(next.plan(n)?, plan);
+            assert_eq!(sender.for_epoch(n), prior.for_epoch(n));
+            assert_eq!(
+                repair::dispatch_scope(&old, &plan, &active.source_revision, Some(prior))?,
+                repair::dispatch_scope(&next, &plan, &release.source_revision, Some(sender))?
+            );
+        }
+        for i in 0..9 {
+            let mut bad = next.clone();
+            let peer = bad.replay.worker_repairs.get_mut(&295).unwrap();
+            match i {
+                0 => peer.ticket_sha256 = next.replay.worker_repairs[&280].ticket_sha256.clone(),
+                1 => peer.failure_sha256 = fix.failure_sha256.clone(),
+                2 => peer.diagnostic_drain_sha256 = fix.diagnostic_drain_sha256.clone(),
+                3 => peer.source_revision = "3".repeat(40),
+                4 => peer.worker.path = tmp.path().join("other"),
+                5 => peer.worker.sha256 = sha("other"),
+                6 => {
+                    bad.replay.worker_repairs.remove(&298);
+                }
+                7 => {
+                    bad.replay
+                        .worker_repairs
+                        .get_mut(&298)
+                        .unwrap()
+                        .ticket_sha256 = sha("forged")
+                }
+                _ => {
+                    bad.assigned.remove(&273);
+                }
+            }
+            assert!(
+                shape(&old, &active, &bad, &grant(&bad)).is_err(),
+                "mutation {i}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_issuer_cannot_chain_repairs_before_controller_adoption() -> Result<()> {
+        let c = Connection::open_in_memory()?;
+        c.execute_batch(
+            "CREATE TABLE events(seq INTEGER PRIMARY KEY, epoch INTEGER, kind TEXT, data TEXT)",
+        )?;
+        let first = sha("first");
+        let second = sha("second");
+        assert!(require_adopted(&c, &first).is_err());
+        for (epoch, hash) in [(None, &first), (Some(280), &second)] {
+            c.execute(
+                "INSERT INTO events(epoch,kind,data) VALUES(?, 'release_bound', ?)",
+                params![epoch, serde_json::to_string(hash)?],
+            )?;
+        }
+        require_adopted(&c, &first)?;
+        assert!(require_adopted(&c, &second).is_err());
+        c.execute(
+            "INSERT INTO events(kind,data) VALUES('release_bound', ?)",
+            [serde_json::to_string(&second)?],
+        )?;
+        require_adopted(&c, &second)?;
+        assert!(require_adopted(&c, &first).is_err());
         Ok(())
     }
 

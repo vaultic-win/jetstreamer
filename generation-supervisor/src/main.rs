@@ -21,7 +21,7 @@ fn parse_review(hash: &str) -> std::result::Result<String, String> {
     {
         Ok(hash.to_owned())
     } else {
-        Err("expected the lowercase SHA-256 of one reviewed request.json".into())
+        Err("expected a lowercase SHA-256 digest".into())
     }
 }
 
@@ -383,6 +383,22 @@ enum Cmd {
         sha256: Option<String>,
         #[arg(long, requires = "release")]
         resume: bool,
+    },
+    /// Draft worker entries for explicit, related repair tickets after a verified
+    /// landing. Read-only. Does not approve, bind or start any work.
+    PlanWorkerRepairs {
+        /// Digest of the execution config already adopted by this controller.
+        #[arg(long, value_parser = parse_review)]
+        config_sha256: String,
+        /// Previously enrolled epoch whose worker the operator reviewed.
+        #[arg(long)]
+        source_epoch: u64,
+        /// Digest stored in the source epoch's compact landing proof.
+        #[arg(long, value_parser = parse_review)]
+        landing_sha256: String,
+        /// Independently identified related failures, one entry per epoch.
+        #[arg(long, required = true, value_delimiter = ',')]
+        epochs: Vec<u64>,
     },
     /// Queue an approved release for the running --follow controller.
     Bind {
@@ -1903,6 +1919,18 @@ fn main() -> Result<()> {
                         private_tail_obsolete_sha256: None,
                     })
                 }
+                Cmd::PlanWorkerRepairs {
+                    config_sha256,
+                    source_epoch,
+                    landing_sha256,
+                    epochs,
+                } => print(&engine::plan_worker_repairs(
+                    &db,
+                    &config_sha256,
+                    source_epoch,
+                    &landing_sha256,
+                    &epochs,
+                )?),
                 Cmd::Bind { config, sha256 } => {
                     engine::bind(&db, config, sha256)?;
                     println!("Release queued. Check routes for validation and pause state.");
@@ -2089,6 +2117,36 @@ fn executor_entry(dir: &std::path::Path) -> Result<()> {
 #[cfg(test)]
 mod commands {
     use super::*;
+
+    #[test]
+    fn shared_worker_plan_requires_pinned_inputs_and_explicit_peers() {
+        let hash = "a".repeat(64);
+        let args = [
+            "gs",
+            "plan-worker-repairs",
+            "--config-sha256",
+            &hash,
+            "--source-epoch",
+            "298",
+            "--landing-sha256",
+            &hash,
+            "--epochs",
+            "280,290,295,273",
+        ];
+        assert!(matches!(
+            Cli::try_parse_from(args).unwrap().command,
+            Cmd::PlanWorkerRepairs { source_epoch: 298, epochs, .. } if epochs == [280,290,295,273]
+        ));
+        assert!(Cli::try_parse_from(&args[..8]).is_err());
+        for i in [3, 7, 9] {
+            let mut bad = args;
+            bad[i] = "unknown";
+            assert!(Cli::try_parse_from(bad).is_err());
+        }
+        for flag in ["--bind", "--resume", "--execute", "--approve"] {
+            assert!(Cli::try_parse_from(args.into_iter().chain([flag])).is_err());
+        }
+    }
 
     #[test]
     fn fixed_and_tip_ranges_are_distinct() {

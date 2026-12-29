@@ -227,6 +227,32 @@ pub(super) fn receipt(c: &Connection, n: u64, kind: &str, digest: &str) -> Resul
     Ok(serde_json::from_str(&raw)?)
 }
 
+// Only the executable and build provenance may come from another epoch.
+// Reconstruct the rest from this ticket and its own drained comparison.
+pub(super) fn worker_candidate(
+    db: &State,
+    n: u64,
+    ticket: &str,
+    build: &replay::WorkerRepair,
+) -> Result<replay::WorkerRepair> {
+    let e = db.epoch(n)?;
+    let run = load(&db.conn, &e)?.context("missing diagnostic")?;
+    let incident = repair::lane_incident(db, n, ticket)?.context("missing incident")?;
+    let fix = replay::WorkerRepair {
+        worker: build.worker.clone(),
+        source_revision: build.source_revision.clone(),
+        base_worker_sha256: build.base_worker_sha256.clone(),
+        ticket_sha256: ticket_digest(db, n, ticket)?,
+        failure_sha256: incident["failure_sha256"]
+            .as_str()
+            .context("missing failure")?
+            .into(),
+        diagnostic_drain_sha256: run.receipt.context("diagnostic has not drained")?,
+    };
+    check_worker_drain(db, &e, ticket, run.original, &fix)?;
+    Ok(fix)
+}
+
 pub(crate) fn check_worker_drain(
     db: &State,
     e: &Epoch,

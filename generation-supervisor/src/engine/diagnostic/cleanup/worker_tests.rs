@@ -408,6 +408,14 @@ fn production_repair_requires_matching_drained_observation_even_after_cleanup() 
             .into(),
         diagnostic_drain_sha256: sha("unknown"),
     };
+    let build = replay::WorkerRepair {
+        ticket_sha256: sha("pilot ticket"),
+        failure_sha256: sha("pilot failure"),
+        diagnostic_drain_sha256: sha("pilot drain"),
+        ..fix.clone()
+    };
+    let draft = || worker_candidate(&db, original.plan.epoch, &ticket, &build);
+    assert!(draft().is_err());
     let valid = |e: &Epoch, fix: &replay::WorkerRepair| {
         check_worker_drain(&db, e, &ticket, original.id, fix)
     };
@@ -421,15 +429,20 @@ fn production_repair_requires_matching_drained_observation_even_after_cleanup() 
     )?;
     mismatch(&mut result, &previous, false)?;
     assert!(valid(&e, &fix).is_err());
+    assert!(draft().is_err());
     finish(&db, &mut e, &previous, Some(&result))?;
     assert!(valid(&e, &fix).is_err());
     fix.diagnostic_drain_sha256 = load(&db.conn, &e)?.unwrap().receipt.unwrap();
     valid(&e, &fix)?;
+    assert_eq!(draft()?, fix);
     retire(&db, &previous, i64::MAX, || Ok(()))?;
     valid(&e, &fix)?;
+    assert_eq!(draft()?, fix);
     assert!(check_worker_drain(&db, &e, &ticket, Uuid::new_v4(), &fix).is_err());
     assert!(check_worker_drain(&db, &e, "unrelated", original.id, &fix).is_err());
+    assert!(worker_candidate(&db, e.epoch, "other ticket", &build).is_err());
     fix.base_worker_sha256 = sha("other");
+    assert!(worker_candidate(&db, e.epoch, &ticket, &fix).is_err());
     assert!(valid(&e, &fix).is_err());
     Ok(())
 }

@@ -21,15 +21,15 @@ impl Pace {
 }
 
 impl Session {
-    // Binding a worker can happen just after a mature ticket went back to
-    // sleep. Shorten that wait once, without touching any retry decision.
-    pub(super) fn wake_worker(
-        &mut self,
+    // Only advance the poll. The original deadline still governs ordinary
+    // investigation if the new release cannot supply a retry basis yet.
+    pub(super) fn worker_due(
+        &self,
         db: &State,
         n: u64,
         ticket: &str,
         fix: &crate::replay::WorkerRepair,
-    ) -> Result<()> {
+    ) -> Result<i64> {
         if self.generation.is_some()
             || self.review.is_some()
             || self.failures != 0
@@ -40,12 +40,33 @@ impl Session {
             || self.worker_notice.as_ref() == Some(&fix.worker.sha256)
             || engine::diagnostic::ticket_digest(db, n, ticket)? != fix.ticket_sha256
         {
-            return Ok(());
+            return Ok(self.due);
         }
-        self.worker_notice = Some(fix.worker.sha256.clone());
-        self.due = self.provider_resume;
-        self.pace = None;
-        Ok(())
+        Ok(self.provider_resume)
+    }
+
+    // An early poll can see a pending status write or a stale broker job.
+    // Leave this ticket eligible for the next poll without spending a turn.
+    pub(super) fn review_due(
+        &self,
+        at: i64,
+        basis: Option<&V>,
+        worker: Option<&crate::replay::WorkerRepair>,
+    ) -> bool {
+        if self.generation.is_some() || self.due <= at {
+            return true;
+        }
+        let Some((basis, fix)) = basis.zip(worker) else {
+            return false;
+        };
+        let repair = &basis["worker_repair"];
+        repair["worker_sha256"] == fix.worker.sha256 && repair["ticket_sha256"] == fix.ticket_sha256
+    }
+
+    pub(super) fn note_worker_request(&mut self, request: &V) {
+        if let Some(worker) = request["retry_basis"]["worker_repair"]["worker_sha256"].as_str() {
+            self.worker_notice = Some(worker.to_owned());
+        }
     }
 
     pub(super) fn next_excerpt(&self, n: u64, request: &V) -> Option<Focus> {
@@ -217,7 +238,7 @@ mod tests {
         let queued = session.due;
         let original = serde_json::to_value(&session)?;
         assert!(original.get("worker_notice").is_none());
-        session.wake_worker(&db, n, &id, &fix)?;
+        assert_eq!(session.worker_due(&db, n, &id, &fix)?, queued);
         assert_eq!(serde_json::to_value(&session)?, original);
         fix.ticket_sha256 = engine::diagnostic::ticket_digest(&db, n, &id)?;
         for change in [
@@ -230,17 +251,67 @@ mod tests {
             row.as_object_mut()
                 .unwrap()
                 .extend(change.as_object().unwrap().clone());
-            let mut s: Session = serde_json::from_value(row.clone())?;
-            s.wake_worker(&db, n, &id, &fix)?;
+            let s: Session = serde_json::from_value(row.clone())?;
+            assert_eq!(s.worker_due(&db, n, &id, &fix)?, queued);
             assert_eq!(serde_json::to_value(s)?, row);
         }
-        session.wake_worker(&db, n, &id, &fix)?;
-        assert_eq!(session.due, session.provider_resume);
-        session.due = queued;
-        let mut restored: Session = serde_json::from_value(serde_json::to_value(&session)?)?;
-        restored.wake_worker(&db, n, &id, &fix)?;
-        assert_eq!(restored.due, queued);
+        assert_eq!(
+            session.worker_due(&db, n, &id, &fix)?,
+            session.provider_resume
+        );
+        assert_eq!(serde_json::to_value(&session)?, original);
+        session.note_worker_request(&json!({"retry_basis":{"worker_repair":{
+            "worker_sha256":fix.worker.sha256,"ticket_sha256":fix.ticket_sha256}}}));
+        let restored: Session = serde_json::from_value(serde_json::to_value(&session)?)?;
+        assert_eq!(restored.worker_due(&db, n, &id, &fix)?, queued);
         assert_eq!(restored.worker_notice, Some(fix.worker.sha256));
+        Ok(())
+    }
+
+    #[test]
+    fn transient_gate_keeps_each_shared_worker_ticket_due_until_its_own_prompt() -> Result<()> {
+        let (_tmp, db, n, id) = engine::review_fixture(None)?;
+        let (_other, peer, m, key) = engine::review_fixture(None)?;
+        let fix = crate::replay::WorkerRepair {
+            base_worker_sha256: sha("base"),
+            worker: crate::replay::Bound {
+                path: "/test/worker".into(),
+                sha256: sha("worker"),
+            },
+            source_revision: "a".repeat(40),
+            ticket_sha256: engine::diagnostic::ticket_digest(&db, n, &id)?,
+            failure_sha256: sha("failure"),
+            diagnostic_drain_sha256: sha("drain"),
+        };
+        let other = crate::replay::WorkerRepair {
+            ticket_sha256: engine::diagnostic::ticket_digest(&peer, m, &key)?,
+            failure_sha256: sha("different failure"),
+            diagnostic_drain_sha256: sha("different drain"),
+            ..fix.clone()
+        };
+        assert_ne!(fix.ticket_sha256, other.ticket_sha256);
+        let mut first = Session {
+            status: WAITING_FOR_EVIDENCE.into(),
+            provider_resume: 100,
+            due: 1800,
+            ..Default::default()
+        };
+        let second: Session = serde_json::from_value(serde_json::to_value(&first)?)?;
+        let basis = json!({"worker_repair":{"worker_sha256":fix.worker.sha256,
+                                           "ticket_sha256":fix.ticket_sha256}});
+        for at in [100, 105] {
+            assert_eq!(first.worker_due(&db, n, &id, &fix)?, 100);
+            assert!(!first.review_due(at, None, Some(&fix)));
+            assert!(!first.review_due(at, Some(&json!({"id":"another remedy"})), Some(&fix)));
+            assert!(first.worker_notice.is_none());
+        }
+        assert!(first.review_due(110, Some(&basis), Some(&fix)));
+        first.note_worker_request(&json!({"retry_basis":basis}));
+        assert_eq!(first.worker_due(&db, n, &id, &fix)?, 1800);
+        assert_eq!(second.worker_due(&peer, m, &key, &fix)?, 1800);
+        assert_eq!(second.worker_due(&peer, m, &key, &other)?, 100);
+        assert!(!second.review_due(110, Some(&basis), Some(&other)));
+        assert!(second.review_due(1800, None, Some(&other)));
         Ok(())
     }
 

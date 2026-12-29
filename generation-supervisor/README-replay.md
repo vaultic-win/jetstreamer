@@ -500,11 +500,11 @@ Give the prompt to the investigating chat. It includes the affected archive and 
 
 **Merged, awaiting release** means the operator must qualify and bind a release containing the merge. A three-way comparison checks that the repair survived later edits to the same file. Keep the required Git history available locally. A retry also requires a completed goal, the current one-use retry basis, drain and fresh admission checks.
 
-#### Qualify a v1.8.11 worker for one failed epoch
+#### Qualify a v1.8.11 worker for related failures
 
 Build the ordinary package with its pinned toolchain from `historical-runtime/v1_8_11` using `cargo build --release --locked --offline -p jetstreamer-historical-worker-v1-8-11`. Verify the reviewed commit and install a separate, immutable executable. The default profile resolves the mainnet feature accounts at Bank restore and activation. It reads activation state from the accounts. It does not force success or set a slot by epoch number.
 
-Keep the shared worker, all observer pins, ownership scope and policies unchanged. The release issuer adds one matching entry to both `replay.worker_repairs` in the execution config and `trace_sender.worker_repairs` in the ownership file. Use the decimal epoch as the map key and refresh the config’s ownership pin.
+Keep the shared worker, all observer pins, ownership scope and policies unchanged. For each approved epoch, the release issuer adds a matching entry to both `replay.worker_repairs` in the execution config and `trace_sender.worker_repairs` in the ownership file. Use the decimal epoch as the map key and refresh the config’s ownership pin.
 
 | Field | Required value |
 | --- | --- |
@@ -517,10 +517,23 @@ Keep the shared worker, all observer pins, ownership scope and policies unchange
 
 Use a controller and monitor that understand these fields. Check the release before binding it. The controller checks the original assignment and requires a completed or failed comparison with its process group drained. Binding runs `--probe-worker-mainnet-features-v1` and rejects a worker accepting any of the twelve diagnostic probes. A lost or still active comparison cannot qualify. Existing operations keep their original plans.
 
-An enrolled worker wakes its waiting repair ticket once, subject to provider cooldown and capacity. When the coordinator can offer a retry, the agent receives the replacement profile, source revision, worker hashes and the matching ticket, failure and drain digests. The agent can compare the replacement Bank code with the failed order when the pinned source is available. A replay still requires the agent’s decision and a fresh check of the single-use grant.
+**Expanding after a trial.** Before cleanup, retain the trial’s verified replay order, worker hash, retry receipt and link to the delivered archive. After cleanup, the compact landing proves the archive, marker and boundaries. It omits the producing executable. Check the retained records against the enrolled worker before reusing it. Identify related failures from each ticket’s evidence. Sharing a runtime alone is insufficient.
 
-The repair agent must still return the controller’s current one-use basis. Admission rechecks the assigned files, runtime limits and ownership. A resumed controller verifies the committed disposition against the original ticket. A later failure requires separate investigation. The single replacement cannot replace itself or grant another retry. Count delivery only after authenticated readback, canonical marker verification and durable landing.
+To draft one release for several related failures, give the planner the adopted config digest, the trial epoch, its compact landing digest and a comma-separated list of reviewed epochs.
 
+```sh
+"$GS" --state "$STATE" plan-worker-repairs \
+  --config-sha256 "$CURRENT_CONFIG_SHA" --source-epoch "$TRIAL" \
+  --landing-sha256 "$LANDING_DIGEST" --epochs "$RELATED_EPOCHS"
+```
+
+The planner reads the current authenticated inventory and checks local retirement, matching archive and marker, and absence of trial status. It builds the new entries from each ticket’s own failure and diagnostic drain. The output contains the complete proposed `worker_repairs` map and `approved: false`. An ineligible target stops the draft. If one diagnostic is still running, leave that epoch out until it drains.
+
+Keep previous entries intact. All additions in a release must use the same original worker hash, replacement executable and Git revision. Have the issuer review the proposed map, put it in both files and refresh the ownership digest. Run `check` and `bind` once for the approved group. Wait for `release_bound` with the new config digest before another change.
+
+With `--repair-lanes`, adoption automatically queues each eligible waiting ticket for review. A temporary status write or busy repair queue leaves its early review pending. Each agent receives its own retry basis, including the worker hashes, source revision and evidence digests. It must independently approve that exact basis. The controller schedules each approved replay as capacity permits and rechecks ownership, files and runtime limits. A grant covers one retry. Other epochs retain their previous workers and pending grants.
+
+Count delivery only after authenticated readback, canonical marker verification and durable landing.
 
 #### Manual checks without publication
 

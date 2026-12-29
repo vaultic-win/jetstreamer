@@ -6,6 +6,7 @@ use std::{io::Read, os::fd::AsRawFd};
 const PIN: &str = "execution-binding.json";
 mod worker;
 pub(crate) use worker::check_open as check_worker_ticket;
+pub use worker::plan_worker_repairs;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -124,9 +125,11 @@ pub fn bind(db: &State, path: PathBuf, sha256: String) -> Result<()> {
                 && get::<i64>(&db.conn, "follow")? == Some(generation),
             "changed controller during worker review"
         );
-        let prior = Binding::read(db)?
-            .context("missing original worker binding")?
-            .config()?;
+        let bound = Binding::read(db)?.context("missing original worker binding")?;
+        let prior = bound.config()?;
+        if prior.replay.worker_repairs != cfg.replay.worker_repairs {
+            worker::require_adopted(&db.conn, &bound.config.sha256)?;
+        }
         let active = serde_json::from_slice(&prior.ownership.read()?)?;
         running_renewal(db, &prior, &active, &cfg, &release)?;
         reviewed(db, &cfg)?;

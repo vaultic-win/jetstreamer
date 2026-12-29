@@ -812,25 +812,27 @@ impl Queue {
             let waiting = s.waiting_on(replay.as_ref());
             s.wake(replay.as_ref());
             s.recheck_paced(rechecked);
-            if !waiting
+            let due = if !waiting
                 && !self.jobs.contains_key(id)
                 && let Some(fix) = runtime.and_then(|(cfg, _)| cfg.replay.worker_repairs.get(n))
             {
-                s.wake_worker(db, *n, id, fix)?;
-            }
-            sessions.insert(id.clone(), (s, replay, waiting));
+                s.worker_due(db, *n, id, fix)?
+            } else {
+                s.due
+            };
+            sessions.insert(id.clone(), (s, replay, waiting, due));
         }
         // Keep nearby evidence in ticket order, independent of dispatch priority.
         let peers = open.clone();
-        open.sort_by_key(|(_, id)| sessions[id].0.due);
+        open.sort_by_key(|(_, id)| sessions[id].3);
         let mut busy: BTreeSet<_> = self.jobs.values().map(|j| j.epoch).collect();
         for (n, id) in &open {
             let n = *n;
-            let (s, replay, waiting) = sessions.get_mut(id).unwrap();
+            let (s, replay, waiting, due) = sessions.get_mut(id).unwrap();
             if *waiting
                 || busy.contains(&n)
                 || s.generation == Some(db.generation)
-                || (s.generation.is_none() && s.due > now())
+                || (s.generation.is_none() && *due > now())
                 || runtime.is_some_and(|(r, _)| !r.assigned.contains(&n))
             {
                 continue;
@@ -980,6 +982,13 @@ impl Queue {
             } else {
                 None
             };
+            if !s.review_due(
+                now(),
+                basis.as_ref(),
+                runtime.and_then(|(cfg, _)| cfg.replay.worker_repairs.get(&n)),
+            ) {
+                continue;
+            }
             let mut request = json!({"epoch":n,"role":"controller","incident":incident,"nearby":nearby,
                 "runtime_selection":if inspect.is_none() { repair::lane_selection(db, n, id) } else { None },
                 "retry_basis":basis,"pull_request":s.review.as_ref().map(Review::summary),
@@ -1011,10 +1020,6 @@ impl Queue {
                 s.focus = suggested;
                 request["source_focus"] = json!(s.focus);
             }
-            if let Some(worker) = request["retry_basis"]["worker_repair"]["worker_sha256"].as_str()
-            {
-                s.worker_notice = Some(worker.to_owned());
-            }
             let prompt = db.transaction(|c| {
                 if !merging && can_hand_back {
                     s.reserve_opinion(id, n, revision, &mut request)?;
@@ -1025,6 +1030,7 @@ impl Queue {
                 chat::seed(c, n)?;
                 let earlier = chat::recent(c, n)?;
                 let entry = chat::append(c, n, request.clone())?;
+                s.note_worker_request(&request);
                 s.context = sha(serde_json::to_vec(&request)?);
                 s.turns += 1;
                 s.generation = Some(db.generation);
