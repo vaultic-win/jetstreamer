@@ -1,6 +1,7 @@
 //! Read-only historical source for a reviewed image pair. Neither the
 //! incident nor the model chooses a Git revision, filename or excerpt.
 use super::*;
+mod store8;
 mod symbol;
 
 // The node seal binds its image and parent-source.txt. The worker seal
@@ -49,10 +50,29 @@ fn contiguous_parts(src: &str, markers: &[&str]) -> Option<Vec<String>> {
         .collect()
 }
 
-fn shared_protocol(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<String> {
+fn protocol_at(
+    node: &str,
+    worker: &str,
+    load: &mut impl FnMut(&str, &str) -> Result<String>,
+) -> Option<String> {
     const PROTOCOL: &str = "historical-runtime/protocol-schema/src/lib.rs";
-    let node = load(NODE, PROTOCOL).ok()?;
-    (load(WORKER, PROTOCOL).ok()? == node).then_some(node)
+    let source = load(node, PROTOCOL).ok()?;
+    (load(worker, PROTOCOL).ok()? == source).then_some(source)
+}
+
+fn shared_protocol(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<String> {
+    protocol_at(NODE, WORKER, load)
+}
+
+fn dispatch_parts(replay: &str) -> Option<Vec<String>> {
+    contiguous_parts(
+        replay,
+        &[
+            "fn process_ready_batch(",
+            "HistoricalEntryStreamItem::End {",
+            "pub(crate) fn verify_latest_bank(",
+        ],
+    )
 }
 
 // Compare the transaction subtotal, complete wire size and checkpoint split
@@ -66,11 +86,7 @@ fn batches(load: &mut impl FnMut(&str, &str) -> Result<String>) -> Option<Value>
         "encode":reference(&replay, "fn process_ready_entries_batched(", "\n    fn process_ready_batch(")?,
         "partition":reference(&replay, "fn partition_entry_batches(", "\nfn checkpoint_refresh_required(")?,
         "checkpoint":reference(&replay, "fn take_checkpoint_slot(", "\n    fn verify_checkpoint(")?,
-        "dispatch_parts":contiguous_parts(&replay, &[
-            "fn process_ready_batch(",
-            "HistoricalEntryStreamItem::End {",
-            "pub(crate) fn verify_latest_bank(",
-        ])?,
+        "dispatch_parts":dispatch_parts(&replay)?,
         "request":reference(&node, "pub fn process_entries_with<F>(", "\n    fn process_entry_stream<F>(")?,
         "validate":reference(&node, "fn validate_encoded_transactions(", "\nfn validate_account_write(")?,
         "wire":reference(&protocol, "pub const PROTOCOL_VERSION:", "\n#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]\npub struct Response {")?,
@@ -444,6 +460,19 @@ fn replacement_bank(prompt: &mut Value, load: &mut impl FnMut(&str, &str) -> Res
     }
 }
 
+// Never displace the original evidence, history or editable target.
+fn add_build(prompt: &mut Value, build: Value) -> bool {
+    prompt["read_only_references"]["ordered_build"] = build;
+    if input::allowed(&prompt.to_string()) {
+        return true;
+    }
+    prompt["read_only_references"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ordered_build");
+    false
+}
+
 pub(super) fn supplement(
     prompt: &mut Value,
     focus: Focus,
@@ -454,10 +483,7 @@ pub(super) fn supplement(
     }
     let request = &prompt["evidence"]["request"];
     let incident = &request["incident"];
-    if focus == Focus::Delivery
-        || request["runtime_selection"]["runtime"] != "solana-v1.8.11"
-        || incident["worker_sha256"] != WORKER_IMAGE
-    {
+    if focus == Focus::Delivery {
         return;
     }
     let node =
@@ -471,6 +497,17 @@ pub(super) fn supplement(
         } else {
             return;
         };
+    if request["runtime_selection"]["runtime"] == "solana-v1.6.20" {
+        if let Some(group) = store8::ordered(request, node, focus, &mut load) {
+            add_build(prompt, group);
+        }
+        return;
+    }
+    if request["runtime_selection"]["runtime"] != "solana-v1.8.11"
+        || incident["worker_sha256"] != WORKER_IMAGE
+    {
+        return;
+    }
     // Each source group names the node or worker role. Resolve all node
     // references together, even protocol and queue excerpts on later turns.
     let mut load = |role: &str, path: &str| load(if role == NODE { node } else { role }, path);
@@ -589,13 +626,7 @@ pub(super) fn supplement(
                 json!(reference(&src, "fn main()", "\nfn write_worker_response<"));
         }
     }
-    // Never displace the original evidence, history or editable target.
-    prompt["read_only_references"]["ordered_build"] = build;
-    if !input::allowed(&prompt.to_string()) {
-        prompt["read_only_references"]
-            .as_object_mut()
-            .unwrap()
-            .remove("ordered_build");
+    if !add_build(prompt, build) {
         return;
     }
     if matches!(focus, Focus::Reader | Focus::Response) {

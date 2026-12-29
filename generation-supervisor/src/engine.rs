@@ -49,7 +49,7 @@ pub(crate) mod proof_dump;
 pub(crate) mod public_playback;
 pub(crate) mod relief;
 mod routes;
-pub(crate) use routes::check_worker_ticket;
+pub(crate) use routes::{STORE8_SHA, check_worker_ticket};
 pub(crate) mod sbpf_dump;
 mod sizes;
 mod staged;

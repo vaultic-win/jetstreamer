@@ -222,7 +222,7 @@ fn running(db: &State) -> Result<bool> {
 // this extension. Its independent epoch still goes through every normal
 // assignment, input, and retry check. No existing order adopts the new pin.
 pub(super) const STORE8: &str = "solana-v1.6.20";
-pub(super) const STORE8_SHA: &str =
+pub(crate) const STORE8_SHA: &str =
     "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c";
 
 fn store8_extension(
