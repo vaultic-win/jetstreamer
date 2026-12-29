@@ -1140,11 +1140,41 @@ fn retry_source(
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        // Older repair reporters refused the unresolved request before
+        // checking its ticket. Require the send error and the subsequent
+        // unchanged-preimage refusal, both for this reviewed replacement.
+        if op.owner.starts_with("repair:") {
+            let now = state::now();
+            let [(first, error, blocked), (second, reason, unresolved)] = events.as_slice() else {
+                bail!("missing repair replacement events");
+            };
+            ensure!(
+                op.owner == op.origin
+                    && op.handoff_sha256.is_none()
+                    && blocked == "status_blocked"
+                    && unresolved == "status_blocked"
+                    && sent >= sampled
+                    && (sent..=sent.saturating_add(31)).contains(first)
+                    && (*first..=first.saturating_add(31)).contains(second)
+                    && *second <= now
+                    && now.saturating_sub(*first) >= mutation::throttle_delay(0)
+                    && matches!(
+                        error.as_str(),
+                        r#""conditional R2 status operation refused (500)""#
+                            | r#""conditional R2 status operation refused (502)""#
+                            | r#""conditional R2 status operation refused (503)""#
+                            | r#""conditional R2 status operation refused (504)""#
+                    )
+                    && reason == r#""repair retry no longer current""#,
+                "missing reviewed repair replacement evidence"
+            );
+            return Ok(());
+        }
         ensure!(
             events.len() == 2
                 && events.iter().all(|event| event.2 == "status_blocked")
                 && sent >= sampled
-                && (0..=31).contains(&(events[0].0 - sent))
+                && (sent..=sent.saturating_add(31)).contains(&events[0].0)
                 && (events[0].1 == serde_json::to_string(&live::TransportUncertain.to_string())?
                     || (events[0].1 == r#""conditional R2 status operation refused (429)""#
                         && state::now().saturating_sub(events[0].0)
@@ -1427,10 +1457,7 @@ fn next(
         let retrying = std::cell::Cell::new(false);
         let retry = |request: &Bound, journaled: bool| {
             let writer = if p.repair.is_some() {
-                ensure!(
-                    journaled && check_repair()?,
-                    "repair retry no longer current"
-                );
+                ensure!(check_repair()?, "repair retry no longer current");
                 retry_source(
                     db,
                     &p.op,
@@ -2484,6 +2511,92 @@ pub(super) mod tests {
         assert!(check(&e, &stale, &pending, &file).is_err());
         pending.sample.as_mut().unwrap().jet_size_bytes += 1;
         assert!(check(&e, &plan, &pending, &file).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn repair_server_error_requires_review_of_the_original_same_owner_replacement() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "source")?;
+        let e = published(&db)?;
+        let old = prior(&e)?.unwrap();
+        let receipt: Value = serde_json::from_slice(&old.receipt.read()?)?;
+        let mut op: StatusOperation = serde_json::from_value(receipt["operation"].clone())?;
+        let request = journal::commit(&db.dir, "request.json", b"pending")?;
+        let sent = state::now() - 120;
+        File::open(&request.path)?
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(sent as u64))?;
+        let sampled = sent - 1;
+        let refused = "conditional R2 status operation refused (500)";
+        let unresolved = "repair retry no longer current";
+        let record = |at: i64, reason: &str| -> Result<i64> {
+            db.conn.execute(
+                "INSERT INTO events(at,epoch,kind,data) VALUES(?,?,'status_blocked',?)",
+                params![at, e.epoch, serde_json::to_string(reason)?],
+            )?;
+            Ok(db.conn.last_insert_rowid())
+        };
+        let first = record(sent + 1, refused)?;
+        let second = record(sent + 12, unresolved)?;
+        let replay = op.clone();
+        op.owner = format!("repair:{}", "1".repeat(64));
+        op.origin = op.owner.clone();
+        let review = |db: &State, hash: &str| {
+            state::put(&db.conn, "review_status_request", &(db.generation, hash))
+        };
+        review(&db, &request.sha256)?;
+        assert!(retry_source(&db, &op, &request, false, sampled).is_err());
+        drop(db);
+        let db = controller(root.path(), "source")?;
+        let check = || retry_source(&db, &op, &request, false, sampled);
+        assert!(check().is_err());
+        review(&db, &state::sha("other"))?;
+        assert!(check().is_err());
+        review(&db, &request.sha256)?;
+        check()?;
+        assert!(retry_source(&db, &replay, &request, false, sampled).is_err());
+        assert!(retry_source(&db, &op, &request, false, sent + 1).is_err());
+        let mut foreign = op.clone();
+        foreign.handoff_sha256 = Some(state::sha("handoff"));
+        assert!(retry_source(&db, &foreign, &request, false, sampled).is_err());
+        foreign.handoff_sha256 = None;
+        foreign.origin = replay.origin;
+        assert!(retry_source(&db, &foreign, &request, false, sampled).is_err());
+        for (seq, at, kind, message) in [
+            (first, sent - 1, "status_blocked", refused),
+            (first, sent + 32, "status_blocked", refused),
+            (first, sent + 1, "status_reconciled", refused),
+            (
+                first,
+                sent + 1,
+                "status_blocked",
+                "status GET refused (500)",
+            ),
+            (
+                first,
+                sent + 1,
+                "status_blocked",
+                "conditional R2 status operation refused (412)",
+            ),
+            (second, sent, "status_blocked", unresolved),
+            (second, sent + 33, "status_blocked", unresolved),
+            (second, sent + 12, "status_blocked", "other error"),
+            (second, sent + 12, "status_reconciled", unresolved),
+        ] {
+            db.conn.execute_batch("SAVEPOINT refusal")?;
+            db.conn.execute(
+                "UPDATE events SET at=?,kind=?,data=? WHERE seq=?",
+                params![at, kind, serde_json::to_string(message)?, seq],
+            )?;
+            assert!(check().is_err());
+            db.conn
+                .execute_batch("ROLLBACK TO refusal; RELEASE refusal")?;
+        }
+        check()?;
+        drop(db);
+        let db = controller(root.path(), "source")?;
+        review(&db, &request.sha256)?;
+        assert!(retry_source(&db, &op, &request, false, sampled).is_err());
         Ok(())
     }
 

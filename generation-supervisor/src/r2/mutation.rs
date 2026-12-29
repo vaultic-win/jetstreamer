@@ -635,7 +635,15 @@ impl StatusOperation {
                         let name = format!("throttle-{}.json", history.attempt);
                         let refusal = history.refusal(&request, client.now());
                         commit(dir, &name, &serde_json::to_vec(&refusal)?)?;
-                    } else if err.is::<live::TransportUncertain>() {
+                    } else if err.is::<live::TransportUncertain>()
+                        || (err.is::<live::ReplacementUncertain>()
+                            && action.proposal().is_some()
+                            && self.handoff_sha256.is_none()
+                            && previous.is_some_and(|old| old.owner == self.owner))
+                    {
+                        // The original bytes and If-Match are bound by the intent.
+                        // An uncertain reply consumes the same single retry as a
+                        // disconnected transport, even if that retry also fails.
                         let name = if history.last.is_some() {
                             "retry-transport.json"
                         } else {
@@ -701,6 +709,7 @@ pub(super) mod tests {
         writes: Cell<u32>,
         reads: Cell<u32>,
         disconnect: Cell<bool>,
+        server_error: Cell<Option<(u16, bool)>>,
         lost: Cell<bool>,
         unsupported: Cell<bool>,
         race: Cell<bool>,
@@ -722,6 +731,7 @@ pub(super) mod tests {
                 reads: Cell::new(0),
                 writes: Cell::new(0),
                 disconnect: Cell::new(false),
+                server_error: Cell::new(None),
                 lost: Cell::new(false),
                 unsupported: Cell::new(false),
                 race: Cell::new(false),
@@ -760,8 +770,15 @@ pub(super) mod tests {
             if self.throttled.get() && before.is_some() && after.is_some() {
                 return Err(live::StatusThrottled.into());
             }
+            let server_error = self.server_error.take();
+            if let Some((code, false)) = server_error {
+                return Err(live::uncertain_replacement(code).unwrap().into());
+            }
             self.writes.set(self.writes.get() + 1);
             row.status = after.map(|s| s.encode().map(object)).transpose()?;
+            if let Some((code, true)) = server_error {
+                return Err(live::uncertain_replacement(code).unwrap().into());
+            }
             if self.lost.replace(false) {
                 return Err(live::TransportUncertain.into());
             }
@@ -1067,6 +1084,104 @@ pub(super) mod tests {
             assert!(send().is_err());
             assert_eq!(b.writes.get(), 1);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn ambiguous_server_reply_never_duplicates_an_applied_replacement() -> Result<()> {
+        for code in [403, 409, 412, 429, 501, 505] {
+            assert!(live::uncertain_replacement(code).is_none());
+        }
+        for code in [500, 502, 503, 504] {
+            for (committed, repeat) in [(true, false), (false, false), (false, true)] {
+                let create = tmp();
+                let replace = tmp();
+                let b = Disposable::empty();
+                let mut first = op(1);
+                first.owner = format!("repair:{}", "1".repeat(64));
+                first.origin = first.owner.clone();
+                let old = put(create.path(), &b, &first, &status(), None)?;
+                let mut next = first.clone();
+                next.operation_id = "2".to_string();
+                let sample = replacement();
+                let d = replace.path();
+                b.server_error.set(Some((code, committed)));
+                assert!(
+                    put(d, &b, &next, &sample, Some(&old))
+                        .unwrap_err()
+                        .is::<live::ReplacementUncertain>()
+                );
+                let req = existing(&d.join("request.json"))?.unwrap();
+                assert_eq!(
+                    read_json(&existing(&d.join("transport.json"))?.unwrap())?,
+                    json!(req)
+                );
+                let attempts = Cell::new(0);
+                let permit = |r: &Bound, proof: bool| {
+                    assert!(proof && r == &req && !committed);
+                    attempts.set(attempts.get() + 1);
+                    Ok(next.generation)
+                };
+                let send = || {
+                    next.apply_checked(
+                        d,
+                        &b,
+                        Some(&old),
+                        Action::Publish(&sample),
+                        || Ok(()),
+                        Some(&permit),
+                    )
+                };
+                if repeat {
+                    b.server_error.set(Some((code, false)));
+                    assert!(send().unwrap_err().is::<live::ReplacementUncertain>());
+                    assert!(d.join("retry-transport.json").exists());
+                    assert!(send().is_err());
+                    assert_eq!(b.writes.get(), 1);
+                } else {
+                    let done = send()?;
+                    assert_eq!(done, send()?);
+                    let proof = read_json(&done)?;
+                    assert_eq!(proof["authenticated_readback"], true);
+                    assert_eq!(proof["recovered"], committed);
+                    assert_eq!(proof["retry"].is_null(), committed);
+                    assert_eq!(next.owned(done)?.validated()?, sample);
+                    assert_eq!(b.writes.get(), 2);
+                }
+                assert_eq!(attempts.get(), u32::from(!committed));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn server_errors_do_not_journal_a_create_or_handoff_for_retry() -> Result<()> {
+        let create = tmp();
+        let b = Disposable::empty();
+        b.server_error.set(Some((500, false)));
+        assert!(
+            put(create.path(), &b, &op(1), &status(), None)
+                .unwrap_err()
+                .is::<live::ReplacementUncertain>()
+        );
+        assert!(!create.path().join("transport.json").exists());
+        let initial = tmp();
+        let old = put(initial.path(), &b, &op(1), &status(), None)?;
+        let mut next = op(2);
+        next.owner = format!("repair:{}", "1".repeat(64));
+        next.origin = next.owner.clone();
+        next.handoff_sha256 = Some("2".repeat(64));
+        let replace = tmp();
+        let mut sample = replacement();
+        sample.phase = StatusPhase::Verification;
+        b.server_error.set(Some((503, false)));
+        assert!(
+            put(replace.path(), &b, &next, &sample, Some(&old))
+                .unwrap_err()
+                .is::<live::ReplacementUncertain>()
+        );
+        assert!(!replace.path().join("transport.json").exists());
+        assert_eq!(b.writes.get(), 1);
         Ok(())
     }
 

@@ -31,8 +31,8 @@ pub struct LiveR2 {
     client: Client,
 }
 
-// Only a failed HTTP send is uncertain. Never infer retryability from an
-// error message, an HTTP rejection or failure to parse a response.
+// A failed send is uncertain. Only a typed transport or replacement error
+// can enter the uncertainty journal. Reads never reach that journal.
 #[derive(Debug)]
 pub(super) struct TransportUncertain;
 impl std::fmt::Display for TransportUncertain {
@@ -41,6 +41,25 @@ impl std::fmt::Display for TransportUncertain {
     }
 }
 impl std::error::Error for TransportUncertain {}
+
+// A server or gateway can fail after the conditional write has taken effect.
+// Carry the actual status separately from a definitive throttle.
+#[derive(Debug)]
+pub(super) struct ReplacementUncertain(u16);
+impl std::fmt::Display for ReplacementUncertain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "conditional R2 status replacement uncertain ({})",
+            self.0
+        )
+    }
+}
+impl std::error::Error for ReplacementUncertain {}
+
+pub(super) fn uncertain_replacement(code: u16) -> Option<ReplacementUncertain> {
+    matches!(code, 500 | 502 | 503 | 504).then_some(ReplacementUncertain(code))
+}
 
 // Only the response to an If-Match status PUT can produce this proof.
 // A throttled observation never grants authority to send a mutation.
@@ -378,6 +397,12 @@ impl LiveR2 {
         } else {
             self.send(Method::DELETE, &key, headers, vec![])?
         };
+        if status.is_some()
+            && before.is_some()
+            && let Some(error) = uncertain_replacement(response.status().as_u16())
+        {
+            return Err(error.into());
+        }
         match (status, response.status()) {
             (Some(_), StatusCode::OK) => Ok(Some(tag(response.headers())?)),
             (Some(_), StatusCode::TOO_MANY_REQUESTS) if before.is_some() => {

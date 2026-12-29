@@ -347,7 +347,7 @@ enum Cmd {
         /// Migrate the already-consumed v1 E1000 handoff to ordinary GCS acquisition.
         #[arg(long, requires_all=["campaign","follow"], conflicts_with_all=["range","recover","offload","live_plan","diagnose_ticket","resume","probe_idle_restore","review_status_request","accept_diagnostic_handoff"],value_parser=parse_review)]
         migrate_diagnostic_follow: Option<String>,
-        /// Review one unresolved replay status replacement by its exact request.json SHA-256.
+        /// Review one unresolved status replacement by its exact request.json SHA-256.
         #[arg(long, requires = "follow", value_parser = parse_review)]
         review_status_request: Option<String>,
         /// Check imported holds and run isolated repair turns alongside other work.
