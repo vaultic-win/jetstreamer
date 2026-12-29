@@ -1,4 +1,4 @@
-//! Scratch has no downstream consumers and is never a production artifact.
+//! A scratch claim pins a directory, without conferring production authority.
 //! Authority comes from the checked effect and the created directory, never
 //! from a name in an inventory, an agent response, or a free-space estimate.
 pub(crate) use super::agave::{AccountSweep, DiagnosticCache};
@@ -26,6 +26,12 @@ impl Scratch {
             parent: identity(&p)?,
             directory,
         })
+    }
+    // The original parent must still match even after the ledger has moved.
+    pub(in crate::storage) fn relocation_parent(&self, path: &Path) -> Result<(File, &Identity)> {
+        let parent = private_root(path)?;
+        ensure!(identity(&parent)? == self.parent, "scratch parent changed");
+        Ok((parent, &self.directory))
     }
     // Check-only is deliberately separate from the mutating pass. A
     // partially removed tree has the same pinned root after a restart.

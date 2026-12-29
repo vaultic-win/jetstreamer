@@ -97,7 +97,8 @@ fn failed(
     let attempt = v["attempt"].as_u64().context("attempt")?;
     let ids: [Uuid; 3] = serde_json::from_value(v["artifacts"].clone())?;
     let e = db.epoch(n)?;
-    if v["reason"] == interruption::REASON
+    if v["reason"] == diagnostic::promote::REASON
+        || v["reason"] == interruption::REASON
         || preserved_retry(c, &v)?
         || v["reason"] == repair::RETRY && (v["retry"].is_null() || e.attempt > attempt)
     {

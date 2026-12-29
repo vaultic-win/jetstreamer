@@ -20,7 +20,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -829,7 +829,7 @@ impl Order {
             Action::Download(g, obj) => self.plan.download(g, &serde_json::to_vec(obj)?),
             Action::Replay => {
                 let mut progress = Progress::guardian(owner, Phase::Warmup, Sample::default());
-                let mut guard = self.scan_guard(owner, started);
+                let mut guard = self.scan_guard(owner, started, None);
                 self.execution_plan()?.replay_checked(|read| {
                     guard()?;
                     progress.record_scan(self, None, read, self.plan.snapshot.size)
@@ -936,21 +936,31 @@ impl Order {
         &'a self,
         owner: &'a Owner,
         started: Instant,
+        drained: Option<ExitStatus>,
     ) -> impl FnMut() -> Result<()> + 'a {
         let mut next = Instant::now();
         move || {
             if self.system_scope.is_some() && Instant::now() >= next {
                 self.check_limits(owner)?;
-                ensure!(
-                    !self.runtime_reached(started),
-                    "runtime limit reached during verification"
-                );
-                ensure!(!disk_floor_reached(self)?, "disk floor during verification");
-                ensure!(!self.yield_requested()?, "pressure yield");
+                self.check_scan_limits(started, drained)?;
                 next = Instant::now() + Duration::from_secs(1);
             }
             Ok(())
         }
+    }
+
+    fn check_scan_limits(&self, started: Instant, drained: Option<ExitStatus>) -> Result<()> {
+        ensure!(
+            !self.runtime_reached(started),
+            "runtime limit reached during verification"
+        );
+        ensure!(!disk_floor_reached(self)?, "disk floor during verification");
+        // A yield targets the producer. Its request can arrive after a
+        // successful replay exits and the guardian starts hashing the archive.
+        if !matches!(self.action, Action::Replay) || !drained.is_some_and(|exit| exit.success()) {
+            ensure!(!self.yield_requested()?, "pressure yield");
+        }
+        Ok(())
     }
 
     fn runtime_reached(&self, started: Instant) -> bool {
@@ -1391,7 +1401,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             // The guardian owns this read. No SDK child exists and no copied
             // bytes should be counted as network or replay progress.
             let total = order.plan.snapshot.size;
-            let mut guard = order.scan_guard(owner, started);
+            let mut guard = order.scan_guard(owner, started, None);
             let mut progress = Progress::guardian(
                 owner,
                 Phase::Acquire,
@@ -1433,7 +1443,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
             order.plan.accept_preflight(&bytes)?;
             order
                 .plan
-                .recover_download_checked(order.scan_guard(owner, started))?
+                .recover_download_checked(order.scan_guard(owner, started, None))?
         };
         if let Some(file) = file {
             ensure!(is_live(owner), "guardian changed during download recovery");
@@ -1810,7 +1820,7 @@ fn execute(order: &Order, owner: &Owner, rf: &mut ResultFile) -> Result<()> {
     let result = success_payload(
         order,
         &stdout,
-        order.scan_guard(owner, started),
+        order.scan_guard(owner, started, Some(exit)),
         |epoch, read, total| scan.record_scan(order, Some(epoch), read, total),
     )?;
     ensure!(is_live(owner), "guardian identity changed");
@@ -2152,6 +2162,84 @@ mod tests {
             exe: order.plan.node.path.clone(),
         };
         Ok((receipt, previous))
+    }
+
+    #[test]
+    fn late_yield_cannot_cancel_archive_verification_after_clean_replay_drain() -> Result<()> {
+        use std::os::unix::process::ExitStatusExt;
+
+        let (_ops, mut order) = diagnostic_order()?;
+        let (_ledger, plan, archive, _) = replay::tests::audit_fixture()?;
+        order.plan = plan;
+        order.action = Action::Replay;
+        order.system_scope = Some(Default::default());
+        let started = Instant::now();
+        let clean = Some(ExitStatus::from_raw(0));
+        assert!(!order.yield_requested()?);
+        publish(&order.dir.join("yield"), order.digest()?.as_bytes())?;
+        assert!(order.yield_requested()?);
+        for status in [
+            None,
+            Some(ExitStatus::from_raw(libc::SIGKILL)),
+            Some(ExitStatus::from_raw(1 << 8)),
+        ] {
+            let err = order.check_scan_limits(started, status).unwrap_err();
+            assert_eq!(err.to_string(), "pressure yield");
+        }
+        let verify = |order: &Order| {
+            let mut offsets = Vec::new();
+            let result = success_payload(
+                order,
+                &[],
+                || order.check_scan_limits(started, clean),
+                |epoch, read, total| {
+                    offsets.push((epoch, read, total));
+                    Ok(())
+                },
+            )?;
+            Ok::<_, anyhow::Error>((result, offsets))
+        };
+        let (result, offsets) = verify(&order)?;
+        assert_eq!(result, json!(archive));
+        assert_eq!(
+            offsets,
+            [
+                (archive.epoch, 0, archive.bytes),
+                (archive.epoch, archive.bytes, archive.bytes)
+            ]
+        );
+        assert!(order.yield_requested()?);
+
+        let (receipt, _) = stopped_fixture(&order)?;
+        publish(&order.dir.join("scope-fault"), order.digest()?.as_bytes())?;
+        let err = order.scan_guard(&receipt.owner, started, clean)().unwrap_err();
+        assert_eq!(err.to_string(), "previous system scope violation");
+        let expired = started - Duration::from_secs(order.runtime);
+        let err = order.check_scan_limits(expired, clean).unwrap_err();
+        assert_eq!(err.to_string(), "runtime limit reached during verification");
+        let mut full = order.clone();
+        full.disk_floor = u64::MAX;
+        let err = full.check_scan_limits(started, clean).unwrap_err();
+        assert_eq!(err.to_string(), "disk floor during verification");
+        fs::remove_file(&archive.path)?;
+        fs::write(&archive.path, b"altered")?;
+        assert!(verify(&order).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn replay_yield_exception_does_not_apply_to_download_verification() -> Result<()> {
+        use std::os::unix::process::ExitStatusExt;
+        let (_tmp, mut order) = diagnostic_order()?;
+        order.action = Action::Download(replay::tests::login(), Value::Null);
+        order.system_scope = Some(Default::default());
+        private(&order.plan.output_dir())?;
+        publish(&order.dir.join("yield"), order.digest()?.as_bytes())?;
+        let err = order
+            .check_scan_limits(Instant::now(), Some(ExitStatus::from_raw(0)))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "pressure yield");
+        Ok(())
     }
 
     #[test]

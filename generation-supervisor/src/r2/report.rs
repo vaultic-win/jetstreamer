@@ -1187,6 +1187,152 @@ fn retry_source(
     Ok(())
 }
 
+fn status_evidence(db: &State, n: u64, kind: &str, sha: &str) -> Result<Value> {
+    let raw: String = db.conn.query_row(
+        "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
+        params![n, kind, sha],
+        |row| row.get(0),
+    )?;
+    ensure!(state::sha(&raw) == sha, "changed status evidence");
+    Ok(serde_json::from_str(&raw)?)
+}
+
+// An IID change is not a retry grant. The only non-ticket transfer we
+// reconsider is a diagnostic's first handoff to its promoted archive.
+fn diagnostic_transfer(e: &Epoch, p: &Pending) -> bool {
+    e.status
+        .as_ref()
+        .is_some_and(|s| s.get("diagnostic").is_some())
+        && p.sample
+            .as_ref()
+            .is_some_and(|sample| sample.phase != StatusPhase::Replay)
+        && p.previous.as_ref().is_some_and(|old| {
+            old.owner != p.op.owner && lower_hex(&old.owner, 32) && lower_hex(&p.op.owner, 32)
+        })
+}
+
+fn check_promoted_handoff(db: &State, e: &Epoch, p: &Pending, file: &Option<Value>) -> Result<()> {
+    let n = e.epoch;
+    let old = e
+        .status
+        .as_ref()
+        .context("missing diagnostic publication")?;
+    let previous = p.previous.as_ref().context("missing diagnostic owner")?;
+    let diagnostic: Uuid = serde_json::from_value(old["diagnostic"]["operation"].clone())?;
+    let status = p.sample.as_ref().context("missing delivery publication")?;
+    ensure!(
+        diagnostic_transfer(e, p)
+            && p.repair.is_none()
+            && p.landing.is_none()
+            && p.op.generation == status_generation(db, n)?
+            && prior(e)?.as_ref() == Some(previous)
+            && previous.validated()?.phase == StatusPhase::Replay
+            && old.get("predecessor_sha256").is_none()
+            && old.get("repair").is_none()
+            && old["operation_id"] == json!(diagnostic)
+            && old["owner_iid"] == previous.owner
+            && old["origin_iid"] == previous.owner
+            && old["producer_clock"] == false
+            && old["origin_attempt"]
+                .as_u64()
+                .and_then(|a| a.checked_add(1))
+                == Some(p.attempt)
+            && e.attempt == p.attempt
+            && !p.producer_clock
+            && p.op.origin == p.op.owner
+            && status.epoch == n
+            && status.phase != StatusPhase::Replay,
+        "wrong diagnostic delivery handoff"
+    );
+    repair_status::check_handoff(db, e, p, previous)?;
+    let source = db.dir.join("ops").join(diagnostic.to_string());
+    let drain = state::get::<String>(&db.conn, &format!("cleanup:{n}:{}", p.attempt))?
+        .context("missing diagnostic cleanup pin")?;
+    Bound {
+        path: source.join("diagnostic-drain.json"),
+        sha256: drain.clone(),
+    }
+    .verify()?;
+    ensure!(
+        status_evidence(db, n, "diagnostic_drain", &drain)?["state"] == "completed",
+        "diagnostic did not complete"
+    );
+
+    // Recheck the original event and managed delivery even if the uploader
+    // advanced or exited while the throttled request was in backoff.
+    let event = status_evidence(db, n, "status_event", &p.op.evidence_sha256)?;
+    let owner: Owner = serde_json::from_value(event["owner"].clone())?;
+    let raw: String = db.conn.query_row(
+        "SELECT spec FROM effects WHERE epoch=? AND id=? AND kind='local_checks'
+          AND started=json_extract(spec,'$.issued') AND generation=json_extract(spec,'$.generation')
+          AND generation<=?",
+        params![n, p.operation_id.to_string(), db.generation],
+        |row| row.get(0),
+    )?;
+    let order: Order = serde_json::from_str(&raw)?;
+    let Action::Deliver {
+        plan,
+        verify: false,
+        ..
+    } = &order.action
+    else {
+        bail!("not a managed delivery")
+    };
+    let output = e
+        .artifacts
+        .get(2)
+        .context("missing diagnostic delivery output")?;
+    let archive = state::get::<crate::replay::Archive>(&db.conn, &format!("archive:{n}"))?
+        .context("missing promoted archive")?;
+    ensure!(
+        event["campaign"] == json!(db.config.id)
+            && event["epoch"] == n
+            && event["attempt"] == p.attempt
+            && event["operation"] == json!(p.operation_id)
+            && event["origin"] == p.op.origin
+            && event["sample"] == json!(status)
+            && event["file"] == json!(file)
+            && owner.iid == p.op.owner
+            && owner.observed == p.origin_started
+            && owner.matched
+            && !owner.remote
+            && owner.host == db.config.node
+            && owner.host == order.node
+            && owner.boot == order.boot
+            && owner.phase == Phase::LocalChecks.name()
+            && order.id == p.operation_id
+            && order.attempt == p.attempt
+            && order.plan.epoch == n
+            && order.dir == db.dir.join("ops").join(p.operation_id.to_string())
+            && plan.epoch == n
+            && plan.operation_id == p.operation_id.to_string()
+            && plan.generation == u64::try_from(order.generation)?
+            && plan.attempt_id == format!("{n}-{}", p.attempt)
+            && plan.archive_sha256 == archive.sha256
+            && plan.archive_length == archive.bytes
+            && archive.bytes == status.jet_size_bytes
+            && plan.delivery.directory == order.plan.output_dir()
+            && order
+                .plan
+                .reader
+                .as_ref()
+                .is_some_and(|r| r.path == plan.delivery.reader_plan.path
+                    && r.sha256 == plan.delivery.reader_plan.sha256)
+            && archive.receipt.path == source.join("archive-batch.json")
+            && file.as_ref()
+                == Some(
+                    &json!({"artifact":output,"dev":archive.identity.device,"inode":archive.identity.inode})
+                )
+            && diagnostic::promote::revalidate(&db.conn, &order.plan, &archive)?,
+        "unbound promoted delivery"
+    );
+    Bound {
+        path: dir(db, p.operation_id).join("plan.json"),
+        sha256: digest(&plan.body(false)?.1),
+    }
+    .verify()
+}
+
 fn retry_claim(
     db: &State,
     e: &Epoch,
@@ -1195,7 +1341,7 @@ fn retry_claim(
     plan: &Plan,
     request: &Bound,
     journaled: bool,
-) -> Result<u64> {
+) -> Result<mutation::RetryWriter> {
     let status = p.sample.as_ref().context("not a status publication")?;
     let sampled = DateTime::parse_from_rfc3339(&status.sampled_at_utc)?.timestamp();
     retry_source(db, &p.op, request, journaled, sampled)?;
@@ -1208,7 +1354,12 @@ fn retry_claim(
             && size >= status.jet_size_bytes,
         "status retry output changed"
     );
-    status_generation(db, e.epoch)
+    let writer = status_generation(db, e.epoch)?;
+    Ok(if diagnostic_transfer(e, p) {
+        mutation::RetryWriter::PromotedDiagnostic(writer)
+    } else {
+        mutation::RetryWriter::Existing(writer)
+    })
 }
 
 fn retry_evidence(
@@ -1229,7 +1380,11 @@ fn retry_evidence(
         .context("missing latest forecast")?;
     let old = e.status.as_ref().context("missing prior status")?;
     let owner = e.owner.as_ref().context("missing status owner")?;
-    let continuity = if let Some(previous) = p
+    let continuity = if diagnostic_transfer(e, p) {
+        ensure!(journaled, "missing definitive diagnostic handoff refusal");
+        check_promoted_handoff(db, e, p, file)?;
+        p.origin_started == owner.observed
+    } else if let Some(previous) = p
         .previous
         .as_ref()
         .filter(|s| s.owner.starts_with("repair:"))
@@ -1273,17 +1428,8 @@ fn retry_evidence(
             && (e.phase != Phase::Repair || diagnostic_forecast(e, plan.at, latest)),
         "status retry no longer current"
     );
-    let evidence = |kind: &str, sha: &str| -> Result<Value> {
-        let raw: String = db.conn.query_row(
-            "SELECT data FROM evidence WHERE epoch=? AND kind=? AND sha=?",
-            params![e.epoch, kind, sha],
-            |row| row.get(0),
-        )?;
-        ensure!(state::sha(&raw) == sha, "changed status evidence");
-        Ok(serde_json::from_str(&raw)?)
-    };
-    let event = evidence("status_event", &p.op.evidence_sha256)?;
-    let forecast = evidence("status_model", &p.op.model_sha256)?;
+    let event = status_evidence(db, e.epoch, "status_event", &p.op.evidence_sha256)?;
+    let forecast = status_evidence(db, e.epoch, "status_model", &p.op.model_sha256)?;
     ensure!(
         event["epoch"] == e.epoch
             && event["campaign"] == json!(db.config.id)
@@ -1420,12 +1566,16 @@ fn next(
             && let Some(old) = &prior
             && (old.owner.starts_with("repair:")
                 || p.repair.is_some()
+                || diagnostic_transfer(e, &p)
                 || (old.owner == p.op.owner && p.op.handoff_sha256.is_none()))
             && (status.landing()?.timestamp() <= state::now()
                 || p.repair.is_none()
                     && (!current || active_phase(e, &opdir)? != Some(status.phase)))
             && let Some(proof) = p.op.rejected_replacement(&log, live, status, old)?
         {
+            if diagnostic_transfer(e, &p) {
+                check_promoted_handoff(db, e, &p, &file)?;
+            }
             if _lock.is_some() {
                 clear_barrier(&opdir, current_id)?;
             }
@@ -1465,7 +1615,7 @@ fn next(
                     journaled,
                     DateTime::parse_from_rfc3339(&status.sampled_at_utc)?.timestamp(),
                 )?;
-                generation
+                mutation::RetryWriter::Existing(generation)
             } else {
                 retry_claim(db, e, &p, &file, plan, request, journaled)?
             };
@@ -2188,6 +2338,224 @@ pub(super) mod tests {
         e.status.as_mut().unwrap()["diagnostic"]["ticket"] = json!("other");
         db.save(&mut e, "changed_ticket")?;
         assert!(export_predecessor(&db, &e).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn promoted_diagnostic_handoff_binds_the_drain_archive_order_and_fresh_clock() -> Result<()> {
+        let (_root, db, mut e, ticket, old, diagnostic, result) =
+            diagnostic::closed_status_fixture()?;
+        let n = e.epoch;
+        let mut owner = result.owner;
+        e = published_for(&db, e, diagnostic.id, owner.clone())?;
+        let last = e.status.as_mut().unwrap();
+        last["diagnostic"] = json!({"operation":diagnostic.id,"original":old.id,"ticket":ticket});
+        last["producer_clock"] = json!(false);
+        last["file"] = Value::Null;
+        let previous = prior(&e)?.unwrap();
+        let drain = state::sha(fs::read(diagnostic.dir.join("diagnostic-drain.json"))?);
+
+        // Build the four linked promotion receipts over a real tiny ledger.
+        let save = |kind: &str, value: Value| -> Result<String> {
+            let sha = state::evidence(&db.conn, n, kind, &value)?;
+            state::put(&db.conn, &format!("{kind}:{n}"), &sha)?;
+            state::event(&db.conn, Some(n), kind, &sha)?;
+            Ok(sha)
+        };
+        let candidate = save(
+            "diagnostic_candidate",
+            json!({
+                "epoch":n, "attempt":e.attempt, "failed":old.id, "artifacts":e.artifacts,
+                "ticket":ticket, "operation":diagnostic.id, "spec":diagnostic.digest()?, "drain":drain
+            }),
+        )?;
+        crate::replay::tests::committed(&diagnostic.plan);
+        let mut archive = diagnostic.plan.finish()?;
+        let receipt = fs::read(&archive.receipt.path)?;
+        archive.receipt.path = diagnostic.dir.join("archive-batch.json");
+        state::publish(&archive.receipt.path, &receipt)?;
+        let ledger =
+            crate::storage::local::disposable::Scratch::capture(&diagnostic.plan.output_dir())?;
+        let checked = save(
+            "diagnostic_verified",
+            json!({
+                "candidate":candidate,"failed_drain":state::sha("failed"),"request":state::sha("ticket"),
+                "node":diagnostic.plan.node.sha256,"worker":diagnostic.plan.worker.sha256,
+                "ledger":ledger,"source":archive
+            }),
+        )?;
+        e.attempt += 1;
+        e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
+        save(
+            "diagnostic_transfer",
+            json!({"checked":checked,"attempt":e.attempt,"artifacts":e.artifacts}),
+        )?;
+        let folder = |i: usize| {
+            db.config
+                .root
+                .join(format!("epoch-{n}"))
+                .join(e.artifacts[i].to_string())
+        };
+        let mut delivery = old;
+        delivery.plan = delivery
+            .plan
+            .with_storage(folder(0), folder(1), folder(2))?;
+        fs::rename(diagnostic.plan.output_dir(), delivery.plan.output_dir())?;
+        archive.path = delivery.plan.archive_path();
+        save("diagnostic_adopted", json!(archive))?;
+        state::put(&db.conn, &format!("archive:{n}"), &archive)?;
+        let cleanup = format!("cleanup:{n}:{}", e.attempt);
+        state::put(&db.conn, &cleanup, &drain)?;
+
+        let now = state::now();
+        let id = Uuid::new_v4();
+        let d = dir(&db, id);
+        state::private(&d)?;
+        let reader = journal::commit(&d, "reader.json", b"{}")?;
+        delivery.plan.reader = Some(crate::replay::Bound {
+            path: reader.path.clone(),
+            sha256: reader.sha256.clone(),
+        });
+        let plan = SupervisorPlan {
+            epoch: n,
+            operation_id: id.to_string(),
+            generation: db.generation.try_into()?,
+            attempt_id: format!("{n}-{}", e.attempt),
+            destination: dest(),
+            archive_sha256: archive.sha256.clone(),
+            archive_length: archive.bytes,
+            staged_etag: None,
+            replace_archive: None,
+            uploader_sha256: reader.sha256.clone(),
+            delivery: Delivery {
+                epoch: n,
+                directory: delivery.plan.output_dir(),
+                receipt_directory: d.join("receipts"),
+                reader_plan: reader.clone(),
+                part_size_mib: 64,
+                concurrency: 8,
+            },
+        };
+        let args = plan.prepare(&d)?;
+        journal::commit(
+            &d,
+            "started.json",
+            &serde_json::to_vec(&json!({
+                "event":"started","plan_sha256":args.last().unwrap(),"at_unix_millis":42,"detail":{"pid":42}
+            }))?,
+        )?;
+        delivery.id = id;
+        delivery.attempt = e.attempt;
+        delivery.dir = db.dir.join("ops").join(id.to_string());
+        delivery.action = Action::Deliver {
+            plan: Box::new(plan),
+            publisher: reader,
+            verify: false,
+        };
+        db.conn.execute(
+            "INSERT INTO effects VALUES(?,?,?,?,'local_checks',?,NULL)",
+            params![
+                id.to_string(),
+                n,
+                db.generation,
+                delivery.issued,
+                serde_json::to_string(&delivery)?
+            ],
+        )?;
+        owner.phase = Phase::LocalChecks.name().into();
+        owner.iid = id.simple().to_string();
+        owner.observed = now;
+        e.owner = Some(owner.clone());
+        e.operation = Some(id);
+        e.archive_bytes = archive.bytes;
+        e.phase = Phase::LocalChecks;
+        let mut model = idle_plan(now);
+        model.epochs.push(planner::Forecast {
+            epoch: n,
+            lane: 1,
+            host: owner.host,
+            start: now,
+            eta: now + 300,
+            phase_eta: now + 200,
+            plan_only: false,
+            reserve: 0,
+            pct: 5.,
+            epoch_pct: 5.,
+            assumption: String::new(),
+            stages: vec![],
+        });
+        let sample = EpochStatus::measured(
+            n,
+            archive.bytes,
+            timestamp(now)?,
+            timestamp(now)?,
+            timestamp(now + 300)?,
+            StatusPhase::Verification,
+        )?;
+        let (_, file) = sample_output(&db, &e, e.artifacts[2], &delivery.plan.output_dir())?;
+        let event = state::evidence(
+            &db.conn,
+            n,
+            "status_event",
+            &json!({
+                "epoch":n,"campaign":db.config.id,"owner":e.owner,"operation":id,"attempt":e.attempt,
+                "origin":owner.iid,"phase":e.phase,"file":file,"sample":sample,"landing":null
+            }),
+        )?;
+        let handoff = state::evidence(
+            &db.conn,
+            n,
+            "status_handoff",
+            &json!({
+                "predecessor":predecessor(&db,&e,&previous)?,"completed":null,"next":event
+            }),
+        )?;
+        let mut p = Pending {
+            op: StatusOperation {
+                epoch: n,
+                owner: owner.iid.clone(),
+                origin: owner.iid,
+                generation: status_generation(&db, n)?,
+                operation_id: Uuid::new_v4().to_string(),
+                evidence_sha256: event,
+                model_sha256: state::evidence(&db.conn, n, "status_model", &model.epochs[0])?,
+                plan_sha256: state::sha(serde_json::to_vec(&model)?),
+                handoff_sha256: Some(handoff),
+            },
+            attempt: e.attempt,
+            operation_id: id,
+            origin_started: now,
+            producer_clock: false,
+            sample: Some(sample),
+            previous: Some(previous),
+            repair: None,
+            landing: None,
+        };
+        let retry = |p: &Pending, b| retry_evidence(&db, &e, p, &file, &model, b, now);
+        retry(&p, true)?;
+        assert!(retry(&p, false).is_err());
+        p.producer_clock = true;
+        assert!(retry(&p, true).is_err());
+        p.producer_clock = false;
+        p.origin_started -= 1;
+        assert!(retry(&p, true).is_err());
+        p.origin_started += 1;
+        let handoff = p.op.handoff_sha256.take();
+        assert!(retry(&p, true).is_err());
+        p.op.handoff_sha256 = handoff;
+        p.op.generation += 1;
+        assert!(retry(&p, true).is_err());
+        p.op.generation -= 1;
+        journal::commit(&d, "commit-intent.json", b"{}")?;
+        assert!(retry(&p, true).is_err());
+        // Repricing a refused sample still requires the same custody chain.
+        check_promoted_handoff(&db, &e, &p, &file)?;
+        state::put(&db.conn, &cleanup, &state::sha("other"))?;
+        assert!(check_promoted_handoff(&db, &e, &p, &file).is_err());
+        state::put(&db.conn, &cleanup, &drain)?;
+        let last = e.status.as_mut().unwrap();
+        last["diagnostic"]["ticket"] = json!("other");
+        assert!(check_promoted_handoff(&db, &e, &p, &file).is_err());
         Ok(())
     }
 

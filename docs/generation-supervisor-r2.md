@@ -94,6 +94,8 @@ For a repair replacement sent before this journal existed, review the original r
 
 ## 4. Archive promotion
 
+An eligible complete diagnostic enters this same path through a [checked ledger transfer](../generation-supervisor/README-replay.md#reusing-a-complete-diagnostic-archive). The diagnostic has no R2 write authority. Its final public replay sample remains attributable to its own operation. The first delivery sample must link the previous owner to the matching drain and new delivery. A definitive throttled handoff can retry only with the same conditional request, fresh authority and unchanged predecessor. An ambiguous write stays subject to reconciliation. The delivery clock starts with the new owner. A failed diagnostic or an exit code alone supplies no archive proof.
+
 Let `D` be the lowercase hex SHA-256 of the entire closed local archive, `L` its byte length, `P` the multipart part size in bytes, and `E` the normalized strong archive ETag. The identity is `(account, bucket, epoch, archive key, L, E, D, P)` plus an object version when available. Quote the strong tag for HTTP conditions. The sidecar ETag, status ETag, object SHA-256, composite checksum and plugin stream digest each have distinct types.
 
 **Exact publication format**

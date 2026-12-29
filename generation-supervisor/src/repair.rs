@@ -580,6 +580,60 @@ fn escalation(t: &Ticket, reason: &str) -> Outcome {
     }
 }
 
+// The legacy broker can only retire stale work while the epoch is in
+// Repair. Never strand its durable result behind a delivery reservation.
+pub(crate) fn diagnostic_queue_idle(c: &Connection, ticket: &str) -> Result<bool> {
+    let q = queue(c, ticket)?;
+    Ok(q.running.is_none() && q.ready.is_none() && q.handback.is_none())
+}
+
+/// Close just the replay ticket whose verified replacement is moving to
+/// delivery. It confers no permission to run another replay or mark it landed.
+pub(crate) fn accept_diagnostic_output(
+    c: &Connection,
+    e: &Epoch,
+    ticket: &str,
+    pin: &str,
+) -> Result<()> {
+    let t = lookup(c, ticket)?;
+    let q = queue(c, ticket)?;
+    ensure!(
+        !c.is_autocommit()
+            && e.phase == Phase::ValidateFix
+            && e.epoch == t.epoch
+            && e.attempt == t.attempt
+            && matches!(t.failed_phase, Phase::Warmup | Phase::Generate)
+            && !e.held
+            && !e.imported
+            && e.operation.is_none()
+            && e.owner.is_none()
+            && !crate::recovery::lane::turn_active(c, ticket)?
+            && e.landed.is_none()
+            && q.running.is_none()
+            && q.ready.is_none()
+            && q.handback.is_none()
+            && digest(pin, 64)
+            && state::get::<String>(c, &format!("diagnostic_adopted:{}", e.epoch))?.as_deref()
+                == Some(pin)
+            && e == &loaded(c, e.epoch)?,
+        "diagnostic transfer requires an idle replay ticket"
+    );
+    let mut out = escalation(
+        &t,
+        &format!("Diagnostic archive {pin} accepted for delivery checks"),
+    );
+    out.diagnosis = "diagnostic_archive".into();
+    ensure!(
+        c.execute(
+            "UPDATE tickets SET result=? WHERE id=? AND epoch=? AND result IS NULL",
+            params![serde_json::to_string(&out)?, ticket, e.epoch]
+        )? == 1,
+        "repair ticket changed"
+    );
+    journal(c, &t, "parent", &serde_json::to_value(&out)?)?;
+    state::event(c, Some(e.epoch), "repair_result", &out)
+}
+
 // This is an operator supersession, never a provider verdict, patch approval
 // or reusable lane_retry grant. Preserve the original request and its turns.
 pub(crate) fn supersede_diagnostic(

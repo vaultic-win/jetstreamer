@@ -151,6 +151,7 @@ pub(in crate::engine) fn admit_ticket(
         ticket,
         stop_after_restore,
         observation,
+        false,
     )
 }
 

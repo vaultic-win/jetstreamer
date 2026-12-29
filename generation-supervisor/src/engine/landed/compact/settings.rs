@@ -24,6 +24,12 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
     // again. Corruption alerts and release review locks also outlive a lane.
     let mut keys = vec![
         format!("archive:{n}"),
+        format!("diagnostic_candidate:{n}"),
+        format!("diagnostic_verified:{n}"),
+        format!("diagnostic_transfer:{n}"),
+        format!("diagnostic_retry_at:{n}"),
+        format!("diagnostic_adopted:{n}"),
+        format!("gate:diagnostic_archive:{n}"),
         format!("delivery:{n}"),
         format!("metadata:{n}"),
         format!("prior_delivery:{n}"),
@@ -83,6 +89,7 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
             format!("operation_retired:{id}"),
             format!("yield:{id}"),
             format!("diagnostic_retired:{id}"),
+            format!("diagnostic_full:{id}"),
             format!("diagnostic_accounts:{id}"),
             format!("diagnostic_finalized_position:{id}"),
             format!("diagnostic_finalized_loader:{id}"),

@@ -4,7 +4,17 @@ use std::os::unix::fs::PermissionsExt;
 pub(in crate::engine) fn restored(
     rotations: usize,
 ) -> Result<(TempDir, State, Epoch, Order, replay::FileProof)> {
-    let (tmp, db, mut e, p) = campaign()?;
+    campaign_with_reader(rotations, false)
+}
+
+pub(in crate::engine) fn campaign_with_reader(
+    rotations: usize,
+    reader: bool,
+) -> Result<(TempDir, State, Epoch, Order, replay::FileProof)> {
+    let (tmp, db, mut e, mut p) = campaign()?;
+    if reader {
+        replay::tests::with_reader(&tmp, &mut p, &bs58::encode([7; 32]).into_string());
+    }
     let n = e.epoch;
     e.inventory = "missing".into();
     let (probe, mut result) = intent(&db, &mut e, &p, Action::Probe(login()))?;

@@ -1,6 +1,7 @@
 //! A diagnostic is a child of the failed attempt, never a new production
 //! attempt. It uses the normal effect fence, scope and physical drain. The repair
-//! thread and the read-only restore check can inspect its evidence. Only its disposable workspace can be reaped.
+//! thread and restore check inspect its evidence. A complete scoped ledger
+//! may transfer to managed delivery before the remaining workspace retires.
 use super::*;
 use rusqlite::OptionalExtension;
 use storage::policy::REPAIR_SECONDS;
@@ -19,6 +20,7 @@ pub(super) mod follow;
 pub(super) mod idle;
 mod inputs;
 mod legacy;
+pub(crate) mod promote;
 pub(super) mod replacement;
 mod request;
 pub(crate) use request::{closed_ticket_digest, ticket_digest};
@@ -472,9 +474,12 @@ pub(super) fn finish(
         put(c,&key(e.epoch,e.attempt),&run)?;
         e.operation=None;
         e.owner=None;
-        e.sample=run.prior_sample;
+        e.sample=run.prior_sample.clone();
         e.since=run.prior_since;
         e.reason=format!("Diagnostic replay {status}. Original failure retained for repair");
+        if status == "completed" && promote::candidate(db, order)? {
+            promote::queue(c,e, &run)?;
+        }
         record(c,e,"diagnostic_finished")
     })
 }
@@ -582,9 +587,10 @@ pub(super) fn reserve(
     original: Uuid,
     order: &Order,
 ) -> Result<()> {
-    reserve_checked(db, e, ticket, original, order, &store(db)?, None)
+    reserve_checked(db, e, ticket, original, order, &store(db)?, None, false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reserve_checked(
     db: &State,
     e: &mut Epoch,
@@ -593,6 +599,7 @@ fn reserve_checked(
     order: &Order,
     storage: &Store<'_>,
     observation: Option<&r2::Bound>,
+    full: bool,
 ) -> Result<()> {
     ensure!(
         order.plan.root == workspace(db, e.epoch, order.id) && empty_workspace_slot(db, e.epoch)?,
@@ -619,7 +626,8 @@ fn reserve_checked(
     };
     db.transaction(|c|{
         ensure!(eligible(e) && e.operation.is_none() && e.owner.is_none()
-            && !get::<bool>(c,"pause")?.unwrap_or(true) && !get::<bool>(c,"drain")?.unwrap_or(false)
+            && repair::diagnostic_queue_idle(c,ticket)?
+             && !get::<bool>(c,"pause")?.unwrap_or(true) && !get::<bool>(c,"drain")?.unwrap_or(false)
             && c.query_row::<bool,_,_>("SELECT EXISTS(SELECT 1 FROM tickets WHERE id=? AND epoch=? AND result IS NULL AND json_extract(request,'$.attempt')=?)",
                 params![ticket,e.epoch,e.attempt],|r|r.get(0))?,
             "diagnostic ticket no longer eligible");
@@ -653,6 +661,9 @@ fn reserve_checked(
         c.execute("INSERT INTO effects(id,epoch,generation,started,kind,spec) VALUES(?,?,?,?,'diagnostic',?)",
             params![order.id.to_string(),e.epoch,db.generation,order.issued,serde_json::to_string(order)?])?;
         put(c,&key(e.epoch,e.attempt),&run)?;
+        if full && replay::modern_epoch(e.epoch) {
+            put(c,&format!("diagnostic_full:{}",order.id),&run.spec)?;
+        }
         e.operation=Some(order.id);
         e.sample=Sample{diagnostic_progress_at:order.stall_timeout().map(|_|order.issued), ..Sample::default()};
         e.since=order.issued;
@@ -673,6 +684,7 @@ fn launch(
     ticket: &str,
     stop_after_restore: bool,
     observation: Option<&r2::Bound>,
+    full: bool,
 ) -> Result<bool> {
     let mut e = db.epoch(n)?;
     if cfg.replay.worker_repairs.contains_key(&n)
@@ -827,7 +839,7 @@ fn launch(
         let retained = acquired_snapshot(db, &e, &old)?;
         review::compare_orders(&old, &order, &retained, cfg.plan(n)?)?;
     }
-    reserve_checked(db, &mut e, ticket, old.id, &order, &s, observation)?;
+    reserve_checked(db, &mut e, ticket, old.id, &order, &s, observation, full)?;
     if order.dispatch().is_err() {
         event(&db.conn, Some(n), "diagnostic_dispatch_interrupted", &id)?;
     }
@@ -1127,7 +1139,7 @@ pub(super) fn admit(
         now(),
         release.trace_sender.as_ref(),
     )? {
-        let result = launch(db, cfg, release, hash, pass, n, &t, false, None);
+        let result = launch(db, cfg, release, hash, pass, n, &t, false, None, true);
         let launched = matches!(result, Ok(true));
         gate(&db.conn, &format!("diagnostic:{n}"), result.map(|_| ()))?;
         if launched {

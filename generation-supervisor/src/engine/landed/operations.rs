@@ -320,6 +320,15 @@ impl Archive {
                     && get::<String>(c, &format!("cleanup:{n}:{}", order.attempt))? == Some(digest),
                 "unbound producer batch"
             );
+        } else if diagnostic && diagnostic::promote::produced(c, order)? {
+            ensure!(
+                r.safe
+                    && r.exit == Some(0)
+                    && r.error.is_none()
+                    && r.result == json!({"diagnostic":true}),
+                "invalid promoted guardian"
+            );
+            diagnostic::promote::batch(c, order, &digest, self.document("archive-batch.json")?)?;
         } else {
             ensure!(
                 !self.files.contains_key("archive-batch.json"),

@@ -310,7 +310,7 @@ fn measure_file(
         pace.before_read(|| guard(stamp.length - left))?;
         let chunk = left.min(buf.len() as u64) as usize;
         let due = pace.due(chunk);
-        file.read_exact(&mut buf[..chunk])?;
+        crate::storage::scans::read(&mut file, &mut buf[..chunk])?;
         sha.update(&buf[..chunk]);
         on_chunk(&buf[..chunk]);
         if snapshot.is_some() {

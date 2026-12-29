@@ -79,6 +79,7 @@ mod forget;
 pub(crate) use forget::forget_landed;
 pub(crate) mod policy;
 mod pressure;
+pub(crate) mod promote;
 mod remote;
 mod repository;
 pub(crate) mod scans;

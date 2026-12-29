@@ -64,7 +64,7 @@ pub(super) fn check() -> Result<()> {
     SCAN.with(|cell| cell.get().map_or(Ok(()), Budget::check))
 }
 
-pub(super) fn read(file: &mut impl std::io::Read, buf: &mut [u8]) -> Result<()> {
+pub(crate) fn read(file: &mut impl std::io::Read, buf: &mut [u8]) -> Result<()> {
     SCAN.with(|cell| {
         if let Some(budget) = cell.get() {
             for chunk in buf.chunks_mut(CHUNK) {

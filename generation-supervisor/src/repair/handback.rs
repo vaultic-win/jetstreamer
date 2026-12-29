@@ -612,7 +612,9 @@ fn custody(db: &State, case: &Incident, e: &Epoch) -> Result<bool> {
                 evidence(c, n, "archive", &digest)? == json!(a),
                 "changed archive receipt"
             );
-            job.plan.revalidate_archive(&a)?;
+            if !crate::engine::diagnostic::promote::revalidate(c, &job.plan, &a)? {
+                job.plan.revalidate_archive(&a)?;
+            }
             Ok(true)
         }
         _ => Ok(false),

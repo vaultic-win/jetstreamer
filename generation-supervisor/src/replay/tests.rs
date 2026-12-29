@@ -875,7 +875,7 @@ fn only_native_phase_pulses_are_progress() {
     }
 }
 
-fn committed(p: &ReplayPlan) -> (PathBuf, Value) {
+pub(crate) fn committed(p: &ReplayPlan) -> (PathBuf, Value) {
     for dir in [p.root.clone(), p.output_dir(), p.cache_path()] {
         files::ensure_private(&dir, true).unwrap();
     }
@@ -961,7 +961,7 @@ fn receipt_requires_both_checkpoints_rebound_context_and_stable_output() {
     assert!(p.finish().is_err());
 }
 
-fn with_reader(tmp: &TempDir, p: &mut ReplayPlan, terminal: &str) {
+pub(crate) fn with_reader(tmp: &TempDir, p: &mut ReplayPlan, terminal: &str) {
     let evidence = bind(&tmp.path().join("source"), b"independent");
     let expectation = bind_json(
         &tmp.path().join("expect"),

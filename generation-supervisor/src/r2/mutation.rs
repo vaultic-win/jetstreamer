@@ -51,7 +51,11 @@ pub struct StatusOperation {
 
 // Observation (including recovery of an old generation's already committed
 // bytes) is deliberately separate from authority to transmit a replacement.
-pub(super) type RetryCheck<'a> = dyn Fn(&Bound, bool) -> Result<u64> + 'a;
+pub(super) enum RetryWriter {
+    Existing(u64),
+    PromotedDiagnostic(u64),
+}
+pub(super) type RetryCheck<'a> = dyn Fn(&Bound, bool) -> Result<RetryWriter> + 'a;
 
 enum Action<'a> {
     Publish(&'a EpochStatus),
@@ -119,6 +123,7 @@ struct RetryHistory {
     attempt: u32,
     last: Option<Bound>,
     throttled: Option<Bound>,
+    unconfirmed_send: bool,
 }
 
 impl RetryHistory {
@@ -163,6 +168,8 @@ impl RetryHistory {
                     && (history.attempt == 0 || history.throttled.is_some()),
                 "unbound status retry"
             );
+            history.unconfirmed_send |=
+                history.throttled.is_none() || record.get("transport") != Some(&Value::Null);
             history.last = Some(next);
             history.attempt += 1;
         }
@@ -223,7 +230,8 @@ impl StatusOperation {
         // load() walked every numbered retry and refusal. Extra files
         // include transport uncertainty, an acknowledgement or a result.
         ensure!(
-            documents.len() == 3 + 2 * history.attempt as usize
+            !history.unconfirmed_send
+                && documents.len() == 3 + 2 * history.attempt as usize
                 && documents.contains_key("throttle-0.json")
                 && documents.get("intent.json") == Some(&intent.sha256)
                 && documents.get("request.json") == Some(&request.sha256)
@@ -582,17 +590,30 @@ impl StatusOperation {
             let request = if let Some(request) = sent {
                 let authorize =
                     retry.context("unresolved status request, recheck operation before retry")?;
+                let old = previous.context("cannot retry status creation")?;
+                let sample = action
+                    .proposal()
+                    .context("cannot retry status retirement")?;
+                let transfer = old.owner != self.owner;
+                let repair = self.owner.starts_with("repair:") || old.owner.starts_with("repair:");
+                let promoted = transfer && !repair;
+                // A cross-invocation PUT requires definitive refusals for
+                // every send. A handoff digest alone never permits a retry.
                 ensure!(
-                    action.proposal().is_some()
-                        && previous.is_some_and(|p| {
-                            (p.owner == self.owner && self.handoff_sha256.is_none())
-                            // Either side of a repair handoff can be throttled.
-                            // Require a definitive refusal and reprove both owners.
-                            || ((self.owner.starts_with("repair:") || p.owner.starts_with("repair:")) && p.owner!=self.owner
-                                && self.handoff_sha256.is_some() && history.throttled.is_some()
-                                && uncertain.is_none())
-                        })
-                        && initial.status.as_ref() == before
+                    (if transfer {
+                        self.handoff_sha256.is_some()
+                            && history.throttled.is_some()
+                            && !history.unconfirmed_send
+                            && uncertain.is_none()
+                            && (repair
+                                || (lower_hex(&old.owner, 32)
+                                    && lower_hex(&self.owner, 32)
+                                    && self.origin == self.owner
+                                    && old.validated()?.phase == StatusPhase::Replay
+                                    && sample.phase != StatusPhase::Replay))
+                    } else {
+                        self.handoff_sha256.is_none()
+                    }) && initial.status.as_ref() == before
                         && initial.pair == current.pair
                         && read_json(&request)? == json!(intent),
                     "not an unchanged, owned status replacement"
@@ -605,8 +626,14 @@ impl StatusOperation {
                         "foreign transport outcome"
                     );
                 }
-                let generation =
-                    authorize(&request, uncertain.is_some() || history.throttled.is_some())?;
+                let generation = match authorize(
+                    &request,
+                    uncertain.is_some() || history.throttled.is_some(),
+                )? {
+                    RetryWriter::Existing(g) if !promoted => g,
+                    RetryWriter::PromotedDiagnostic(g) if promoted && g == self.generation => g,
+                    _ => anyhow::bail!("wrong status handoff authority"),
+                };
                 ensure!(generation >= self.generation, "stale status retry writer");
                 let record = json!({"schema":"generation-supervisor-status-retry-v1",
                     "request":request,"transport":uncertain,"writer_generation":generation,
@@ -853,7 +880,7 @@ pub(super) mod tests {
                 Some(old),
                 Action::Publish(&sample),
                 || Ok(()),
-                Some(&|_, _| Ok(2)),
+                Some(&|_, _| Ok(RetryWriter::Existing(2))),
             )
         };
         b.throttled.set(true);
@@ -892,7 +919,7 @@ pub(super) mod tests {
                     || Ok(()),
                     Some(&|_, journaled| {
                         ensure!(journaled);
-                        Ok(2)
+                        Ok(RetryWriter::Existing(2))
                     }),
                 )
             };
@@ -917,6 +944,87 @@ pub(super) mod tests {
             assert_eq!(send().is_ok(), throttle);
             assert!(closed()?.is_none());
             assert_eq!(b.writes.get(), if throttle { 2 } else { 1 });
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn promoted_diagnostic_retries_only_an_unambiguous_throttle() -> Result<()> {
+        for fault in 0..10 {
+            let create = tmp();
+            let replace = tmp();
+            let d = replace.path();
+            let b = Disposable::empty();
+            let old = put(create.path(), &b, &op(1), &status(), None)?;
+            let mut next = op(2);
+            next.owner = "b".repeat(32);
+            next.origin = next.owner.clone();
+            next.handoff_sha256 = Some("4".repeat(64));
+            let mut sample = replacement();
+            if fault != 8 {
+                sample.phase = StatusPhase::Verification;
+            }
+            let send = || {
+                next.apply_checked(
+                    d,
+                    &b,
+                    Some(&old),
+                    Action::Publish(&sample),
+                    || Ok(()),
+                    Some(&|_, journaled| {
+                        ensure!(journaled);
+                        Ok(match fault {
+                            1 => RetryWriter::Existing(2),
+                            2 => RetryWriter::PromotedDiagnostic(3),
+                            _ => RetryWriter::PromotedDiagnostic(2),
+                        })
+                    }),
+                )
+            };
+            b.throttled.set(fault != 3 && fault != 4);
+            b.disconnect.set(fault == 3);
+            if fault == 4 {
+                b.server_error.set(Some((503, false)));
+            }
+            assert!(send().is_err());
+            b.throttled.set(false);
+            assert!(send().is_err());
+            b.clock.set(1030);
+            assert!(!d.join("retry.json").exists());
+            match fault {
+                5 => b.row.borrow_mut().status.as_mut().unwrap().etag = "changed".into(),
+                6 => {
+                    let request = existing(&d.join("request.json"))?.unwrap();
+                    commit(d, "transport.json", &serde_json::to_vec(&request)?)?;
+                }
+                7 => {
+                    b.row.borrow_mut().pair.checksum =
+                        Some(object(checksum_bytes(227, &"a".repeat(64))?))
+                }
+                9 => b.disconnect.set(true),
+                _ => (),
+            }
+            if fault == 0 {
+                assert_eq!(
+                    next.rejected(d, &b, &sample, &old)?
+                        .unwrap()
+                        .documents
+                        .len(),
+                    3
+                );
+                let done = send()?;
+                assert_eq!(next.owned(done.clone())?.validated()?, sample);
+                assert_eq!(send()?, done);
+                assert_eq!(b.writes.get(), 2);
+            } else {
+                assert!(send().is_err());
+                assert!(send().is_err());
+                assert_eq!(b.writes.get(), 1);
+                assert_eq!(d.join("retry.json").exists(), fault == 9);
+                if matches!(fault, 3..=7 | 9) {
+                    assert!(!matches!(next.rejected(d, &b, &sample, &old), Ok(Some(_))));
+                }
+            }
         }
         Ok(())
     }
@@ -1002,7 +1110,7 @@ pub(super) mod tests {
             assert!(journaled);
             assert_eq!(request, &existing(&d.join("request.json"))?.unwrap());
             approvals.set(approvals.get() + 1);
-            Ok(2)
+            Ok(RetryWriter::Existing(2))
         };
         let send = || {
             op(2).apply_checked(
@@ -1065,7 +1173,7 @@ pub(super) mod tests {
             }
             let permit = |_: &Bound, _: bool| {
                 ensure!(fault != 5, "no longer live");
-                Ok(2)
+                Ok(RetryWriter::Existing(2))
             };
             let send = || {
                 op(2).apply_checked(
@@ -1120,7 +1228,7 @@ pub(super) mod tests {
                 let permit = |r: &Bound, proof: bool| {
                     assert!(proof && r == &req && !committed);
                     attempts.set(attempts.get() + 1);
-                    Ok(next.generation)
+                    Ok(RetryWriter::Existing(next.generation))
                 };
                 let send = || {
                     next.apply_checked(
@@ -1210,7 +1318,7 @@ pub(super) mod tests {
             let retry = |r: &Bound, proof: bool| {
                 assert!(proof && r == &request);
                 requests.set(requests.get() + 1);
-                Ok(2)
+                Ok(RetryWriter::Existing(2))
             };
             let send = || {
                 op(2).apply_checked(
@@ -1259,7 +1367,7 @@ pub(super) mod tests {
             b.unsupported.set(false);
             let retry = |_: &Bound, proof: bool| {
                 ensure!(proof && fault != 1, "no valid retry authorization");
-                Ok(if fault == 2 { 1 } else { 2 })
+                Ok(RetryWriter::Existing(if fault == 2 { 1 } else { 2 }))
             };
             match fault {
                 3 => b.row.borrow_mut().status.as_mut().unwrap().version = Some("other".into()),
@@ -1326,7 +1434,8 @@ pub(super) mod tests {
     fn transport_error_never_reissues_create_or_delete() -> Result<()> {
         let b = Disposable::empty();
         let create = tmp();
-        let permit = |_: &Bound, _: bool| -> Result<u64> { panic!("must not request retry") };
+        let permit =
+            |_: &Bound, _: bool| -> Result<RetryWriter> { panic!("must not request retry") };
         let put_new = || {
             op(1).apply_checked(
                 create.path(),

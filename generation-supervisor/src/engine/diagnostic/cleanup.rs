@@ -1,4 +1,4 @@
-//! The scratch copy has no route into production. Keep all operation files,
+//! Hold completed ledgers until checked transfer. Keep all operation files,
 //! chat, source inputs and original failure. Old flat copies need a separate
 //! supersession record and identity checks before joining normal retirement.
 pub(crate) mod accounts;
@@ -118,6 +118,11 @@ fn read_private(order: &Order, name: &str) -> Result<Vec<u8>> {
     ensure!(bytes.len() as u64 == m.len(), "diagnostic receipt changed");
     Ok(bytes)
 }
+pub(super) fn intact(db: &State, order: &Order) -> Result<bool> {
+    let (expected, _, _) = verified(db, order, None)?;
+    Ok(Scratch::capture(&order.plan.root)? == expected)
+}
+
 pub(super) fn claim_hash(order: &Order) -> Result<String> {
     Ok(sha(read_private(order, "workspace.json")?))
 }
@@ -231,7 +236,7 @@ fn verified(db: &State, order: &Order, prior: Option<&Value>) -> Result<(Scratch
     Ok((claim.directory, digest, intent))
 }
 
-fn retire(
+pub(super) fn retire(
     db: &State,
     order: &Order,
     expires: i64,
@@ -265,6 +270,10 @@ fn retire_checked(
     };
     fence()?;
     let path = &order.plan.root;
+    ensure!(
+        !promote::held(db, order)?,
+        "diagnostic output awaiting verification"
+    );
     let key = intent(id);
     let prior = get::<Value>(&db.conn, &key)?;
     let (directory, digest, proof) = verified(db, order, prior.as_ref())?;
@@ -295,9 +304,9 @@ fn retire_checked(
     })
 }
 
-fn run(db: &State, expires: i64) -> Result<()> {
+fn run(db: &State, expires: i64, promoted_only: bool) -> Result<()> {
     let mut failures = BTreeSet::new();
-    for n in db.config.first..=db.config.last {
+    for n in (db.config.first..=db.config.last).filter(|_| !promoted_only) {
         if db
             .dir
             .join("lane-agents")
@@ -313,6 +322,9 @@ fn run(db: &State, expires: i64) -> Result<()> {
    .query_map([],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for raw in ids {
         let order = effect(db, Uuid::parse_str(&raw)?)?;
+        if (promoted_only && !promote::produced(&db.conn, &order)?) || promote::held(db, &order)? {
+            continue;
+        }
         let legacy = order.plan.root == flat::path(db, order.id);
         if !legacy && order.plan.root != workspace(db, order.plan.epoch, order.id) {
             continue;
@@ -359,7 +371,7 @@ pub(crate) struct Sweeper {
     next: i64,
 }
 impl Sweeper {
-    pub(crate) fn tick(&mut self, db: &State, expires: i64) -> Result<bool> {
+    pub(crate) fn tick(&mut self, db: &State, expires: i64, promoted_only: bool) -> Result<bool> {
         let completed = self.task.as_ref().is_some_and(|h| h.is_finished());
         if completed {
             self.task
@@ -371,6 +383,15 @@ impl Sweeper {
         }
         if self.task.is_none() && now() >= self.next {
             self.next = now() + 60;
+            if promoted_only
+                && !db.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM settings WHERE k GLOB 'diagnostic_adopted:*')",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                return Ok(completed);
+            }
             let db = db.maintenance()?;
             self.task = Some(
                 thread::Builder::new()
@@ -379,7 +400,7 @@ impl Sweeper {
                         unsafe {
                             libc::nice(19);
                         }
-                        run(&db, expires)
+                        run(&db, expires, promoted_only)
                     })?,
             );
         }

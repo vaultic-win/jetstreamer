@@ -87,7 +87,9 @@ impl ReplayPlan {
             .context("missing Agave expectation")?;
         let edge = match &mode {
             Verification::Contents(_) => self.reader_expectation(&ReaderUse::Local, &reader)?,
-            Verification::Identities => ReaderUse::Local.document(pin)?,
+            Verification::Identities | Verification::Relocated(_) => {
+                ReaderUse::Local.document(pin)?
+            }
         };
         ensure!(
             edge.epoch == self.epoch
@@ -99,10 +101,14 @@ impl ReplayPlan {
                 && edge.terminal_blockhash == r.terminal_blockhash,
             "Agave provenance or observed block boundaries differ from the approved reader"
         );
-        let dir = self.output_dir();
+        let dir = match &mode {
+            Verification::Relocated(out) => out.to_path_buf(),
+            _ => self.output_dir(),
+        };
+        let current = dir.join(format!("epoch-{}.jet", self.epoch));
         files::ensure_private(&dir, false)?;
         let dest = fs::metadata(&dir)?;
-        let checksum = self.archive_path().with_extension("jet.sha256");
+        let checksum = current.with_extension("jet.sha256");
         let sidecar = format!("{}  epoch-{}.jet\n", r.archive_sha256, self.epoch);
         let check = || -> Result<()> {
             ensure!(
@@ -110,7 +116,7 @@ impl ReplayPlan {
                     && (dest.dev(), dest.ino()) == (r.destination_device, r.destination_inode)
                     && (1..=reader.maximum_archive_bytes).contains(&r.archive.length)
                     && r.archive.mode & 0o7777 == 0o440
-                    && r.archive == files::identity(&r.archive_path)?
+                    && r.archive == files::identity(&current)?
                     && r.checksum == files::identity(&checksum)?
                     && files::sha(&r.archive_sha256)
                     && files::small(&checksum, 128)? == sidecar.as_bytes(),

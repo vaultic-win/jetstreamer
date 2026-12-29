@@ -1222,7 +1222,8 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
             );
             // The replay cache may already have been released. Rebind the
             // private pair to the original batch copied to durable state.
-            if plan.private_tail.is_some() {
+            if !diagnostic::promote::revalidate(&db.conn, plan, &a)? && plan.private_tail.is_some()
+            {
                 plan.revalidate_archive(&a)?;
             }
             let reader = plan.reader.as_ref().context("missing reader")?;
@@ -1415,8 +1416,13 @@ fn queue_charge(mut available: u64, pending: &mut [(bool, i64, u64, u64)]) -> u6
     start - available
 }
 
+mod dispatch;
+
 pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
     if !Intake::load(&db.conn, &db.config)?.includes(e.epoch) || handoff::queued(db, e.epoch)? {
+        return Ok(false);
+    }
+    if dispatch::occupied(db, e)? {
         return Ok(false);
     }
     if let Some(cut) = get::<i64>(&db.conn, &format!("recheck_intake:{}", e.epoch))?
@@ -1877,6 +1883,7 @@ fn admit(
     let cfg = &runtime_state.cfg;
     let release = &runtime_state.release;
     if db.paused()?
+        || get::<bool>(&db.conn, "drain")?.unwrap_or(false)
         || !snapshot_ok(db, cfg)?
         || get::<bool>(&db.conn, "report_pending")?.unwrap_or(false)
     {
@@ -1887,7 +1894,8 @@ fn admit(
         "expired release"
     );
     let plan = planner::latest(&db.conn)?.context("no plan")?;
-    if now() - plan.at > 70 {
+    let cut = dispatch::Cut::load(db, &plan)?;
+    if !cut.fresh(now()) {
         return Ok(false);
     }
     let mut rows = db.epochs()?;
@@ -1913,6 +1921,9 @@ fn admit(
     let intake = Intake::load(&db.conn, &db.config)?;
     for mut e in rows {
         if !intake.includes(e.epoch) || !cfg.assigned.contains(&e.epoch) {
+            continue;
+        }
+        if dispatch::park_conflict(db, &mut e)? {
             continue;
         }
         if e.phase == Phase::External
@@ -2044,7 +2055,7 @@ fn admit(
             Placement::Launch(cpus, memory, budget) => (cpus, memory, budget),
         };
         let runtime = cfg.limits.runtime(e.phase);
-        if release.valid_until.saturating_sub(now()) < runtime as i64 + 125 {
+        if !dispatch::covered(now(), release.valid_until, runtime) {
             let reason = "Extend ownership through the full operation before dispatch";
             if staged.is_some() {
                 gate(&db.conn, "staged:256", Err(anyhow::anyhow!(reason)))?;
@@ -2064,6 +2075,9 @@ fn admit(
         if !stream::eligible(db, &e, release)? {
             continue;
         }
+        if !cut.fresh(now()) || !dispatch::source_clear(db, &cfg.destination, &e)? {
+            return Ok(false);
+        }
         let _publisher = if e.phase == Phase::LocalChecks {
             let Some(lease) =
                 executor::publication_lease(&executor::lock_root()?, &cfg.destination)?
@@ -2075,6 +2089,7 @@ fn admit(
             None
         };
         let id = Uuid::new_v4();
+        let retry = repair::pending_retry(&db.conn, e.epoch)?;
         let mut held_storage = None;
         let prepare = (|| -> Result<Order> {
             let (replay, action) = if let Some(old) = staged {
@@ -2125,7 +2140,13 @@ fn admit(
                 image: hash.into(),
             })
         })();
-        let order = match prepare {
+        // No directory lock or SQL transaction spans image verification,
+        // storage allocation or the delivery inspection. Keep any allocated
+        // attempt for the next pass if the original cut has expired.
+        if !cut.fresh(now()) || !dispatch::covered(now(), release.valid_until, runtime) {
+            return Ok(false);
+        }
+        let mut order = match prepare {
             Ok(o) => o,
             Err(err) if staged.is_some() => {
                 gate(&db.conn, "staged:256", Err(err))?;
@@ -2137,6 +2158,18 @@ fn admit(
                 return Ok(true);
             }
         };
+        if staged.is_none() {
+            // Only recompute local placement. Repeating author() could
+            // inspect a different remote predecessor for the same order.
+            let Some(Placement::Launch(cpus, memory, budget)) =
+                fit(db, &e, cfg, &pass, offload.as_ref(), None)?
+            else {
+                return Ok(false);
+            };
+            order.cpus = cpus;
+            order.memory = memory;
+            order.budget = budget;
+        }
         let action = match e.phase {
             Phase::Warmup => "replay",
             Phase::LocalChecks => "delivery",
@@ -2144,25 +2177,28 @@ fn admit(
             _ if !repairing.is_empty() => "backfill_during_repair",
             _ => "intake",
         };
-        e.transition(
-            order.action.initial(),
-            "Capacity granted, waiting for a matching scope",
-        )?;
-        e.operation = Some(id);
-        e.sample = Sample::default();
-        e.since = order.issued;
-        // Serialize the one-time ownership change with binding and import.
-        let _directory = if staged.is_some() {
-            let dir = File::open(&db.dir)?;
-            FileExt::try_lock_exclusive(&dir)?;
-            Some(dir)
-        } else {
-            None
-        };
+        // Serialize the final checks and reservation with bind and import.
+        let directory = File::open(&db.dir)?;
+        FileExt::try_lock_exclusive(&directory)?;
+        if staged.is_none() {
+            runtime_state.check_binding(db)?;
+            cfg.ownership.verify()?;
+        }
         let committed = db.transaction(|c| {
             if let Some(old) = staged {
                 staged::consume(db, runtime_state, old, &order)?;
+            } else {
+                cut.authorize(db, &e, cfg, release, retry.as_deref())?;
             }
+            order.issued = now();
+            cut.check_time(order.issued, release.valid_until, runtime)?;
+            e.transition(
+                order.action.initial(),
+                "Capacity granted, waiting for a matching scope",
+            )?;
+            e.operation = Some(id);
+            e.sample = Sample::default();
+            e.since = order.issued;
             c.execute(
                 "INSERT INTO effects(id,epoch,generation,started,kind,spec) VALUES(?,?,?,?,?,?)",
                 params![
@@ -2184,7 +2220,10 @@ fn admit(
                 &json!({"action":action,"repairing":repairing,"operation":id}),
             )?;
             retirement::automatic::enroll(c, &order, &e)?;
-            record(c, &mut e, "dispatched")
+            record(c, &mut e, "dispatched")?;
+            let at = now();
+            ensure!(at >= order.issued, "clock regressed during reservation");
+            cut.check_time(at, release.valid_until, runtime)
         });
         if staged.is_some() {
             if !gate(&db.conn, "staged:256", committed)? {
@@ -2970,6 +3009,7 @@ fn retire(
     fence: &routes::Fence,
 ) -> Result<storage::Maintenance> {
     retirement::automatic::sweep(db, cfg, fence)?;
+    diagnostic::promote::prepare(db, cfg, fence)?;
     let entries = storage::explain(&db.conn, &db.config.node)?;
     retirement::sweep_failed_bound(
         db,
@@ -3035,7 +3075,8 @@ fn retire(
         }
         if let Some(ref drain) = completed {
             let s = store(db)?;
-            let agave = replay::modern_epoch(n) && e.profile != stream::PROFILE;
+            let promoted = get::<String>(&db.conn, &format!("diagnostic_adopted:{n}"))?.is_some();
+            let agave = replay::modern_epoch(n) && e.profile != stream::PROFILE && !promoted;
             if agave {
                 let result = if release.exclusive.contains(&n) && cfg.assigned.contains(&n) {
                     close_agave_cache(db, &s, &entries, &e, drain, release.valid_until)
@@ -3052,7 +3093,17 @@ fn retire(
                     .iter()
                     .find(|r| r.id == id && r.creator == creator)
                     .context("wrong cache binding")?;
-                if row.phase == storage::Phase::Writing && !(agave && row.kind == Kind::Cache) {
+                if promoted
+                    && matches!(
+                        row.phase,
+                        storage::Phase::Writing | storage::Phase::Retained
+                    )
+                {
+                    diagnostic::promote::empty_input(&db.conn, &s, &e, id, drain)?;
+                    s.close_empty_input(id)?;
+                } else if row.phase == storage::Phase::Writing
+                    && !(agave && row.kind == Kind::Cache)
+                {
                     s.close(id)?;
                 }
                 if matches!(
@@ -3060,7 +3111,10 @@ fn retire(
                     storage::Phase::Writing | storage::Phase::Retained | storage::Phase::Cleared
                 ) {
                     let mut consumer = creator.clone();
-                    let first = if row.kind == Kind::Snapshot && e.profile != stream::PROFILE {
+                    let first = if row.kind == Kind::Snapshot
+                        && e.profile != stream::PROFILE
+                        && !promoted
+                    {
                         consumer = format!("replay-{n}-{}", e.attempt);
                         snapshot
                             .as_ref()
@@ -4020,6 +4074,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     };
     let mut tracker = crate::tip::Tracker::default();
     let mut checked_binding = 0;
+    let mut recover_diagnostics_at = 0;
     let mut binding_valid = !options.follow;
     let mut last_route = 0;
     let mut sizes = sizes::Probes::default();
@@ -4142,6 +4197,19 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
             && !db.paused()?
             && !stop.load(Ordering::SeqCst)
         {
+            if now() >= recover_diagnostics_at
+                && options.target.is_none()
+                && !get::<bool>(&db.conn, "drain")?.unwrap_or(false)
+            {
+                let result = diagnostic::promote::recover(db, &active.cfg);
+                dirty |= matches!(result, Ok(true));
+                recover_diagnostics_at =
+                    if gate(&db.conn, "diagnostic_recovery", result.map(|_| ()))? {
+                        i64::MAX
+                    } else {
+                        now() + 60
+                    };
+            }
             if let Some(worker) = &mut recovery {
                 gate(
                     &db.conn,
@@ -4151,14 +4219,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                         .context("Replay investigation evidence or queue unavailable"),
                 )?;
             }
-            if recovery.is_some()
+            if (recovery.is_some() || options.target.is_none())
                 && !options.once
                 && !get::<bool>(&db.conn, "drain")?.unwrap_or(false)
             {
                 maintenance_gate(
                     &db.conn,
                     "scratch_cleanup",
-                    sweeper.tick(db, active.release.valid_until),
+                    sweeper.tick(db, active.release.valid_until, recovery.is_none()),
                 )?;
             }
             sizes.tick(db)?;
@@ -4241,6 +4309,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 ));
             } else if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
                 replanned = plan_after_work(db, limits, assigned, replanned)?;
+                dirty |= diagnostic::promote::advance(db, cfg, &r.fence())?;
                 let port = handoff::tick(db, r);
                 dirty |= matches!(port, Ok(true));
                 gate(&db.conn, "scratch_handoff", port.map(|_| ()))?;

@@ -860,7 +860,7 @@ impl Order {
         self.diagnostic_worker().ok().flatten()
     }
 
-    pub(super) fn execution_plan(&self) -> Result<ReplayPlan> {
+    pub(crate) fn execution_plan(&self) -> Result<ReplayPlan> {
         let mut plan = self.plan.clone();
         if self.trace_sender.is_some() {
             // Both remain pinned. prepare_replay checks the actual executable.

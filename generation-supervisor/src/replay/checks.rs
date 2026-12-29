@@ -116,6 +116,7 @@ struct Receipt {
 }
 enum Verification<'a> {
     Identities,
+    Relocated(&'a Path),
     Contents(&'a mut dyn FnMut(u64, u64, u64) -> Result<()>),
 }
 
@@ -340,6 +341,22 @@ impl ReplayPlan {
         self.recheck_retained(archive, Verification::Identities)
     }
 
+    /// The original receipt stays byte-for-byte intact. A checked transfer
+    /// moves the ledger as a directory, preserving the destination inode and
+    /// every file identity. Only the physical lookup root changes.
+    pub(crate) fn check_relocated(&self, source: &Archive, ledger: &Path) -> Result<()> {
+        self.validate()?;
+        ensure!(
+            self.storage.is_none()
+                && self.private_tail.is_none()
+                && source.path == self.archive_path()
+                && ledger != self.output_dir()
+                && !self.output_dir().try_exists()?,
+            "ambiguous diagnostic output"
+        );
+        self.recheck_retained(source, Verification::Relocated(ledger))
+    }
+
     fn recheck_retained(&self, archive: &Archive, mode: Verification<'_>) -> Result<()> {
         let bytes = archive.receipt.read()?;
         ensure!(
@@ -441,7 +458,11 @@ impl ReplayPlan {
         );
 
         let out = self.output_dir();
-        r.check_pairs(&out)?;
+        if let Verification::Relocated(actual) = &mode {
+            r.check_at(&out, actual)?;
+        } else {
+            r.check_pairs(&out)?;
+        }
         if let Verification::Contents(guard) = mode {
             for member in &r.outcome.members {
                 let path = out.join(format!("epoch-{}.jet", member.epoch));
@@ -505,10 +526,14 @@ impl ReplayPlan {
 
 impl Receipt {
     fn check_pairs(&self, out: &Path) -> Result<()> {
+        self.check_at(out, out)
+    }
+
+    fn check_at(&self, recorded: &Path, out: &Path) -> Result<()> {
         files::ensure_private(out, false)?;
         let dest = fs::metadata(out)?;
         ensure!(
-            self.destination.path_base64 == b64(out)
+            self.destination.path_base64 == b64(recorded)
                 && self.destination.device == dest.dev()
                 && self.destination.inode == dest.ino(),
             "destination rebound"
@@ -517,8 +542,9 @@ impl Receipt {
             let path = out.join(format!("epoch-{}.jet", m.epoch));
             let checksum = out.join(format!("epoch-{}.jet.sha256", m.epoch));
             ensure!(
-                m.archive_path_base64 == b64(&path)
-                    && m.checksum_path_base64 == b64(&checksum)
+                m.archive_path_base64 == b64(&recorded.join(format!("epoch-{}.jet", m.epoch)))
+                    && m.checksum_path_base64
+                        == b64(&recorded.join(format!("epoch-{}.jet.sha256", m.epoch)))
                     && m.manifest_path_base64.is_none()
                     && m.initial_archive.is_none()
                     && m.initial_manifest.is_none()

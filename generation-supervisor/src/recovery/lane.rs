@@ -17,6 +17,25 @@ const RESETTING: &str = "resetting goal";
 const WAITING_ON_DIAGNOSTIC: &str = "waiting on diagnostic";
 const WAITING_FOR_EVIDENCE: &str = "waiting for new evidence";
 pub(crate) const ACTIVITY_WIDTH: usize = 64;
+pub(crate) fn turn_active(c: &Connection, id: &str) -> Result<bool> {
+    let generation = get::<i64>(c, "generation")?.context("missing controller generation")?;
+    Ok(get::<Session>(c, &key(id))?.is_some_and(|s| s.generation == Some(generation)))
+}
+
+#[cfg(test)]
+pub(crate) fn live_turn_fixture(c: &Connection, id: &str, generation: i64) -> Result<()> {
+    put(
+        c,
+        &key(id),
+        &Session {
+            generation: Some(generation),
+            ..Session::default()
+        },
+    )?;
+    ensure!(turn_active(c, id)?);
+    Ok(())
+}
+
 fn key(id: &str) -> String {
     format!("lane-agent:{id}")
 }
@@ -765,7 +784,10 @@ impl Queue {
                 return Err(error);
             }
         }
-        let mut q=db.conn.prepare("SELECT epoch,id FROM tickets WHERE result IS NULL AND json_extract(request,'$.class')!='transport' ORDER BY rowid")?;
+        let mut q=db.conn.prepare("SELECT epoch,id FROM tickets WHERE result IS NULL AND json_extract(request,'$.class')!='transport'
+            AND NOT EXISTS(SELECT 1 FROM epochs e JOIN settings s ON s.k='diagnostic_candidate:'||e.epoch
+                WHERE e.epoch=tickets.epoch AND json_extract(e.data,'$.phase')='validate_fix')
+            ORDER BY rowid")?;
         let mut open = q
             .query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
