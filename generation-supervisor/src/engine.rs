@@ -3095,7 +3095,7 @@ fn retire(
             let agave = replay::modern_epoch(n) && e.profile != stream::PROFILE && !promoted;
             if agave {
                 let result = if release.exclusive.contains(&n) && cfg.assigned.contains(&n) {
-                    if cfg.assigned.len() == 1 && defer::cache(db, &cfg.limits, &entries, &e)? {
+                    if defer::cache(db, &cfg.limits, &cfg.assigned, &entries, &e)? {
                         continue;
                     }
                     close_agave_cache(db, &s, &entries, &e, drain, release.valid_until)

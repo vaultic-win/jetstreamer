@@ -258,6 +258,33 @@ fn completed(db: &State, row: &r2::Observation) -> Result<(String, Value)> {
     Ok((sha(raw), done))
 }
 
+fn complete_inventory(db: &State, cut: &[r2::Observation], destination: &r2::Destination) -> bool {
+    cut.iter().map(|r| r.pair.epoch).eq(FIRST..=db.config.last)
+        && cut.iter().all(|row| &row.destination == destination)
+}
+
+// An extension keeps earlier epochs assigned. Discount them for scan
+// scheduling only when each pair still matches a retired local landing.
+pub(super) fn retired_before(db: &State, assigned: &BTreeSet<u64>, n: u64) -> Result<bool> {
+    if !db.config.track_tip
+        || db.config.first != FIRST
+        || n <= FIRST
+        || n > db.config.last
+        || !assigned.iter().copied().eq(FIRST..=n)
+    {
+        return Ok(false);
+    }
+    let Some(cut) = get::<Vec<r2::Observation>>(&db.conn, "inventory")? else {
+        return Ok(false);
+    };
+    Ok(cut
+        .first()
+        .is_some_and(|row| complete_inventory(db, &cut, &row.destination))
+        && cut[..(n - FIRST) as usize]
+            .iter()
+            .all(|row| completed(db, row).is_ok()))
+}
+
 fn vacant(db: &State, row: &r2::Observation) -> Result<()> {
     let n = row.pair.epoch;
     let e = db.epoch(n)?;
@@ -322,13 +349,7 @@ fn retired_prefix(
 ) -> Result<(String, String, Value)> {
     let cut = get::<Vec<r2::Observation>>(&db.conn, "inventory")?.context("missing paired cut")?;
     ensure!(
-        n > FIRST
-            && n <= db.config.last
-            && cut
-                .iter()
-                .map(|row| row.pair.epoch)
-                .eq(FIRST..=db.config.last)
-            && cut.iter().all(|row| &row.destination == destination),
+        n > FIRST && n <= db.config.last && complete_inventory(db, &cut, destination),
         "incomplete or foreign inventory"
     );
     let (prefix, remaining) = cut.split_at((n - FIRST) as usize);

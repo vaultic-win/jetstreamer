@@ -235,6 +235,89 @@ fn retire(db: &State) -> Result<(r2::Observation, Value)> {
 }
 
 #[test]
+fn delivery_after_extension_keeps_both_inputs_until_landing_or_pressure() -> Result<()> {
+    let (_tmp, db) = stopped_state()?;
+    let (_, _, cfg, _) = configs()?;
+    let mut limits = cfg.limits.clone();
+    limits.floor = 1;
+    limits.guard_margin = 1;
+    limits.staging = 1;
+    let mut e = db.epoch(NEXT)?;
+    e.profile = replay::AGAVE_V3.into();
+    e.transition(Phase::Planned, "test")?;
+    allocate(&db, &mut e)?;
+    e.archive_bytes = 186_000_000_000;
+    e.phase = Phase::LocalChecks;
+    db.save(&mut e, "test")?;
+    put(
+        &db.conn,
+        &format!("cleanup:{NEXT}:{}", e.attempt),
+        &sha(b"closed"),
+    )?;
+    let retained = || defer::inputs(&db, &limits, &cfg.assigned);
+    let rows = storage::explain(&db.conn, &db.config.node)?;
+    let writing = || defer::cache(&db, &limits, &cfg.assigned, &rows, &e);
+    assert!(retained()?.is_none());
+    assert!(!writing()?);
+    let (previous, _) = retire(&db)?;
+    assert!(retained()?.is_none());
+    let cut = vec![previous, pair(NEXT)?];
+    put(&db.conn, "inventory", &cut)?;
+    let saved = retained()?.expect("one active assignment after retirement");
+    assert_eq!([saved.snapshot, saved.cache], e.artifacts[..2]);
+    assert_eq!(saved.epoch, NEXT);
+    assert!(writing()?);
+    let assert_normal_sweep = || -> Result<()> {
+        assert!(retained()?.is_none());
+        assert!(!writing()?);
+        Ok(())
+    };
+    let mut concurrent = limits.clone();
+    concurrent.max_lanes = 2;
+    assert!(defer::inputs(&db, &concurrent, &cfg.assigned)?.is_none());
+    assert!(!defer::cache(&db, &concurrent, &cfg.assigned, &rows, &e)?);
+    put(&db.conn, "pressure", &true)?;
+    put(
+        &db.conn,
+        "pressure_reason",
+        &(db.generation, storage::StorageHold::Disk),
+    )?;
+    assert_normal_sweep()?;
+    put(&db.conn, "pressure", &false)?;
+    put(&db.conn, "storage_overlap_bytes", &u64::MAX)?;
+    assert_normal_sweep()?;
+    put(&db.conn, "storage_overlap_bytes", &0u64)?;
+    put(&db.conn, "inventory", &[&cut[0]])?;
+    assert_normal_sweep()?;
+    let mut changed = cut.clone();
+    changed[1].destination.account = "2".repeat(32);
+    put(&db.conn, "inventory", &changed)?;
+    assert_normal_sweep()?;
+    changed.clone_from(&cut);
+    changed[0].pair.archive.as_mut().unwrap().version = Some("changed".into());
+    put(&db.conn, "inventory", &changed)?;
+    assert_normal_sweep()?;
+    put(&db.conn, "inventory", &cut)?;
+    assert!(writing()?);
+    fs::create_dir_all(db.dir.join("diagnostics/epoch-1000"))?;
+    assert_normal_sweep()?;
+    fs::remove_dir(db.dir.join("diagnostics/epoch-1000"))?;
+    assert!(writing()?);
+    let mut landed = e.clone();
+    landed.landed = Some(now());
+    db.save(&mut landed, "test")?;
+    assert!(retained()?.is_none());
+    assert!(!defer::cache(&db, &limits, &cfg.assigned, &rows, &landed)?);
+    let mut pending = e.clone();
+    pending.version = landed.version;
+    db.save(&mut pending, "test")?;
+    assert!(retained()?.is_some());
+    db.conn.execute("UPDATE landings SET proof='{}'", [])?;
+    assert_normal_sweep()?;
+    Ok(())
+}
+
+#[test]
 fn predecessor_needs_compaction_bound_to_actual_pair_and_retirement() -> Result<()> {
     let (_t, db) = stopped_state()?;
     let (obs, body) = retire(&db)?;

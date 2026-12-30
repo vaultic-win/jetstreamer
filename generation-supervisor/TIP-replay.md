@@ -200,6 +200,12 @@ or manifest changes the approved runtime hash. Ordinary lease renewal
 cannot authorize it. Each extension requires a new review. The transition
 keeps the UUID, requires a system scope and stops before E1035.
 
+Earlier epochs remain assigned after the extension. When every earlier
+landing is compact, its files are retired and its pair still matches the
+inventory, the coordinator can defer expensive input scans for the last
+epoch through delivery. It still checks free space and competing owners.
+Disk pressure, landing or an existing removal intent allows normal cleanup.
+
 Choose the review that matches the producer. V1 reuses an executable
 already qualified for the next epoch. The sBPF, Vote and both Proof
 images used on E1000 attempts 4 through 7 accept only E1000. The

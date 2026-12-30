@@ -3,10 +3,11 @@
 //! is room. The ordinary rotation still runs and measures disk pressure.
 use super::*;
 
-// Called for a single assigned epoch with a replay cleanup receipt.
+// Called for an assigned epoch with a replay cleanup receipt.
 pub(super) fn cache(
     db: &State,
     limits: &Limits,
+    assigned: &BTreeSet<u64>,
     rows: &[storage::StorageSummary],
     e: &Epoch,
 ) -> Result<bool> {
@@ -18,7 +19,7 @@ pub(super) fn cache(
             && r.phase == storage::Phase::Writing
             && r.creator == format!("e{}-a{}", e.epoch, e.attempt)
             && matches!(r.consumers.as_slice(), [owner] if owner == &r.creator)
-    }) && room(db, limits, e)?)
+    }) && room(db, limits, assigned, e)?)
 }
 
 // A previous maintenance turn can already have closed the inputs. A new
@@ -28,10 +29,9 @@ pub(crate) fn inputs(
     limits: &Limits,
     assigned: &BTreeSet<u64>,
 ) -> Result<Option<storage::DeferredInputs>> {
-    if assigned.len() != 1 {
+    let Some(&n) = assigned.last() else {
         return Ok(None);
-    }
-    let n = *assigned.first().unwrap();
+    };
     if !replay::modern_epoch(n) {
         return Ok(None);
     }
@@ -39,7 +39,7 @@ pub(crate) fn inputs(
     let [snapshot, cache, _] = e.artifacts.as_slice() else {
         return Ok(None);
     };
-    if !room(db, limits, &e)?
+    if !room(db, limits, assigned, &e)?
         || get::<String>(&db.conn, &format!("diagnostic_adopted:{n}"))?.is_some()
     {
         return Ok(None);
@@ -56,8 +56,9 @@ pub(crate) fn inputs(
     }))
 }
 
-fn room(db: &State, limits: &Limits, e: &Epoch) -> Result<bool> {
-    if e.held
+fn room(db: &State, limits: &Limits, assigned: &BTreeSet<u64>, e: &Epoch) -> Result<bool> {
+    if assigned.last() != Some(&e.epoch)
+        || e.held
         || e.imported
         || e.profile != replay::AGAVE_V3
         || e.private_tail.is_some()
@@ -100,7 +101,11 @@ fn room(db: &State, limits: &Limits, e: &Epoch) -> Result<bool> {
         .saturating_add(overlap)
         .saturating_add(stream::reserve(db)?.disk)
         .saturating_add(limits.staging.max(request.min_disk_bytes));
-    Ok(fs2::available_space(&db.config.root)? >= needed)
+    Ok(fs2::available_space(&db.config.root)? >= needed
+        && (assigned.len() == 1
+            || (limits.max_lanes == 1
+                && limits.system_scope.is_some()
+                && backfill::retired_before(db, assigned, e.epoch)?)))
 }
 
 #[cfg(test)]
@@ -127,7 +132,8 @@ mod tests {
             staging: 1,
             ..Limits::default()
         };
-        let prepare = |e: &Epoch| cache(&db, &limits, &rows, e);
+        let assigned = BTreeSet::from([n]);
+        let prepare = |e: &Epoch| cache(&db, &limits, &assigned, &rows, e);
         e.phase = Phase::LocalChecks;
         assert!(!prepare(&e)?);
         e.archive_bytes = 186_000_000_000;
@@ -176,7 +182,6 @@ mod tests {
         e.phase = Phase::LocalChecks;
         e.operation = None;
         db.save(&mut e, "test")?;
-        let assigned = BTreeSet::from([n]);
         assert!(inputs(&db, &limits, &assigned)?.is_none());
         put(
             &db.conn,
@@ -197,7 +202,7 @@ mod tests {
         e.landed = None;
         let idx = rows.iter().position(|r| r.id == e.artifacts[1]).unwrap();
         rows[idx].consumers.push("another-worker".into());
-        assert!(!cache(&db, &limits, &rows, &e)?);
+        assert!(!cache(&db, &limits, &assigned, &rows, &e)?);
         rows[idx].consumers.pop();
         for phase in [
             storage::Phase::Retained,
@@ -205,7 +210,7 @@ mod tests {
             storage::Phase::Removed,
         ] {
             rows[idx].phase = phase;
-            assert!(!cache(&db, &limits, &rows, &e)?);
+            assert!(!cache(&db, &limits, &assigned, &rows, &e)?);
         }
         Ok(())
     }
