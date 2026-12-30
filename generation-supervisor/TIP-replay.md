@@ -279,8 +279,11 @@ generation-supervisor --state "$STATE" approve-backfill-extension \
 ```
 
 If interrupted after the database commit, keep the controller stopped.
-Use the identical review and command with `--finish-binding` to reconcile
-only that pending decision. Never clear a pending fence manually. Before
+While the binding is pending, the controller refuses ordinary writer
+startup and new scratch handoffs. Read-only status remains available.
+Use the original review path and digest with
+`--finish-binding` to reconcile that decision on either side of the rename.
+Never clear a pending fence manually. Before
 any separate resume, restart the same approved follower paused, check its
 sole ownership and bound release, and require a newer authenticated status
 inventory. The extension does not allocate a replay or grant live capture.

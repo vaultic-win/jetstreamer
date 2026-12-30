@@ -506,6 +506,44 @@ fn review_is_exact_short_lived_and_needs_the_same_stopped_cut() -> Result<()> {
 }
 
 #[test]
+fn committed_extension_blocks_startup_before_it_changes_the_recovery_cut() -> Result<()> {
+    let (tmp, db) = stopped_state()?;
+    let (_, _, cfg, _) = configs()?;
+    let doc = review(&db, &cfg)?;
+    let pin = save(tmp.path(), "review", &doc)?;
+    let dir = db.dir.clone();
+    let campaign = db.config.clone();
+    drop(db);
+    let db = State::open(&dir, None, true)?;
+    db.transaction(|_| record_approval(&db, &pin, &doc))?;
+    let settings = |db: &State| -> Result<Vec<(String, String)>> {
+        let mut stmt = db.conn.prepare("SELECT k,v FROM settings ORDER BY k")?;
+        Ok(stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    let before = settings(&db)?;
+    let generation = db.generation;
+    drop(db);
+
+    // A service restart, a one-shot writer and initialization can all race
+    // recovery after the database commit and before the binding is durable.
+    assert!(open_follow_state(&dir, None, None).is_err());
+    assert!(State::open(&dir, None, true).is_err());
+    assert!(State::open(&dir, Some(campaign), true).is_err());
+    assert!(
+        State::open_checked(&dir, None, true, |_| {
+            panic!("startup callback ran with a pending review")
+        })
+        .is_err()
+    );
+    let reader = State::open(&dir, None, false)?;
+    assert_eq!(reader.generation, generation);
+    assert_eq!(settings(&reader)?, before);
+    Ok(())
+}
+
+#[test]
 fn interrupted_approval_fences_both_bindings_and_cannot_repeat() -> Result<()> {
     let (tmp, db) = stopped_state()?;
     let (_, _, cfg, _) = configs()?;
@@ -528,20 +566,24 @@ fn interrupted_approval_fences_both_bindings_and_cannot_repeat() -> Result<()> {
             .is_err()
     );
     drop(db);
-    let db = State::open(&dir, None, true)?;
+    let reopen = || State::open_binding(&dir, Some(&pin), |db| committed(db, &pin, &doc, &cfg));
     let binding = |config: &r2::Bound| -> Result<()> {
-        let path = db.dir.join("execution-binding.json");
-        let data = json!({"campaign":db.config.id,"config":config});
-        let temp = save(&db.dir, &Uuid::new_v4().to_string(), &data)?;
+        let path = dir.join("execution-binding.json");
+        let data = json!({"campaign":doc.extension.campaign,"config":config});
+        let temp = save(&dir, &Uuid::new_v4().to_string(), &data)?;
         fs::rename(temp.path, path)?;
         Ok(())
     };
-    assert!(committed(&db, &pin, &doc, &cfg).is_err());
+    assert!(reopen().is_err());
     binding(&doc.extension.original)?;
-    committed(&db, &pin, &doc, &cfg)?;
+    let before = reopen()?;
+    assert_eq!(before.generation, doc.extension.generation + 2);
+    drop(before);
     binding(&pin)?;
-    assert!(committed(&db, &pin, &doc, &cfg).is_err());
+    assert!(reopen().is_err());
     binding(&doc.extension.replacement)?;
+    let db = reopen()?;
+    assert_eq!(db.generation, doc.extension.generation + 3);
     committed(&db, &pin, &doc, &cfg)?;
     assert!(db.paused()?);
     assert_eq!(db.epoch(NEXT)?.attempt, 0);
@@ -724,7 +766,7 @@ fn pending_extensions_recheck_the_explicit_destination_before_binding() -> Resul
             db.transaction(|_| record_approval(&db, &request, &doc))?;
             let dir = db.dir.clone();
             drop(db);
-            let db = State::open(&dir, None, true)?;
+            let db = State::open_binding(&dir, Some(&request), |_| Ok(()))?;
             let error = committed(&db, &request, &doc, &cfg).unwrap_err();
             let reason = if digest.is_some() {
                 "E1000-only"

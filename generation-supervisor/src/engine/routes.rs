@@ -650,7 +650,7 @@ fn renewal_only_retunes_future_lane_counts_and_smt_placement() {
     assert!(!same_running_policy(cfg, next));
 }
 
-pub(super) const RESTORE_PENDING: &str = "restore-binding-pending";
+pub(super) use crate::state::RESTORE_PENDING;
 
 // The database records the exact intended change first. Between commit and
 // directory fsync neither pin can start a writer runtime. Complete only that

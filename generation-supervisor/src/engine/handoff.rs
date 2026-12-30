@@ -123,6 +123,12 @@ pub fn accept_handoff(db: &State, file: &Path, digest: &str) -> Result<Value> {
         ensure!(prior == digest, "conflicting scratch ticket");
         return Ok(json!({"received":n,"sha256":digest}));
     }
+    // Even an unqueued ticket reserves its epoch. Keep the stopped set
+    // intact until the interrupted binding has been published.
+    ensure!(
+        get::<Value>(&db.conn, routes::RESTORE_PENDING)?.is_none(),
+        "finish the pending binding before accepting a scratch ticket"
+    );
     ensure!(
         !status_pending(&db.conn, n)?,
         "status reconciliation pending"
@@ -316,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_status_blocks_a_new_handoff_but_not_a_received_duplicate() -> Result<()> {
+    fn pending_binding_or_status_blocks_a_new_handoff_but_not_a_received_duplicate() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let db = State::open(
             &temp.path().join("state"),
@@ -339,6 +345,24 @@ mod tests {
         let path = temp.path().join("ticket");
         publish(&path, &bytes)?;
         let hash = sha(&bytes);
+        // The CLI can already have a read-only handle when the binding
+        // command commits and crashes before renaming the release file.
+        let reader = State::open(&db.dir, None, false)?;
+        let review = r2::Bound {
+            path: temp.path().join("review"),
+            sha256: sha("review"),
+        };
+        publish(&review.path, b"review")?;
+        put(&db.conn, routes::RESTORE_PENDING, &review)?;
+        assert_eq!(
+            accept_handoff(&reader, &path, &hash)
+                .unwrap_err()
+                .to_string(),
+            "finish the pending binding before accepting a scratch ticket"
+        );
+        assert!(!db.dir.join("incoming").try_exists()?);
+        db.conn
+            .execute("DELETE FROM settings WHERE k=?", [routes::RESTORE_PENDING])?;
         put(&db.conn, "pending_status_202", &true)?;
         assert_eq!(
             accept_handoff(&db, &path, &hash).unwrap_err().to_string(),
@@ -346,7 +370,9 @@ mod tests {
         );
         assert!(!reserved(&db, 202)?);
         put(&db.conn, "received:202", &hash)?;
-        assert_eq!(accept_handoff(&db, &path, &hash)?["received"], 202);
+        put(&db.conn, routes::RESTORE_PENDING, &review)?;
+        assert_eq!(accept_handoff(&reader, &path, &hash)?["received"], 202);
+        assert!(!db.dir.join("incoming").try_exists()?);
         Ok(())
     }
 

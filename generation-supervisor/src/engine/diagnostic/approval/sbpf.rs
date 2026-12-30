@@ -866,7 +866,7 @@ pub fn approve_sbpf_restore(path: &Path, pin: &r2::Bound, finish_only: bool) -> 
         Ok((e, release(db, &cfg)?))
     };
     let mut destination_locks = Vec::new();
-    let db = State::open_checked(path, None, true, |db| {
+    let db = State::open_binding(path, finish_only.then_some(pin), |db| {
         if finish_only {
             committed(db, pin, &doc, &cfg)?;
         } else {

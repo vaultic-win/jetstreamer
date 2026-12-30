@@ -391,7 +391,7 @@ pub fn approve_interruption(path: &Path, pin: &r2::Bound, finish_only: bool) -> 
         doc.check(&o, now())?;
         Ok(e)
     };
-    let db = State::open_checked(path, None, true, |db| {
+    let db = State::open_binding(path, finish_only.then_some(pin), |db| {
         if finish_only {
             confirmed(db, Some(pin), &doc, &cfg)?;
         } else {

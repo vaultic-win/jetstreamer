@@ -617,7 +617,7 @@ pub fn approve_backfill_extension(path: &Path, pin: &r2::Bound, finish_only: boo
     FileExt::try_lock_exclusive(&directory).context("another bind in progress")?;
     let cfg: Config = serde_json::from_slice(&x.replacement.read()?)?;
     let mut locks = Vec::new();
-    let db = State::open_checked(path, None, true, |db| {
+    let db = State::open_binding(path, finish_only.then_some(pin), |db| {
         if finish_only {
             committed(db, pin, &doc, &cfg)?;
         } else {

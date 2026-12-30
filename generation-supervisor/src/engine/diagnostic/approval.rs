@@ -186,7 +186,7 @@ pub fn approve_restore(path: &Path, pin: &r2::Bound, finish_only: bool) -> Resul
     // A pending export must be recovered by its very next writer. Refuse
     // before taking a generation even on an otherwise valid document.
     let mut destination_locks = Vec::new();
-    let db = State::open_checked(path, None, true, |db| {
+    let db = State::open_binding(path, finish_only.then_some(pin), |db| {
         quiet(db)?;
         let pending = get::<r2::Bound>(&db.conn, routes::RESTORE_PENDING)?;
         ensure!(

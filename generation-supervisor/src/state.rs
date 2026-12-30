@@ -21,6 +21,8 @@ pub use crate::engine::{
 mod intake;
 pub use intake::Intake;
 
+pub(crate) const RESTORE_PENDING: &str = "restore-binding-pending";
+
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -525,6 +527,26 @@ impl State {
         writer: bool,
         check: impl FnOnce(&Self) -> Result<()>,
     ) -> Result<Self> {
+        Self::open_inner(path, init, writer, None, check)
+    }
+
+    // Only a binding command can present the interrupted review. The caller
+    // must also verify its committed evidence and take the destination locks.
+    pub(crate) fn open_binding(
+        path: &Path,
+        finish: Option<&crate::r2::Bound>,
+        check: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<Self> {
+        Self::open_inner(path, None, true, finish, check)
+    }
+
+    fn open_inner(
+        path: &Path,
+        init: Option<Campaign>,
+        writer: bool,
+        finish: Option<&crate::r2::Bound>,
+        check: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<Self> {
         if init.is_some() {
             ensure!(writer, "writer required");
             private(path)?
@@ -575,11 +597,38 @@ impl State {
             "database from newer supervisor"
         );
         if writer {
+            // A restart after the approval commits can overwrite execute mode
+            // and the inventory needed to finish a binding. Check under the
+            // writer lock, before initialization or any startup callback.
+            let pending = if user_version != 0 || conn.table_exists(None, c"settings")? {
+                get::<crate::r2::Bound>(&conn, RESTORE_PENDING)?
+            } else {
+                None
+            };
+            ensure!(
+                pending.as_ref() == finish,
+                "binding recovery requires the exact pending review and --finish-binding"
+            );
+            if let Some(pin) = pending {
+                pin.read()?;
+                // This decision was committed by an enrolled writer. Never
+                // initialize or migrate the campaign to finish it.
+                let mode: String =
+                    conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+                ensure!(
+                    user_version == 1 && mode == "wal",
+                    "expected an enrolled WAL database"
+                );
+            } else {
+                conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+            }
             conn.execute_batch(
-                "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;PRAGMA secure_delete=ON;",
+                "PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;PRAGMA secure_delete=ON;",
             )?;
-            conn.execute_batch(SCHEMA)?;
-            crate::storage::init(&conn)?;
+            if finish.is_none() {
+                conn.execute_batch(SCHEMA)?;
+                crate::storage::init(&conn)?;
+            }
         }
         let config = if let Some(prior) = get::<Campaign>(&conn, "campaign")? {
             if let Some(want) = init {
@@ -618,12 +667,17 @@ impl State {
             if let Some(prior) = get::<String>(&conn, "enrolled_host")? {
                 ensure!(prior == host, "state belongs to another host")
             } else {
+                ensure!(finish.is_none(), "missing binding recovery host");
                 put(&conn, "enrolled_host", &host)?;
             }
             ensure!(config.root.is_dir(), "artifact root is unavailable");
             private(&config.root)?;
         }
         let generation = get::<i64>(&conn, "generation")?.unwrap_or(0);
+        ensure!(
+            finish.is_none() || generation > 0,
+            "missing binding recovery generation"
+        );
         let mut db = Self {
             dir: path.to_path_buf(),
             conn,
@@ -738,6 +792,106 @@ impl State {
 #[cfg(test)]
 mod writer_tests {
     use super::*;
+
+    #[test]
+    fn only_the_original_pending_document_can_reach_binding_recovery() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state");
+        let cfg = Campaign::new("test".into(), 1, 1, dir.path().join("artifacts"))?;
+        let db = State::open(&path, Some(cfg), true)?;
+        let generation = db.generation;
+        let review = crate::r2::Bound {
+            path: dir.path().join("review"),
+            sha256: sha("original"),
+        };
+        let mut copy = review.clone();
+        copy.path = dir.path().join("copy");
+        for file in [&review, &copy] {
+            publish(&file.path, b"original")?;
+        }
+        drop(db);
+        let reject = |pin| {
+            assert!(State::open_binding(&path, pin, |_| panic!("unexpected callback")).is_err());
+        };
+        reject(Some(&review));
+        let db = State::open(&path, None, true)?;
+        put(&db.conn, RESTORE_PENDING, &review)?;
+        drop(db);
+        reject(None);
+        reject(Some(&copy));
+        let mut changed = review.clone();
+        changed.sha256 = sha("altered");
+        reject(Some(&changed));
+        fs::remove_file(&review.path)?;
+        reject(Some(&review));
+        publish(&review.path, b"altered")?;
+        reject(Some(&review));
+        fs::rename(&copy.path, &review.path)?;
+        assert!(
+            State::open_binding(&path, Some(&review), |_| {
+                anyhow::bail!("committed evidence no longer matches")
+            })
+            .is_err()
+        );
+        let db = State::open_binding(&path, Some(&review), |db| {
+            assert_eq!(db.generation, generation + 1);
+            Ok(())
+        })?;
+        assert_eq!(db.generation, generation + 2);
+        assert!(State::open_binding(&path, Some(&review), |_| Ok(())).is_err());
+        db.conn
+            .execute("DELETE FROM settings WHERE k=?", [RESTORE_PENDING])?;
+        drop(db);
+        reject(Some(&review));
+        assert_eq!(State::open(&path, None, true)?.generation, generation + 3);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_requires_prior_enrollment_and_skips_schema_changes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state");
+        let cfg = Campaign::new("test".into(), 1, 1, dir.path().join("artifacts"))?;
+        let db = State::open(&path, Some(cfg), true)?;
+        let review = crate::r2::Bound {
+            path: dir.path().join("review"),
+            sha256: sha("original"),
+        };
+        publish(&review.path, b"original")?;
+        put(&db.conn, RESTORE_PENDING, &review)?;
+        let generation = db.generation;
+        db.conn.execute_batch(
+            "DROP INDEX storage_node_index; DELETE FROM settings WHERE k='enrolled_host'",
+        )?;
+        drop(db);
+        assert!(State::open_binding(&path, Some(&review), |_| Ok(())).is_err());
+        let db = State::open(&path, None, false)?;
+        assert_eq!(generation, db.generation);
+        assert!(get::<String>(&db.conn, "enrolled_host")?.is_none());
+        assert!(!db.conn.query_row::<bool, _, _>(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='storage_node_index')",
+            [],
+            |r| r.get(0)
+        )?);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_pending_binding_is_never_an_empty_slot() -> Result<()> {
+        for bad in ["null", "{}", "true", ""] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("state");
+            let cfg = Campaign::new("test".into(), 1, 1, dir.path().join("artifacts"))?;
+            let db = State::open(&path, Some(cfg), true)?;
+            let generation = db.generation;
+            db.conn
+                .execute("INSERT INTO settings VALUES(?,?)", [RESTORE_PENDING, bad])?;
+            drop(db);
+            assert!(State::open(&path, None, true).is_err(), "{bad:?}");
+            assert_eq!(State::open(&path, None, false)?.generation, generation);
+        }
+        Ok(())
+    }
 
     #[test]
     fn restart_waits_for_the_last_writer_but_not_an_inherited_descriptor() -> Result<()> {
