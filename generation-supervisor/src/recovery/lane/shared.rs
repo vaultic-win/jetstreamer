@@ -1,7 +1,7 @@
 //! Only the controller sees the ballots. A lane cannot recruit other agents,
 //! inherit a retry grant, or delay another lane waiting for its own review.
 use super::*;
-use consensus::{Agreement, Vote};
+use consensus::{Agreement, Family, Vote};
 use uuid::Uuid;
 pub(super) mod panel;
 pub(super) mod retained;
@@ -71,6 +71,18 @@ fn family(n: u64, incident: &V, replay: &V) -> Option<String> {
     .ok()?))
 }
 
+fn evidence_key(db: &State, n: u64, id: &str, incident: &V, replay: &V) -> Option<Family> {
+    if replay["state"] != "completed" {
+        return family(n, incident, replay).map(Family::Signed);
+    }
+    if !goal::source_allowed(incident) || crate::replay::runtime(n).ok()? != "solana-v1.8.11" {
+        return None;
+    }
+    let retired_history =
+        engine::diagnostic::retired_comparison(db, n, id, incident, replay).ok()?;
+    Some(Family::Individual { retired_history })
+}
+
 fn vote(
     n: u64,
     id: &str,
@@ -78,7 +90,7 @@ fn vote(
     thread: Uuid,
     context: &str,
     incident: &V,
-    replay: &V,
+    basis: Option<Family>,
 ) -> Option<Vote> {
     Some(Vote {
         epoch: n,
@@ -88,7 +100,7 @@ fn vote(
         failure: incident["failure_sha256"].as_str()?.into(),
         worker: incident["worker_sha256"].as_str()?.into(),
         candidate: review.shared_key(n)?,
-        family: family(n, incident, replay)?,
+        family: basis?,
     })
 }
 
@@ -113,7 +125,13 @@ pub(super) fn cast(
         answer.thread,
         context,
         &request["incident"],
-        &request["diagnostic_replay"],
+        evidence_key(
+            db,
+            n,
+            id,
+            &request["incident"],
+            &request["diagnostic_replay"],
+        ),
     ) else {
         return Ok(None);
     };
@@ -184,7 +202,15 @@ fn verify_vote(db: &State, n: u64, id: &str, s: &Session, resuming: bool) -> Res
     } else {
         review
     };
-    let Some(v) = vote(n, id, candidate, ballot.thread, context, &incident, &replay) else {
+    let Some(v) = vote(
+        n,
+        id,
+        candidate,
+        ballot.thread,
+        context,
+        &incident,
+        evidence_key(db, n, id, &incident, &replay),
+    ) else {
         return Ok(None);
     };
     let raw = serde_json::to_string(&fields(&v))?;
@@ -408,6 +434,7 @@ pub(crate) fn offer(
     for v in &votes {
         let n = v.epoch;
         if policy.allows(n, now())
+            && (matches!(v.family, Family::Signed(_)) || policy.allow_retired_comparisons)
             && v.worker == policy.base_worker_sha256
             && !cfg.replay.worker_repairs.contains_key(&n)
         {

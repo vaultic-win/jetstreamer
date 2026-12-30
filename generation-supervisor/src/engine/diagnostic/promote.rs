@@ -177,7 +177,7 @@ pub(super) fn queue(c: &Connection, e: &mut Epoch, run: &Run) -> Result<()> {
 
 // A missing setting does not undo an append-only journal. It must never
 // turn a damaged transfer into an ordinary archive or disposable workspace.
-fn queued(c: &Connection, n: u64) -> Result<bool> {
+pub(super) fn queued(c: &Connection, n: u64) -> Result<bool> {
     if get::<String>(c, &format!("{QUEUE}:{n}"))?.is_some() {
         return Ok(true);
     }

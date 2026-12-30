@@ -208,7 +208,18 @@ fn only_a_current_tested_peer_in_the_agreement_can_delay_a_planned_review() -> R
         let review = Review::new(Focus::Worker18, &reply).unwrap();
         let id = replay["ticket"].as_str().unwrap();
         let context = merge_context(id, &incident, Some(&replay))?;
-        votes.push(vote(n, id, &review, reply.thread, &context, &incident, &replay).unwrap());
+        votes.push(
+            vote(
+                n,
+                id,
+                &review,
+                reply.thread,
+                &context,
+                &incident,
+                family(n, &incident, &replay).map(Family::Signed),
+            )
+            .unwrap(),
+        );
         reviews.insert(n, review);
     }
     let group = consensus::agree(&votes, 280).unwrap();
@@ -282,7 +293,16 @@ fn four_nonconsecutive_peers_share_only_within_the_approved_list() -> Result<()>
 }
 
 fn four_peers(only_epochs: Option<Vec<u64>>) -> Result<()> {
-    use crate::engine::diagnostic::cleanup::worker_tests::add_signed_case;
+    release_scenario(only_epochs, false)
+}
+
+#[test]
+fn retired_comparisons_cannot_share_a_build_even_with_identical_edits() -> Result<()> {
+    release_scenario(Some(vec![274, 280, 290, 295]), true)
+}
+
+fn release_scenario(only_epochs: Option<Vec<u64>>, individual: bool) -> Result<()> {
+    use crate::engine::diagnostic::cleanup::worker_tests::{add_completed_case, add_signed_case};
     let dir = tempfile::tempdir()?;
     let db = State::open(
         &dir.path().join("campaign"),
@@ -293,15 +313,22 @@ fn four_peers(only_epochs: Option<Vec<u64>>) -> Result<()> {
     let mut roots = vec![];
     let mut peers = vec![];
     for n in [274, 280, 290, 295] {
-        let (tmp, id) = add_signed_case(&db, n)?;
+        let (tmp, id) = if individual {
+            add_completed_case(&db, n)?
+        } else {
+            add_signed_case(&db, n)?
+        };
         roots.push(tmp);
-        position(c, &diagnostic(&db, n, &id)?.unwrap())?;
+        if !individual {
+            position(c, &diagnostic(&db, n, &id)?.unwrap())?;
+        }
         cast_checked(&db, n, &id, false)?;
         peers.push((n, id));
     }
     let policy = engine::WorkerPolicy {
         first: 274,
         only_epochs,
+        allow_retired_comparisons: individual,
         last: 295,
         base_revision: "1".repeat(40),
         valid_until: now() + 3600,
@@ -347,11 +374,37 @@ fn four_peers(only_epochs: Option<Vec<u64>>) -> Result<()> {
         "lane_agent_finished",
         &json!({"status":"merged, awaiting release"}),
     )?;
-    assert!(offer(&db, &cfg, &policy)?.is_none());
-    for (n, id) in &peers[1..] {
-        let mut receiver: Session = get(c, &key(id))?.unwrap();
-        assert!(reuse(&db, &cfg, &peers, *n, id, &mut receiver)?);
-        assert_eq!(receiver.review.unwrap().state["shared_from"], 274);
+    if individual {
+        let (votes, _) = ballots(&db, &cfg, &peers)?;
+        assert_eq!(votes.len(), 4);
+        assert_eq!(
+            votes
+                .iter()
+                .map(|v| &v.family)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            4
+        );
+        for v in &votes {
+            assert!(matches!(v.family, Family::Individual { .. }));
+            assert_eq!(v.candidate, votes[0].candidate);
+            assert!(consensus::agree(&votes, v.epoch).is_none());
+            assert!(repair::pending_retry(c, v.epoch)?.is_none());
+        }
+        for (n, id) in &peers[1..] {
+            let mut receiver: Session = get(c, &key(id))?.unwrap();
+            assert!(!reuse(&db, &cfg, &peers, *n, id, &mut receiver)?);
+        }
+        let mut disabled = policy.clone();
+        disabled.allow_retired_comparisons = false;
+        assert!(offer(&db, &cfg, &disabled)?.is_none());
+    } else {
+        assert!(offer(&db, &cfg, &policy)?.is_none());
+        for (n, id) in &peers[1..] {
+            let mut receiver: Session = get(c, &key(id))?.unwrap();
+            assert!(reuse(&db, &cfg, &peers, *n, id, &mut receiver)?);
+            assert_eq!(receiver.review.unwrap().state["shared_from"], 274);
+        }
     }
     let proposal = offer(&db, &cfg, &policy)?.context("missing release proposal")?;
     assert_eq!(proposal.source, 274);
@@ -361,15 +414,23 @@ fn four_peers(only_epochs: Option<Vec<u64>>) -> Result<()> {
     );
     assert!(retained::parents(&db, &cfg, &policy)?.is_empty());
     assert_eq!(proposal.image.sha256, sha("worker repaired"));
-    assert!(proposal.agreement.is_some());
+    assert_eq!(proposal.agreement.is_some(), !individual);
     assert_eq!(
         proposal.reviews.keys().copied().collect::<Vec<_>>(),
-        [274, 280, 290, 295]
+        if individual {
+            vec![274]
+        } else {
+            vec![274, 280, 290, 295]
+        }
     );
     for (n, id) in &peers {
         assert_eq!(db.epoch(*n)?.phase, Phase::Repair);
         assert!(repair::pending_retry(c, *n)?.is_none());
         let s: Session = get(c, &key(id))?.unwrap();
+        if individual && *n != 274 {
+            assert!(s.review.unwrap().state["shared_from"].is_null());
+            continue;
+        }
         assert_eq!(
             sha(serde_json::to_vec(&s.review.unwrap())?),
             proposal.reviews[n]
@@ -385,6 +446,34 @@ fn four_peers(only_epochs: Option<Vec<u64>>) -> Result<()> {
     }))?;
     let draft = || engine::automatic_candidates(&db, &cfg, &active, &policy, &proposal);
     let (next, release) = draft()?;
+    if individual {
+        assert_eq!(
+            next.replay
+                .worker_repairs
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            [274]
+        );
+        assert_eq!(
+            next.replay.worker_repairs,
+            release.trace_sender.as_ref().unwrap().worker_repairs
+        );
+        let mut fake = offer(&db, &cfg, &policy)?.unwrap();
+        fake.agreement = Some(sha("fabricated"));
+        assert!(engine::automatic_candidates(&db, &cfg, &active, &policy, &fake).is_err());
+        fake.reviews.insert(280, sha("different ticket"));
+        assert!(engine::automatic_candidates(&db, &cfg, &active, &policy, &fake).is_err());
+        let mut disabled = policy.clone();
+        disabled.allow_retired_comparisons = false;
+        let mut other = active.clone();
+        other.worker_policy = Some(disabled.clone());
+        assert!(engine::automatic_candidates(&db, &cfg, &other, &disabled, &proposal).is_err());
+        put(c, "pending_status_274", &json!({"unresolved":true}))?;
+        assert!(draft().is_err());
+        assert!(offer(&db, &cfg, &policy)?.is_none());
+        return Ok(());
+    }
     let mut narrower = policy.clone();
     narrower.only_epochs = Some(vec![274, 290, 295]);
     let mut narrowed = active.clone();

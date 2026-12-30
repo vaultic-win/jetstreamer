@@ -15,6 +15,9 @@ pub struct WorkerPolicy {
         deserialize_with = "selected_epochs"
     )]
     pub only_epochs: Option<Vec<u64>>,
+    // Earlier issuers authorized builds only on a signed failed comparison.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_retired_comparisons: bool,
     pub base_revision: String,
     pub base_worker_sha256: String,
     pub valid_until: i64,

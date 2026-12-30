@@ -7,6 +7,15 @@ use uuid::Uuid;
 // One vote per lane, up to the maximum initial Campaign::new range.
 const MAX_VOTES: usize = 1_000;
 
+// Preserve the signed family's original wire form. A retired comparison
+// identifies one ticket only and cannot supply a family for consensus.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Family {
+    Signed(String),
+    Individual { retired_history: String },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Vote {
@@ -17,7 +26,7 @@ pub(super) struct Vote {
     pub(super) failure: String,
     pub(super) worker: String,
     pub(super) candidate: String,
-    pub(super) family: String,
+    pub(super) family: Family,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,11 +48,10 @@ pub(super) fn agree(votes: &[Vote], n: u64) -> Option<Agreement> {
     }
     let mut local = votes.iter().filter(|v| v.epoch == n);
     let anchor = local.next()?;
-    if local.next().is_some()
-        || !pin(&anchor.worker)
-        || !pin(&anchor.family)
-        || !pin(&anchor.candidate)
-    {
+    let Family::Signed(family) = &anchor.family else {
+        return None;
+    };
+    if local.next().is_some() || !pin(&anchor.worker) || !pin(family) || !pin(&anchor.candidate) {
         return None;
     }
     let mut threads = BTreeSet::new();
@@ -101,7 +109,7 @@ mod tests {
             failure: sha(format!("failure-{epoch}")),
             worker: sha("base worker"),
             candidate: sha("revision, focus, source, candidate"),
-            family: sha("runtime and failure signature"),
+            family: Family::Signed(sha("runtime and failure signature")),
         }
     }
 
@@ -150,7 +158,7 @@ mod tests {
         assert_eq!(agree(&votes, 273).unwrap(), trio);
         assert!(agree(&votes, 295).is_none());
         votes[3].worker = votes[0].worker.clone();
-        votes[3].family = sha("other failure signature");
+        votes[3].family = Family::Signed(sha("other failure signature"));
         assert_eq!(agree(&votes, 273).unwrap(), trio);
         assert!(agree(&votes, 295).is_none());
         votes[3].candidate = votes[0].candidate.clone();
@@ -177,7 +185,7 @@ mod tests {
             duplicate = vote(290);
         }
         duplicate.epoch = a.epoch;
-        duplicate.family = sha("other family");
+        duplicate.family = Family::Signed(sha("other family"));
         assert!(agree(&[a, b, duplicate], 273).is_none());
     }
 
@@ -203,7 +211,7 @@ mod tests {
                     .for_each(|v| v.candidate = sha("new edit")),
                 _ => changed
                     .iter_mut()
-                    .for_each(|v| v.family = sha("new family")),
+                    .for_each(|v| v.family = Family::Signed(sha("new family"))),
             }
             assert_ne!(agree(&changed, 273).unwrap().digest, original.digest);
         }
@@ -225,7 +233,10 @@ mod tests {
                 for v in &mut votes {
                     let slot = match field {
                         0 => &mut v.worker,
-                        1 => &mut v.family,
+                        1 => match &mut v.family {
+                            Family::Signed(family) => family,
+                            _ => unreachable!(),
+                        },
                         2 => &mut v.candidate,
                         3 => &mut v.ticket,
                         4 => &mut v.context,

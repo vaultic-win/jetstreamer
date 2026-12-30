@@ -299,6 +299,48 @@ pub(crate) fn check_worker_drain(
     Ok(())
 }
 
+// A completed diagnostic may have been retired before promotion existed.
+// Authenticate its entire chain and the absence of the disposable workspace.
+// This identifies a comparison for a new repair, not a deliverable archive.
+pub(crate) fn retired_comparison(
+    db: &State,
+    n: u64,
+    ticket: &str,
+    incident: &Value,
+    view: &Value,
+) -> Result<String> {
+    let e = db.epoch(n)?;
+    let run = load(&db.conn, &e)?.context("missing diagnostic")?;
+    let order = effect(db, run.operation)?;
+    ensure!(
+        eligible(&e)
+            && e.owner.is_none()
+            && e.operation.is_none()
+            && !promote::queued(&db.conn, n)?
+            && run.ticket == ticket
+            && view["state"] == "completed"
+            && view["exit"] == 0
+            && view["production"] == false
+            && order.plan.worker.sha256 == incident["worker_sha256"]
+            && matches!(
+                order.action,
+                Action::DiagnosticReplay {
+                    stop_after_restore: false,
+                    ..
+                }
+            )
+            && cleanup::retired(db, &order, &run)?
+            && cleanup::status_drain_hash(db, &order)? == view["receipt_sha256"],
+        "expected a retired full comparison"
+    );
+    let history = trace_history(db, &e, ticket, incident, view)?;
+    ensure!(
+        history["current"]["restore_only"] == false,
+        "incomplete comparison"
+    );
+    Ok(sha(serde_json::to_vec(&(n, ticket, history))?))
+}
+
 /// Explicit allowlist. No paths, environment, raw errors or producer output.
 pub(crate) fn evidence(db: &State, n: u64, ticket: &str) -> Result<Option<Value>> {
     let e = db.epoch(n)?;

@@ -409,6 +409,7 @@ pub(in crate::recovery) mod tests {
         let policy = crate::engine::WorkerPolicy {
             first: 274,
             only_epochs: None,
+            allow_retired_comparisons: false,
             last: 295,
             base_revision: "1".repeat(40),
             base_worker_sha256: sha("original"),
@@ -443,6 +444,7 @@ pub(in crate::recovery) mod tests {
             policy: crate::engine::WorkerPolicy {
                 first: 274,
                 only_epochs: None,
+                allow_retired_comparisons: false,
                 last: 295,
                 base_revision: a.base.clone(),
                 base_worker_sha256: sha("original"),

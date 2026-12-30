@@ -131,6 +131,12 @@ pub(crate) fn additions(
         "different repair policy"
     );
     p.validate(original, active)?;
+    // Reconstruct the approved members under the same evidence as the
+    // originating build, including the single-ticket comparison rule.
+    ensure!(
+        offer(db, original, p)?.as_ref() == Some(proposal),
+        "repair reviews or eligibility changed"
+    );
     let mut cfg = original.clone();
     let mut grant = active.clone();
     let sender = grant.trace_sender.as_mut().context("missing sender")?;
@@ -226,7 +232,7 @@ pub(in crate::engine) fn advance(db: &State, r: &Runtime, stop: &AtomicBool) -> 
     let (next, _) = validate(db, r, &pin, prior)?;
     db.transaction(|c| {
         ensure!(
-            clear(db, r, policy, stop)? && offer(db, &r.cfg, policy)?.as_ref() == Some(&proposal),
+            clear(db, r, policy, stop)?,
             "repair reviews changed during worker probes"
         );
         let (expected, grant) = additions(db, &r.cfg, &r.release, policy, &proposal)?;
@@ -270,6 +276,7 @@ mod tests {
         let p = WorkerPolicy {
             first: 290,
             only_epochs: None,
+            allow_retired_comparisons: false,
             last: 291,
             base_revision: "1".repeat(40),
             base_worker_sha256: fix.base_worker_sha256.clone(),
@@ -320,6 +327,19 @@ mod tests {
         });
         let dense: WorkerPolicy = serde_json::from_value(wire.clone())?;
         assert_eq!(serde_json::to_value(&dense)?, wire);
+        let mut explicit = wire.clone();
+        explicit["allow_retired_comparisons"] = json!(false);
+        let off: WorkerPolicy = serde_json::from_value(explicit.clone())?;
+        assert_eq!(off.digest()?, dense.digest()?);
+        assert_eq!(serde_json::to_value(&off)?, wire);
+        explicit["allow_retired_comparisons"] = json!(true);
+        let on: WorkerPolicy = serde_json::from_value(explicit.clone())?;
+        assert_ne!(on.digest()?, dense.digest()?);
+        assert_eq!(serde_json::to_value(&on)?, explicit);
+        for bad in [Value::Null, json!(1), json!("true"), json!([])] {
+            explicit["allow_retired_comparisons"] = bad;
+            assert!(serde_json::from_value::<WorkerPolicy>(explicit.clone()).is_err());
+        }
         assert!(dense.validate(&cfg, &owner).is_err());
         wire["only_epochs"] = json!(selected);
         let p: WorkerPolicy = serde_json::from_value(wire.clone())?;

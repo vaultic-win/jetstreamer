@@ -48,7 +48,11 @@ pub(crate) fn retain_build(
         .get(&n)
         .context("missing qualification")?;
     ensure!(
-        sha(serde_json::to_vec(&review)?) == *review_hash
+        (matches!(vote.family, Family::Signed(_))
+            || policy.allow_retired_comparisons
+                && proposal.agreement.is_none()
+                && proposal.reviews.len() == 1)
+            && sha(serde_json::to_vec(&review)?) == *review_hash
             && vote.failure == fix.failure_sha256
             && vote.worker == fix.base_worker_sha256
             && review.state["merge"] == fix.source_revision
@@ -101,6 +105,9 @@ pub(super) fn find(
     let Some(local) = votes.iter().find(|v| v.epoch == n) else {
         return Ok(None);
     };
+    if !matches!(local.family, Family::Signed(_)) {
+        return Ok(None);
+    }
     for (_, proof) in records(db, cfg, policy)? {
         let m = proof.vote.epoch;
         if m == n

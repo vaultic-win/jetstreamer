@@ -140,6 +140,9 @@ fn local(db: &State, cfg: &engine::Config) -> Result<Vec<Member>> {
         let Some(vote) = checked(db, n, &id, &s)? else {
             continue;
         };
+        if !matches!(vote.family, Family::Signed(_)) {
+            continue;
+        }
         let Some(review) = s.review else { continue };
         let Some(replay) = diagnostic(db, n, &id)? else {
             continue;

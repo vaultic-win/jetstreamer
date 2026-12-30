@@ -192,6 +192,81 @@ pub(crate) fn add_signed_case(db: &State, n: u64) -> Result<(tempfile::TempDir, 
     Ok((tmp, id))
 }
 
+// A full diagnostic from before ledger promotion. Its private workspace
+// retired, leaving the original failure and the scoped guardian receipts.
+pub(crate) fn add_completed_case(db: &State, n: u64) -> Result<(tempfile::TempDir, String)> {
+    let (tmp, _, _, _, mut original, mut order, result) = fixture()?;
+    original.generation = db.generation;
+    order.generation = db.generation;
+    let (mut e, id, old, diag, mut r) = add_case(db, n, original, order, result)?;
+    reserve(db, &mut e, &id, old.id, &diag)?;
+    private(&diag.plan.root)?;
+    created(&diag)?;
+    publish(&diag.dir.join("order.json"), &serde_json::to_vec(&diag)?)?;
+    bind(&mut r, &diag)?;
+    r.owner.observed = diag.issued;
+    r.observed = diag.issued + 1;
+    r.safe = true;
+    r.exit = Some(0);
+    r.error = None;
+    r.replay_failure = None;
+    r.result = json!({"diagnostic":true});
+    publish(&diag.dir.join("owner.json"), &serde_json::to_vec(&r.owner)?)?;
+    publish(&diag.dir.join("result.json"), &serde_json::to_vec(&r)?)?;
+    let last = (diag.plan.through() + 1) * planner::SLOTS - 1;
+    e.sample.at = r.observed;
+    e.sample.slot = Some(last);
+    e.sample.execution = Some(ExecutionSample {
+        at: r.observed,
+        current: None,
+        applied: Some(last),
+    });
+    finish(db, &mut e, &diag, Some(&r))?;
+    retire(db, &diag, i64::MAX, || Ok(()))?;
+    Ok((tmp, id))
+}
+
+#[test]
+fn retired_completion_preserves_one_full_scoped_diagnostic_without_promotion() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = State::open(
+        &tmp.path().join("campaign"),
+        Some(Campaign::new(node()?, 274, 295, tmp.path().join("epochs"))?),
+        true,
+    )?;
+    for n in [274, 280, 290, 295] {
+        let (_root, ticket) = add_completed_case(&db, n)?;
+        let e = db.epoch(n)?;
+        let run = load(&db.conn, &e)?.unwrap();
+        let order = effect(&db, run.operation)?;
+        let (state, result, _) = capture::closed(&db, &run, &order)?.unwrap();
+        assert_eq!(state, "completed");
+        assert_eq!(result.exit, Some(0));
+        assert_eq!(Some(status_drain_hash(&db, &order)?), run.receipt);
+        assert!(retired(&db, &order, &run)?);
+        assert!(!promote::queued(&db.conn, n)?);
+        assert_eq!(e.phase, Phase::Repair);
+        let incident = repair::lane_incident(&db, n, &ticket)?.unwrap();
+        let view = evidence(&db, n, &ticket)?.unwrap();
+        let history = trace_history(&db, &e, &ticket, &incident, &view)?;
+        assert_eq!(history["diagnostic_count"], 1);
+        assert_eq!(history["current"]["restore_only"], false);
+        assert_eq!(
+            history["current"]["sampled_applied_slot"],
+            (n + 1) * planner::SLOTS - 1
+        );
+        assert_eq!(history["retry_authorized"], false);
+        let comparison = || retired_comparison(&db, n, &ticket, &incident, &view);
+        assert_eq!(
+            comparison()?,
+            sha(serde_json::to_vec(&(n, &ticket, history))?)
+        );
+        private(&order.plan.root)?;
+        assert!(comparison().is_err());
+    }
+    Ok(())
+}
+
 #[test]
 fn worker_upgrade_requires_retirement_and_spends_once_even_on_lost_dispatch() -> Result<()> {
     let (_tmp, db, mut e, ticket, original, previous, mut result) = campaign()?;

@@ -550,6 +550,10 @@ By default the grant covers every epoch from `first` through `last`. To approve 
 
 Every selected epoch must already be assigned and exclusive, use `solana-v1.8.11` and have no transfer or private tail. Pin the original production worker. Set the expiry to a future Unix timestamp in seconds no later than the ownership expiry. Refresh the config's ownership digest and use the ordinary `check` and `bind` procedure. Wait for `release_bound` before adding worker entries.
 
+By default, automatic builds require a signed failure at a verified position. A full diagnostic can also finish successfully and leave an open production failure after the controller removes the diagnostic workspace. To allow a separate repair for such a ticket, the issuer can add `"allow_retired_comparisons": true` to `worker_policy`. Enabling this option changes the policy digest. Omission preserves existing grants.
+
+The controller checks the original production failure, every diagnostic replacement, the final exit and drain, and the workspace removal record. Restore-only runs and pending promotions are ineligible. Each ticket needs its own proposed change, review, mandatory tests and sample playback. Even identical proposals on these tickets stay independent. They cannot enter a comparison panel or adopt another ticket’s build. A completed diagnostic alone grants no retry or delivery credit.
+
 Set `base_revision` to the repair source `--revision`. The first build requires that exact branch tip. A later build can use a previously enrolled merge at the tip under the same policy if the target file still matches the original. The controller waits for the earlier binding to take effect before using that merge. Overlapping edits require fresh qualification.
 
 Only an unchanged proposal with a current vote can add the [isolated release build](src/recovery/agent/merge_tests/README.md#build-an-ordinary-release-worker) after mandatory tests and sample playback. If this build fails or the policy expires during it, the controller cannot seal that test result. Automatic enrollment requires a changed worker digest and a confirmed merge recorded as the remote tip. A revised edit, an already-present change without a tested receipt or a policy mismatch requires separate qualification.
@@ -575,7 +579,7 @@ Keep the shared worker, all observer pins, ownership scope and policies unchange
 | `failure_sha256` | The same ticket’s repair failure evidence digest |
 | `diagnostic_drain_sha256` | Digest of the latest physically drained diagnostic on that ticket |
 
-Use a controller and monitor that understand these fields. Check the release before binding it. Both release paths verify the original assignment and physical drain. Manual enrollment accepts a completed or failed diagnostic. Automatic enrollment needs the matched failure above. Binding and adoption require a valid `--probe-worker-mainnet-features-v1` response and rejection of all twelve diagnostic probes. Existing operations keep their original plans.
+Use a controller and monitor that understand these fields. Check the release before binding it. Both release paths verify the original assignment and physical drain. Manual enrollment accepts a completed or failed diagnostic. Automatic enrollment follows the evidence rules in the active worker policy. Binding and adoption require a valid `--probe-worker-mainnet-features-v1` response and rejection of all twelve diagnostic probes. Existing operations keep their original plans.
 
 **Expanding after a trial.** Before cleanup, retain the trial’s verified replay order, worker hash, retry receipt and link to the delivered archive. After cleanup, the compact landing proves the archive, marker and boundaries. It omits the producing executable. Check the retained records against the enrolled worker before reusing it. Identify related failures from each ticket’s evidence. Sharing a runtime alone is insufficient.
 

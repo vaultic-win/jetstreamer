@@ -733,7 +733,14 @@ impl Queue {
                         .validate(db)
                         .map_err(std::io::Error::other)?
                         .worker_policy
-                        .filter(|p| p.allows(n, now()) && p.base_revision == cfg.revision)
+                        .filter(|p| {
+                            let view = &prompt["request"]["diagnostic_replay"];
+                            p.allows(n, now())
+                                && p.base_revision == cfg.revision
+                                && (view["state"] == "failed"
+                                    || (view["state"] == "completed"
+                                        && p.allow_retired_comparisons))
+                        })
                         .map(|policy| {
                             let parents = shared::retained::parents(db, runtime, &policy)?;
                             let awaiting = shared::retained::awaiting(db, runtime, &policy)?;
@@ -1431,18 +1438,41 @@ fn finish(
                 && let Some(review) = Review::new(source, answer)
             {
                 s.merge_context = Some(merge_context(id, &request["incident"], replay.as_ref())?);
-                s.vote = shared::cast(
-                    db,
-                    n,
-                    id,
-                    &review,
-                    answer,
-                    s.merge_context.as_deref().unwrap(),
-                    request,
-                )?;
+                let individual = request["diagnostic_replay"]["state"] == "completed";
+                let enabled = if individual
+                    && review.shared_key(n).is_some()
+                    && let Some((cfg, agent)) = runtime
+                {
+                    // Do not run host preflight inside this transaction. Verify
+                    // the active file here, then revalidate before building.
+                    let grant: engine::Release = serde_json::from_slice(&cfg.ownership.read()?)?;
+                    grant.worker_policy.is_some_and(|policy| {
+                        policy.allow_retired_comparisons
+                            && policy.allows(n, now())
+                            && policy.base_revision == agent.revision
+                            && policy.base_worker_sha256 == request["incident"]["worker_sha256"]
+                    })
+                } else {
+                    !individual
+                };
+                s.vote = if enabled {
+                    shared::cast(
+                        db,
+                        n,
+                        id,
+                        &review,
+                        answer,
+                        s.merge_context.as_deref().unwrap(),
+                        request,
+                    )?
+                } else {
+                    None
+                };
                 s.review = Some(review);
                 s.next("preparing merge");
-                s.due = if let Some(ballot) = &s.vote {
+                s.due = if let Some(ballot) = &s.vote
+                    && request["diagnostic_replay"]["state"] == "failed"
+                {
                     shared::panel::due(c, n, ballot, now())?
                 } else {
                     now() + 5
