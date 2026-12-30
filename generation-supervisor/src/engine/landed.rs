@@ -380,7 +380,9 @@ fn retire_bound(
     )? {
         return compact::run(db, storage, &permit);
     }
-    superseded::retire(db, storage, &permit)?;
+    if superseded::retire_batch(db, storage, &permit)? {
+        return Ok(());
+    }
     diagnostic::cleanup::accounts::landed(db, &permit)?;
     if finish::ready(db, n)? {
         finish::clean(db, storage, &permit)?;

@@ -18,24 +18,46 @@ impl Case {
     }
 
     fn with_cache(change: impl FnOnce(&Path, &Path) -> Result<()>) -> Result<Self> {
+        Self::several(1, change)
+    }
+
+    fn several(count: u64, change: impl FnOnce(&Path, &Path) -> Result<()>) -> Result<Self> {
         // Use the same real terminal and landing machinery as the individual
-        // tests for those stages, but give the two attempts disjoint roots.
+        // tests for those stages, but give each attempt a disjoint root.
+        assert!(count > 0);
         let (dir, mut plan) = replay::tests::fixture();
         let db = State::open(
             &dir.path().join("state"),
             Some(Campaign::new(node()?, N, N, dir.path().join("data"))?),
             true,
         )?;
-        let c = &db.conn;
         let mut e = db.epoch(N)?;
         e.transition(Phase::Planned, "allocate first attempt")?;
         e.inventory = "missing".into();
         e.snapshot_bytes = plan.snapshot.size;
         allocate(&db, &mut e)?;
         let ids = e.artifacts.as_slice().try_into()?;
+        Self::yield_one(&db, &mut e, &mut plan, change)?;
+        for _ in 1..count {
+            let mut next = plan.clone();
+            next.root = dir.path().join(format!("next-{}", e.attempt));
+            private(&next.root)?;
+            Self::yield_one(&db, &mut e, &mut next, |_, _| Ok(()))?;
+        }
+        Self::land(dir, db, ids, plan, e)
+    }
+
+    fn yield_one(
+        db: &State,
+        e: &mut Epoch,
+        plan: &mut ReplayPlan,
+        change: impl FnOnce(&Path, &Path) -> Result<()>,
+    ) -> Result<()> {
+        let c = &db.conn;
+        let attempt = e.attempt;
         plan.epoch = N;
         {
-            let s = store(&db)?;
+            let s = store(db)?;
             plan.storage = Some(replay::StorageDirs {
                 snapshot: s.path(e.artifacts[0])?,
                 cache: s.path(e.artifacts[1])?,
@@ -44,8 +66,8 @@ impl Case {
             fs::write(plan.snapshot_path(), b"snapshot bytes")?;
             s.close(e.artifacts[0])?;
             s.prove(e.artifacts[0], Gate::Drained, &sha("download"))?;
-            s.release(e.artifacts[0], "e296-a1")?;
-            s.pin(e.artifacts[0], "replay-296-1")?;
+            s.release(e.artifacts[0], &format!("e296-a{attempt}"))?;
+            s.pin(e.artifacts[0], &format!("replay-296-{attempt}"))?;
         }
         fs::create_dir(plan.cache_path().join("accounts"))?;
         fs::write(plan.cache_path().join("accounts/1.0"), b"cache")?;
@@ -56,7 +78,7 @@ impl Case {
             system_scope: None,
             host_ram_floor: None,
             generation: db.generation,
-            attempt: 1,
+            attempt,
             plan: plan.clone(),
             action: Action::Replay,
             node: db.config.node.clone(),
@@ -154,23 +176,23 @@ impl Case {
         )?;
         e.phase = Phase::Generate;
         e.operation = Some(id);
-        finished(&db, &mut e, &o, &r)?;
+        finished(db, e, &o, &r)?;
         assert!(e.artifacts.is_empty());
-        retirement::sweep_failed(&db, &storage::explain(c, &db.config.node)?)?;
+        retirement::sweep_failed(db, &storage::explain(c, &db.config.node)?)?;
         let old: String = c.query_row(
-            "SELECT v FROM settings WHERE k='superseded:296:1'",
-            [],
+            "SELECT v FROM settings WHERE k=?",
+            [format!("superseded:296:{attempt}")],
             |r| r.get(0),
         )?;
         assert_eq!(
             get::<bool>(c, &format!("released:{}", sha(old)))?,
             Some(true)
         );
-        assert_eq!(pending(&db, &[N].into())?, None);
+        assert_eq!(pending(db, &[N].into())?, None);
         e.restart_after = 0;
-        e.transition(Phase::Planned, "second attempt")?;
-        allocate(&db, &mut e)?;
-        Self::land(dir, db, ids, plan, e)
+        e.transition(Phase::Planned, "next attempt")?;
+        allocate(db, e)?;
+        Ok(())
     }
 
     fn land(
@@ -204,7 +226,7 @@ impl Case {
             manifest_fingerprint: sha("fixture"),
         };
         put(c, &format!("archive:{n}"), &archive)?;
-        put(c, &format!("cleanup:{n}:2"), &sha("terminal"))?;
+        put(c, &format!("cleanup:{n}:{}", e.attempt), &sha("terminal"))?;
         put(c, "mode", &"execute")?;
         put(c, "pause", &false)?;
         put(
@@ -254,6 +276,57 @@ impl Case {
     fn run(&self) -> Result<()> {
         self.collect(&|_| Ok(self.observed.clone()), |_| Ok(()))
     }
+}
+
+fn retired_count(db: &State) -> Result<usize> {
+    Ok(db.conn.query_row(
+        "SELECT count(*) FROM evidence WHERE epoch=? AND kind='superseded_retired'",
+        [N],
+        |r| r.get(0),
+    )?)
+}
+
+#[test]
+fn superseded_attempts_give_the_controller_a_turn_and_recheck_the_pair() -> Result<()> {
+    let mut f = Case::several(2, |_, _| Ok(()))?;
+    f.run()?;
+    assert_eq!(retired_count(&f.db)?, 3);
+    assert!(f.due()?);
+    assert!(!f.old.archive_path().exists());
+    let generation = f.db.generation;
+    drop(f.db);
+    f.db = State::open(&f.dir.path().join("state"), None, true)?;
+    assert!(f.db.generation > generation && f.due()?);
+    assert_eq!(retired_count(&f.db)?, 3);
+    let mut different = f.observed.clone();
+    different.pair.checksum = None;
+    assert!(f.collect(&|_| Ok(different.clone()), |_| Ok(())).is_err());
+    assert!(
+        f.collect(&|_| panic!(), |_| bail!("active reader"))
+            .is_err()
+    );
+    assert_eq!(retired_count(&f.db)?, 3);
+    f.run()?;
+    assert_eq!(retired_count(&f.db)?, 6);
+    assert!(!f.due()?);
+    Ok(())
+}
+
+#[test]
+fn blocked_first_attempt_leaves_other_attempts_eligible() -> Result<()> {
+    let f = Case::several(3, |_, _| Ok(()))?;
+    store(&f.db)?.pin(f.ids[0], "peer-verify")?;
+    assert!(f.run().is_err());
+    assert_eq!(retired_count(&f.db)?, 3);
+    assert!(f.due()? && f.old.archive_path().exists());
+    assert!(f.run().is_err());
+    assert_eq!(retired_count(&f.db)?, 6);
+    assert!(f.due()? && f.old.archive_path().exists());
+    store(&f.db)?.release(f.ids[0], "peer-verify")?;
+    f.run()?;
+    assert_eq!(retired_count(&f.db)?, 9);
+    assert!(!f.due()?);
+    Ok(())
 }
 
 #[test]

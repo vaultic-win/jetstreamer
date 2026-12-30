@@ -324,7 +324,8 @@ fn attempt(
     put(c, &format!("released:{hash}"), &true)
 }
 
-pub(super) fn retire(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Result<()> {
+/// Return true when the next attempt must wait for another controller turn.
+pub(super) fn retire_batch(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Result<bool> {
     let c = &db.conn;
     let n = permit.archive.epoch;
     permit.fence()?;
@@ -340,15 +341,22 @@ pub(super) fn retire(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Re
             )),
         "replacement pending or attempt still claimed"
     );
-    // A blocked historical attempt must not strand a different one. The
-    // caller persists the retry interval and first blocker for this epoch.
+    // A single attempt can take hours of paced reads. Release the store and
+    // mutation locks between successful attempts for status audits and lease
+    // checks. Rebuild the queue from the surviving artifacts on every turn.
+    // Look past a blocked attempt so its peers can still make progress.
+    // Preserve the first refusal and its normal backoff even if a peer succeeds.
     let mut blocked = None;
-    for (_, key, raw) in candidates(c, &db.config.node, Some(n))? {
-        if let Err(err) = attempt(db, storage, permit, &key, &raw) {
-            blocked.get_or_insert(err);
+    let mut queue = candidates(c, &db.config.node, Some(n))?.into_iter();
+    while let Some((_, key, raw)) = queue.next() {
+        match attempt(db, storage, permit, &key, &raw) {
+            Ok(()) => return blocked.map_or(Ok(queue.len() != 0), Err),
+            Err(err) => {
+                blocked.get_or_insert(err);
+            }
         }
     }
-    blocked.map_or(Ok(()), Err)
+    blocked.map_or(Ok(false), Err)
 }
 
 #[cfg(test)]

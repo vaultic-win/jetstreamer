@@ -72,6 +72,105 @@ fn busy_reports_get_one_pass_before_the_next_transfer_batch() {
 }
 
 #[test]
+fn consecutive_long_cleanups_leave_time_for_a_fresh_audit() -> Result<()> {
+    let (_tmp, db, e, _) = campaign()?;
+    let dest = r2::Destination {
+        account: "1".repeat(32),
+        bucket: r2::BUCKET.into(),
+        public_origin: r2::PUBLIC_ORIGIN.into(),
+    };
+    let inventory = [r2::Observation {
+        destination: dest.clone(),
+        pair: r2::Pair {
+            epoch: e.epoch,
+            archive: None,
+            checksum: None,
+        },
+        status: None,
+    }];
+    let at = now();
+    let limits = Limits::default();
+    let mut reports = ReportCadence::default();
+    let accept = |stamp: i64| -> Result<()> {
+        put(&db.conn, "inventory", &inventory)?;
+        put(&db.conn, "inventory_at", &stamp)?;
+        put(&db.conn, "next_report", &(stamp + 1800))?;
+        put(&db.conn, "report_pending", &true)
+    };
+    let finish = |free| {
+        finish_cycle(
+            &db,
+            &limits,
+            None,
+            |due| r2::report(&db, &dest, due),
+            None,
+            free,
+        )
+    };
+    put(&db.conn, "status_inventory_at", &(at - 7200))?;
+    for stale in [at - 5400, at - 3600] {
+        accept(stale)?;
+        assert!(!reports.after_cycle(&db, stale, false, &finish(false))?);
+        assert!(!inventory_due(&db, stale + 1801)?);
+        assert!(reports.due(stale + 1801, false, true));
+        let refused = finish(true);
+        assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(false));
+        assert_eq!(
+            get::<String>(&db.conn, "gate:statuses")?.as_deref(),
+            Some("early or stale status cycle")
+        );
+        assert_eq!(
+            get::<i64>(&db.conn, "status_inventory_at")?,
+            Some(at - 7200)
+        );
+        assert!(reports.after_cycle(&db, stale + 1801, true, &refused)?);
+        assert!(reports.due(stale + 1802, false, true));
+        assert!(inventory_due(&db, stale + 1802)?);
+    }
+    // The replacement inventory landed, but owner samples expired in flight.
+    accept(at)?;
+    assert!(reports.after_cycle(&db, at, true, &finish(false))?);
+    assert!(reports.due(at + 1, false, true));
+    assert!(!inventory_due(&db, at + 1)?);
+    assert!(!reports.after_cycle(&db, at + 1, true, &finish(true))?);
+    assert_eq!(
+        get::<Option<String>>(&db.conn, "gate:statuses")?,
+        Some(None)
+    );
+    assert_eq!(get::<i64>(&db.conn, "status_inventory_at")?, Some(at));
+    assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(false));
+    assert!(!reports.due(at + 2, false, true));
+    assert_eq!(
+        db.conn.query_row(
+            "SELECT count(*) FROM evidence WHERE kind='status_inventory'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn deferred_audits_bound_extra_turns_and_keep_request_backoff() -> Result<()> {
+    let (_tmp, db, _, _) = campaign()?;
+    let mut reports = ReportCadence::default();
+    put(&db.conn, "report_pending", &true)?;
+    for t in 100..=102 {
+        assert!(reports.due(t, false, true));
+        assert_eq!(reports.after_cycle(&db, t, true, &Ok(None))?, t < 102);
+    }
+    assert!(!reports.due(103, false, true));
+    assert!(reports.due(112, false, true));
+    assert!(reports.after_cycle(&db, 112, true, &Ok(None))?);
+    assert!(!reports.after_cycle(&db, 113, true, &Err(anyhow::anyhow!("inventory failed")))?);
+    assert!(!reports.due(122, false, true));
+    assert!(reports.due(123, false, true));
+    assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(true));
+    Ok(())
+}
+
+#[test]
 fn slow_report_returns_to_worker_poll_without_repeating_completed_work() -> Result<()> {
     let (_tmp, db, mut e, p) = campaign()?;
     let (_, r) = intent(&db, &mut e, &p, Action::Probe(login()))?;

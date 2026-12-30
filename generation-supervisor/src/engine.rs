@@ -3803,6 +3803,7 @@ fn poll_storage(
 struct ReportCadence {
     last_check: i64,
     retry_between_batches: bool,
+    reserved_turns: u8,
 }
 
 impl ReportCadence {
@@ -3818,6 +3819,32 @@ impl ReportCadence {
         // poll. Keep the normal retry interval for a failed request.
         self.retry_between_batches =
             matches!(result, Ok(None)) || (!between_batches && result.is_ok());
+    }
+
+    fn after_cycle(
+        &mut self,
+        db: &State,
+        at: i64,
+        between_batches: bool,
+        result: &Result<Option<()>>,
+    ) -> Result<bool> {
+        self.checked(at, between_batches, result);
+        // A long scan can leave a pending inventory too old to audit. Once
+        // finish_cycle records that refusal, reserve a turn to refresh it,
+        // then one more if the refresh outlived the worker sample. Never
+        // spin on failed requests or rewrite the durable reporting clocks.
+        if between_batches
+            && result.is_ok()
+            && (self.retry_between_batches || inventory_due(db, at)?)
+        {
+            self.retry_between_batches = self.reserved_turns < 2;
+            if self.retry_between_batches {
+                self.reserved_turns += 1;
+                return Ok(true);
+            }
+        }
+        self.reserved_turns = 0;
+        Ok(false)
     }
 }
 
@@ -4294,14 +4321,14 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     live,
                     options.target.is_none(),
                 );
-                reports.checked(now(), between_batches, &result);
+                let reserve = reports.after_cycle(db, now(), between_batches, &result)?;
                 if let Some(outcome) = result.transpose() {
                     gate(&db.conn, "publication", outcome)?;
                 }
                 // A slow status readback can outlive both the plan and the
                 // samples backing it. Return to normal owner reconciliation
                 // before replanning or admitting work, even on report error.
-                repoll = live.is_some_and(|p| p.expired(now()));
+                repoll = live.is_some_and(|p| reserve || p.expired(now()));
             }
             dirty = false;
             // Reserve the first free maintenance turn for a verified landing.
@@ -4323,7 +4350,8 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     dirty |= matches!(admitted, Ok(true));
                     gate(&db.conn, "admission", admitted.map(|_| ()))?;
                 }
-            } else if !stop.load(Ordering::SeqCst)
+            } else if !repoll
+                && !stop.load(Ordering::SeqCst)
                 && between_batches
                 && !db.paused()?
                 && let Some(job) = landed::next(db, cfg)?
