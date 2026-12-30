@@ -5,6 +5,7 @@ use std::{io::Read, os::fd::AsRawFd};
 
 const PIN: &str = "execution-binding.json";
 mod worker;
+pub(super) use worker::automatic;
 pub(crate) use worker::check_open as check_worker_ticket;
 pub use worker::plan_worker_repairs;
 
@@ -1710,6 +1711,7 @@ mod tests {
             offload: None,
             trace_sender: None,
             tip: None,
+            worker_policy: None,
             private_tail_obsolete_sha256: None,
         };
         let mut active = release(&config);
@@ -1776,6 +1778,7 @@ mod tests {
             offload: None,
             trace_sender: None,
             tip: None,
+            worker_policy: None,
             private_tail_obsolete_sha256: None,
         };
         let active = release(&old);
@@ -1832,6 +1835,7 @@ mod tests {
             offload: None,
             trace_sender: None,
             tip: None,
+            worker_policy: None,
             private_tail_obsolete_sha256: None,
         };
         let previous_hash = sha(serde_json::to_vec(&json!([

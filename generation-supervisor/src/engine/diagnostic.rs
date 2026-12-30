@@ -28,7 +28,7 @@ mod review;
 pub use request::{check_restore_request, plan_restore};
 pub(super) mod target;
 pub(super) use idle::admit_idle_restore;
-pub(crate) use inputs::comparison;
+pub(crate) use inputs::{comparison, trace_history};
 pub use review::inspect_restore;
 pub(super) use target::admit_ticket;
 pub use target::check_diagnostic_ticket;
@@ -237,13 +237,31 @@ pub(super) fn worker_candidate(
     ticket: &str,
     build: &replay::WorkerRepair,
 ) -> Result<replay::WorkerRepair> {
+    qualify_worker(
+        db,
+        n,
+        ticket,
+        &build.worker,
+        &build.source_revision,
+        &build.base_worker_sha256,
+    )
+}
+
+pub(super) fn qualify_worker(
+    db: &State,
+    n: u64,
+    ticket: &str,
+    image: &replay::Bound,
+    revision: &str,
+    base: &str,
+) -> Result<replay::WorkerRepair> {
     let e = db.epoch(n)?;
     let run = load(&db.conn, &e)?.context("missing diagnostic")?;
     let incident = repair::lane_incident(db, n, ticket)?.context("missing incident")?;
     let fix = replay::WorkerRepair {
-        worker: build.worker.clone(),
-        source_revision: build.source_revision.clone(),
-        base_worker_sha256: build.base_worker_sha256.clone(),
+        worker: image.clone(),
+        source_revision: revision.into(),
+        base_worker_sha256: base.into(),
         ticket_sha256: ticket_digest(db, n, ticket)?,
         failure_sha256: incident["failure_sha256"]
             .as_str()

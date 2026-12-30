@@ -194,6 +194,7 @@ impl Fixture {
             trace_sender: None,
             tip: None,
             valid_until: until,
+            worker_policy: None,
             private_tail_obsolete_sha256: approval.map(str::to_owned),
         };
         let path = self.tmp.path().join(Uuid::new_v4().to_string());

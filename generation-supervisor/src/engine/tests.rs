@@ -1,6 +1,7 @@
 use super::*;
 use replay::tests::{fixture, login, metadata};
 use tempfile::TempDir;
+mod intake_status;
 pub(super) mod restored_snapshot;
 
 #[test]

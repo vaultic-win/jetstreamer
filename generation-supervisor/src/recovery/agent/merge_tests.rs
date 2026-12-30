@@ -1,6 +1,9 @@
 //! Offline, per-proposal build and regression check. The runner gets an
 //! exported tree, never a Git worktree, controller home or authentication.
 mod historical;
+mod qualified;
+pub(super) use qualified::qualify;
+pub(crate) use qualified::release_path;
 
 use super::{Config, goal::Focus};
 use anyhow::{Context, Result, ensure};
@@ -39,6 +42,11 @@ fn target(file: &str) -> Option<&'static str> {
         }
         _ => historical::target(file)?,
     })
+}
+
+pub(super) fn worker_receipt(file: &str) -> Option<(&'static str, Value)> {
+    let suite = target(file)?;
+    Some((suite, historical::for_suite(suite)?.receipt()))
 }
 
 fn clean(program: &str) -> Command {
@@ -214,14 +222,7 @@ cargo build --offline --frozen -j8 -p jetstreamer-horizon --example verify_sampl
 "#
 );
 
-fn command(
-    toolchain: &Path,
-    checkout: &Path,
-    samples: &Path,
-    suite: &str,
-    unit: &str,
-    timeout: u64,
-) -> Result<Command> {
+fn sandbox(unit: &str, timeout: u64) -> Result<Command> {
     // Only the manager creates the namespaces. No part of the proposed tree
     // can run with elevated privileges, or influence properties/arguments.
     let uid = unsafe { libc::geteuid() };
@@ -262,6 +263,18 @@ fn command(
         "-p", "BindReadOnlyPaths=/usr/bin /usr/libexec /usr/lib /usr/lib64 /usr/include /usr/share /usr/bin:/bin /usr/lib:/lib /usr/lib64:/lib64",
         "-p", "BindReadOnlyPaths=/etc/alternatives /etc/hosts /etc/ssl/certs/ca-certificates.crt",
     ]);
+    Ok(cmd)
+}
+
+fn command(
+    toolchain: &Path,
+    checkout: &Path,
+    samples: &Path,
+    suite: &str,
+    unit: &str,
+    timeout: u64,
+) -> Result<Command> {
+    let mut cmd = sandbox(unit, timeout)?;
     for (from, to) in [
         (toolchain, "/toolchain"),
         (checkout, "/src"),

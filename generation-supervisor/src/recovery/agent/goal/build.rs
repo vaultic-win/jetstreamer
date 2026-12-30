@@ -7,16 +7,19 @@ mod symbol;
 // The node seal binds its image and parent-source.txt. The worker seal
 // binds its image, qualification.json (exact_source) and source.SHA256SUMS.
 // These identify deployment records, not a reproduction or a retry basis.
-const NODE_IMAGE: &str = "71c4ab059f8b08a9ba0321f5f038db1acd4483c2c2da799bc9bcce89bc8e9471";
+pub(super) const NODE_IMAGE: &str =
+    "71c4ab059f8b08a9ba0321f5f038db1acd4483c2c2da799bc9bcce89bc8e9471";
 // Only this exact probe-qualified deployment can select the alternate Git
 // sources. Never treat the base image's seal as a seal on the trace build.
-const TRACE_NODE: &str = "412678229c6b5eb3da5e1ba0f51d878409157bd0";
-const TRACE_IMAGE: &str = "e9085dd00a253663ca141c74428bfeace6e9f72c016060f5772bd18221cef1a4";
-const WORKER_IMAGE: &str = "a09800fd088aaa3086387a2f0d1aba4b311ba1c92b1d0d1d84e2154e9a727e25";
+pub(super) const TRACE_NODE: &str = "412678229c6b5eb3da5e1ba0f51d878409157bd0";
+pub(super) const TRACE_IMAGE: &str =
+    "e9085dd00a253663ca141c74428bfeace6e9f72c016060f5772bd18221cef1a4";
+pub(super) const WORKER_IMAGE: &str =
+    "a09800fd088aaa3086387a2f0d1aba4b311ba1c92b1d0d1d84e2154e9a727e25";
 const NODE_SEAL: &str = "3c5af751221b95ea0b535e090c373ddcb73a06f2e1d7783a8c7abade64c7df1c";
 const WORKER_SEAL: &str = "388680eef161e5808d425011a0758c36ffdc2dc9ce3a57218ef74d1fab77ba03";
-const NODE: &str = "88cfc82b7a2e9b9848d777ea616be3102278943f";
-const WORKER: &str = "1dc5025454610bb141626a4e31b85e5ec7317445";
+pub(super) const NODE: &str = "88cfc82b7a2e9b9848d777ea616be3102278943f";
+pub(super) const WORKER: &str = "1dc5025454610bb141626a4e31b85e5ec7317445";
 const BPF_LOADER: &str =
     "historical-runtime/v1_8_11/vendor/solana-bpf-loader-program-1.8.11/src/lib.rs";
 

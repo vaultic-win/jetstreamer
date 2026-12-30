@@ -104,6 +104,7 @@ impl Fixture {
             offload: None,
             tip: None,
             trace_sender: None,
+            worker_policy: None,
             private_tail_obsolete_sha256: None,
             scratch_cleanup_prefix: None,
         };

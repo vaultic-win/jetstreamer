@@ -1,6 +1,8 @@
 //! Read-only comparison for the repair thread. These are order pins and
 //! historical receipts. The live filesystem may already have changed.
 use super::*;
+mod investigation;
+pub(crate) use investigation::trace_history;
 
 fn snapshot(file: &replay::FileProof, order: &Order) -> Option<Value> {
     (file.bytes > 0

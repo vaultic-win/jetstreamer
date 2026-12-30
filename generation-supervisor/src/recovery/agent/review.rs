@@ -1,6 +1,10 @@
 //! A pending patch belongs to one local ticket. Imported chats are context,
 //! never an instruction to commit, merge or retry a release.
 use super::{goal::*, *};
+pub(in crate::recovery) mod panel;
+mod shared;
+#[cfg(test)]
+pub(in crate::recovery) use shared::tests::qualified_fixture;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Review {
@@ -23,6 +27,23 @@ pub(crate) struct Review {
     correction_base: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     checks_started: Option<i64>,
+    // A receipt adopted by this ticket has no authority to test or publish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shared_proof: Option<String>,
+}
+
+pub(in crate::recovery) struct BuildPolicy {
+    pub policy: crate::engine::WorkerPolicy,
+    pub parents: std::collections::BTreeMap<String, String>,
+    pub awaiting: std::collections::BTreeSet<String>,
+}
+
+impl BuildPolicy {
+    fn waiting(&self, tip: &str) -> bool {
+        tip != self.policy.base_revision
+            && !self.parents.contains_key(tip)
+            && self.awaiting.contains(tip)
+    }
 }
 
 impl Review {
@@ -48,15 +69,20 @@ impl Review {
             correction: None,
             correction_base: None,
             checks_started: None,
+            shared_proof: None,
         })
     }
 
     pub fn start_checks(&mut self) {
+        if self.adopted() {
+            return;
+        }
         self.checks_started.get_or_insert_with(crate::state::now);
     }
 
     pub fn needs_checks(&self) -> bool {
-        self.intent.is_none()
+        !self.adopted()
+            && self.intent.is_none()
             && self.state["number"].is_null()
             && self.state["head"].is_null()
             && self.remaining(crate::state::now()) > 0
@@ -73,7 +99,7 @@ impl Review {
     }
 
     pub(crate) fn within_budget(&self) -> bool {
-        self.checks_started.is_some() && self.remaining(crate::state::now()) > 0
+        !self.adopted() && self.checks_started.is_some() && self.remaining(crate::state::now()) > 0
     }
 
     pub fn advance(
@@ -81,9 +107,13 @@ impl Review {
         mut cfg: Config,
         n: u64,
         verified: Vec<crate::r2::Observation>,
+        policy: Option<BuildPolicy>,
         cancel: &AtomicBool,
         activity: &Activity,
     ) -> Self {
+        if self.adopted() {
+            return self;
+        }
         // A pre-upgrade PR may already have been published. Do not turn a
         // legacy branch or approval into a second, unrelated direct write.
         if !self.state["number"].is_null() || !self.state["head"].is_null() {
@@ -103,7 +133,14 @@ impl Review {
         }
         let deadline = Instant::now() + Duration::from_secs(budget);
         cfg.revision = self.base.clone();
-        let result = self.attempt(&cfg, n, &verified, cancel, activity, deadline);
+        let result = self.attempt(
+            &cfg,
+            n,
+            (&verified, policy.as_ref()),
+            cancel,
+            activity,
+            deadline,
+        );
         let status = match result {
             Ok(v) => v,
             Err(e) if e.is::<samples::Corruption>() => {
@@ -124,11 +161,12 @@ impl Review {
         &mut self,
         cfg: &Config,
         n: u64,
-        verified: &[crate::r2::Observation],
+        inputs: (&[crate::r2::Observation], Option<&BuildPolicy>),
         cancel: &AtomicBool,
         activity: &Activity,
         deadline: Instant,
     ) -> Result<Value> {
+        let (verified, policy) = inputs;
         let file = self.focus.source().0;
         ensure!(self.focus.for_epoch(n), "proposal for a different runtime");
         ensure!(oid(&self.base), "invalid proposal revision");
@@ -161,6 +199,12 @@ impl Review {
                     intent.samples_current(latest)
                 })
             });
+        }
+        // A just-confirmed merge can precede its controller binding by a
+        // poll or more. Never certify its children on the strength of a
+        // pending build. Reconciliation of existing pushes stays first.
+        if policy.is_some_and(|build| build.waiting(&tip)) {
+            return Ok(json!({"status":"waiting_release"}));
         }
         let latest = gate.source(&tip, file)?;
         let (before, proposed) =
@@ -256,6 +300,38 @@ impl Review {
                     // Bind the independent decision to the tested tree. Advice
                     // from the proposing agent cannot supply this receipt.
                     checks["permanent_fix_review"] = json!(true);
+                    // Use only the exact file independently submitted for this
+                    // reviewed base. Rebased and revised edits need a new review.
+                    if let Some(build) = policy
+                        && build.policy.allows(n, crate::state::now())
+                        && build.policy.base_revision == self.base
+                        && (self.base == tip || build.parents.contains_key(&tip))
+                        && latest == original
+                        && file.starts_with("historical-runtime/v1_8_11/")
+                        && self.expected == sha(&merged)
+                    {
+                        let policy = &build.policy;
+                        activity.report("Building tested historical worker");
+                        let image = merge_tests::qualify(
+                            cfg,
+                            file,
+                            &tree,
+                            &checkout,
+                            &work.join("samples"),
+                            cancel,
+                            deadline,
+                        )?;
+                        ensure!(
+                            policy.allows(n, crate::state::now()),
+                            "repair policy expired during qualification"
+                        );
+                        checks["qualified_worker"] = json!({"policy":policy.digest()?,
+                            "sha256":image.sha256,"tree":tree});
+                        if tip != self.base {
+                            checks["qualified_worker"]["previous_build"] =
+                                json!(build.parents[&tip]);
+                        }
+                    }
                     let intent = gate.seal(pull::Tested {
                         epoch: n,
                         source: self.base.clone(),
@@ -335,6 +411,21 @@ impl Review {
         if !included {
             return None;
         }
+        if self.adopted() {
+            // The actual commit must also contain the exact tested receipt.
+            // A different merge with the same file would pass a blob-only check.
+            let mut cat = Command::new("/usr/bin/git");
+            cat.current_dir(&cfg.repo)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_NO_REPLACE_OBJECTS", "1")
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .args(["-c", "protocol.allow=never", "cat-file", "commit", merge]);
+            let raw = capture(cat, Vec::new(), 5, &AtomicBool::new(false)).ok()?;
+            if !self.valid_adoption(n, &raw) {
+                return None;
+            }
+        }
         self.survives(cfg, n, merge, release).ok()
     }
 
@@ -348,6 +439,17 @@ impl Review {
         }
         let deployed = read(release)?;
         if self.intent.is_none() && self.state["already_present"] != true {
+            if self.adopted() {
+                // Reconstruct this ticket's own edit from the release repository.
+                let base = read(&self.base)?;
+                if sha(&base) != self.original
+                    || check(&self.advice, &base, self.focus.snippet(&base)?)?.as_ref()
+                        != Some(&merged)
+                    || super::super::checks::denies_change(file, &base, &merged)
+                {
+                    return Ok(false);
+                }
+            }
             return Ok(merged == deployed && sha(&merged) == self.expected);
         }
         let (parent, proposed) = if let Some(i) = &self.intent {

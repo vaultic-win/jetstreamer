@@ -466,6 +466,7 @@ impl Recovery {
             put(c,"recovery_generation",&db.generation)?;
             if o.repair_lanes {
                 put(c,"lane-agent-generation",&db.generation)?;
+                lane::recover_comparisons(db)?;
                 for e in &rows {
                     if !e.imported && (e.attempt>0 || e.phase==Phase::Repair) {chat::seed(c,e.epoch)?;}
                 }

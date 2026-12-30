@@ -3,7 +3,7 @@
 use super::*;
 use ring::signature::{ED25519, UnparsedPublicKey};
 
-const PROGRAM: &str = "Vote111111111111111111111111111111111111111";
+pub(super) const PROGRAM: &str = "Vote111111111111111111111111111111111111111";
 
 fn decode<const N: usize>(v: &V) -> Option<[u8; N]> {
     let text = v.as_str()?;
@@ -166,6 +166,11 @@ fn vote_data(ix: &V) -> Option<Vec<u8>> {
 }
 
 fn vote_hash(data: &[u8], slot: u64) -> Option<[u8; 32]> {
+    let (last, hash) = vote_tip(data)?;
+    (last == slot).then_some(hash)
+}
+
+fn vote_tip(data: &[u8]) -> Option<(u64, [u8; 32])> {
     let proof = match u32::from_le_bytes(data.get(..4)?.try_into().ok()?) {
         2 => 0,
         6 => 32,
@@ -189,10 +194,10 @@ fn vote_hash(data: &[u8], slot: u64) -> Option<[u8; 32]> {
         1 => 8,
         _ => return None,
     };
-    if last != Some(slot) || data.len() != end + 33 + timestamp + proof {
+    if data.len() != end + 33 + timestamp + proof {
         return None;
     }
-    data[end..end + 32].try_into().ok()
+    Some((last?, data[end..end + 32].try_into().ok()?))
 }
 
 // A narrow subset suffices: a legacy message containing one direct vote,
@@ -272,6 +277,45 @@ fn signed_vote(row: &V, slot: u64, excluded: &str, checks: &mut usize) -> Option
 // Do not present a partial scan as unanimous corroboration.
 const MAX_CHECKS: usize = 1024;
 
+// The older worker has no local Bank observation. Verify the target vote
+// itself and, separately, other direct votes for that same tip in its block.
+// No inference about the worker's SlotHashes follows from either hash.
+pub(super) fn direct_vote(rows: &[V], site: &Site) -> Option<(u64, [u8; 32], Option<[u8; 32]>)> {
+    let target = rows.get(site.transaction)?;
+    let msg = &target["transaction"]["message"];
+    let (slot, hash) = vote_tip(&vote_data(&msg["instructions"][0])?)?;
+    if signed_vote(target, slot, "", &mut 0)? != hash {
+        return None;
+    }
+    let keys = msg["accountKeys"].as_array()?;
+    let mine = &keys[..=target["transaction"]["signatures"].as_array()?.len()];
+    let mut found = None;
+    let mut checks = 0;
+    for row in rows {
+        let other = &row["transaction"];
+        let Some(n @ 1..=2) = other["signatures"].as_array().map(Vec::len) else {
+            continue;
+        };
+        // signed_vote requires the first n keys to sign and key n to vote.
+        let Some(keys) = other["message"]["accountKeys"].as_array() else {
+            continue;
+        };
+        if keys.len() != n + 4 || keys[..=n].iter().any(|k| mine.contains(k)) {
+            continue;
+        }
+        if let Some(peer) = signed_vote(row, slot, site.signature_sha256.as_deref()?, &mut checks) {
+            if found.is_some_and(|previous| previous != peer) {
+                return Some((slot, hash, None));
+            }
+            found = Some(peer);
+        }
+        if checks > MAX_CHECKS {
+            return Some((slot, hash, None));
+        }
+    }
+    Some((slot, hash, found))
+}
+
 // A conflict suppresses comparison altogether, including the fallback.
 // Only an empty result permits a single linked parent request.
 fn scan(block: &V, slot: u64, excluded: &str) -> Option<Option<[u8; 32]>> {
@@ -345,11 +389,15 @@ pub(super) mod tests {
     }
 
     pub(in super::super) fn signed_at(slot: u64, bank: u8) -> V {
-        let key = Ed25519KeyPair::from_seed_unchecked(&[bank; 32]).unwrap();
+        signed_for(slot, bank, bank, 77)
+    }
+
+    pub(in super::super) fn signed_for(slot: u64, bank: u8, signer: u8, voter: u8) -> V {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[signer; 32]).unwrap();
         let data = vote(6, slot, bank, true);
         let keys = json!([
             bs58::encode(key.public_key().as_ref()).into_string(),
-            bs58::encode([77; 32]).into_string(),
+            bs58::encode([voter; 32]).into_string(),
             "SysvarS1otHashes111111111111111111111111111",
             "SysvarC1ock11111111111111111111111111111111",
             PROGRAM

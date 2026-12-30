@@ -13,7 +13,7 @@ check_worker_sources() (
     printf '%s  %s/deps\n' "$WORKER_DEPS" "$3" | sha256sum -c --status -
 )
 
-historical_worker() (
+setup_worker() {
     test "$#" = 4 && test "$1" = --manifest-path && test "$3" = -p || exit 40
     test ! -w /worker-rust
     test ! -w /worker-deps
@@ -35,13 +35,17 @@ directory = "/worker-deps"
 EOF
     # Each worker build.rs also checks the exact rustc commit and target.
     rustc --version | grep -Fq "rustc $WORKER_VERSION ("
+}
+
+historical_worker() (
+    setup_worker "$@"
     build_and_test "$@"
     grep -qx 'test runtime::tests::poh_thread_override_is_positive_and_bounded \.\.\. ok' /tmp/test-log
     grep -qx 'test worker_remains_alive_across_framed_requests \.\.\. ok' /tmp/test-log
     if [ "$WORKER_VERSION" = 1.52.1 ]; then
         grep -Fxq 'test ordinary_worker_rejects_every_diagnostic_probe ... ok' /tmp/test-log
         grep -Fxq 'test mainnet_probe_identifies_only_the_ordinary_worker ... ok' /tmp/test-log
-        cargo test --offline --frozen -j8 "$@" --features turbine-only-observer --test stdio -- --test-threads=1 >/tmp/observer-log 2>&1 || failure /tmp/observer-log
+        cargo test --offline --frozen -j8 --manifest-path "${2%/*}/worker/Cargo.toml" --features turbine-only-observer --test stdio -- --test-threads=1 >/tmp/observer-log 2>&1 || failure /tmp/observer-log
         grep -Fxq 'test mainnet_probe_identifies_only_the_ordinary_worker ... ok' /tmp/observer-log
         grep -Fxq 'test probe_requires_an_exact_invocation_and_emits_one_private_datagram ... ok' /tmp/observer-log
         grep -Fxq 'test turbine_probe_reuses_the_freeze_packet ... ok' /tmp/observer-log

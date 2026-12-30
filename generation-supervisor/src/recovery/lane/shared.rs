@@ -1,0 +1,531 @@
+//! Only the controller sees the ballots. A lane cannot recruit other agents,
+//! inherit a retry grant, or delay another lane waiting for its own review.
+use super::*;
+use consensus::{Agreement, Vote};
+use uuid::Uuid;
+pub(super) mod panel;
+pub(super) mod retained;
+pub(crate) use retained::retain_build;
+
+const BALLOT: &str = "lane_patch_vote";
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Ballot {
+    receipt: String,
+    thread: Uuid,
+}
+
+pub(super) fn available(db: &State, n: u64, id: &str) -> Result<bool> {
+    let c = &db.conn;
+    if let Some(cut) = get::<i64>(c, &format!("recheck_intake:{n}"))?
+        && get::<i64>(c, "status_inventory_at")?.unwrap_or_default() <= cut
+    {
+        return Ok(false);
+    }
+    Ok(Intake::load(c, &db.config)?.includes(n)
+        && repair::diagnostic_queue_idle(c, id)?
+        && repair::pending_retry(c, n)?.is_none())
+}
+
+// The program and error have to match. Neither proximity, repeated text,
+// the worker version alone, nor two clean diagnostic exits are a match.
+fn family(n: u64, incident: &V, replay: &V) -> Option<String> {
+    let runtime = crate::replay::runtime(n).ok()?;
+    let parent = incident["parent_sha256"].as_str()?;
+    let site = &replay["finalized_position"];
+    let mismatch = &replay["diagnostic"]["execution_mismatch"];
+    let program = site["top_level_program"].as_str()?;
+    let error = &mismatch["actual"]["Error"]["InstructionError"];
+    if !repair::digest(parent, 64)
+        || !goal::source_allowed(incident)
+        || incident["epoch"] != n
+        || replay["epoch"] != n
+        || replay["production"] != false
+        || replay["state"] != "failed"
+        || replay["original"] != incident["operation"]
+        || replay["attempt"] != incident["attempt"]
+        || site["signature_matched"] != true
+        || error["error"].is_null()
+        || mismatch["expected"].is_null()
+        || site["instruction"].as_u64()? != error["instruction_index"].as_u64()?
+        || bs58::decode(program).into_vec().ok()?.len() != 32
+    {
+        return None;
+    }
+    let expected = if mismatch["expected"] == "Success" {
+        json!("Success")
+    } else {
+        let expected = &mismatch["expected"]["Error"]["InstructionError"];
+        if expected["instruction_index"] != site["instruction"] || expected["error"].is_null() {
+            return None;
+        }
+        expected["error"].clone()
+    };
+    Some(sha(serde_json::to_vec(&(
+        runtime,
+        parent,
+        program,
+        expected,
+        &error["error"],
+    ))
+    .ok()?))
+}
+
+fn vote(
+    n: u64,
+    id: &str,
+    review: &Review,
+    thread: Uuid,
+    context: &str,
+    incident: &V,
+    replay: &V,
+) -> Option<Vote> {
+    Some(Vote {
+        epoch: n,
+        thread,
+        ticket: sha(id),
+        context: context.to_owned(),
+        failure: incident["failure_sha256"].as_str()?.into(),
+        worker: incident["worker_sha256"].as_str()?.into(),
+        candidate: review.shared_key(n)?,
+        family: family(n, incident, replay)?,
+    })
+}
+
+fn fields(v: &Vote) -> V {
+    json!({"epoch":v.epoch,"thread":v.thread,"ticket":v.ticket,"context":v.context,
+           "failure":v.failure,"worker":v.worker,"candidate":v.candidate,"family":v.family})
+}
+
+pub(super) fn cast(
+    db: &State,
+    n: u64,
+    id: &str,
+    review: &Review,
+    answer: &Reply,
+    context: &str,
+    request: &V,
+) -> Result<Option<Ballot>> {
+    let Some(v) = vote(
+        n,
+        id,
+        review,
+        answer.thread,
+        context,
+        &request["incident"],
+        &request["diagnostic_replay"],
+    ) else {
+        return Ok(None);
+    };
+    let receipt = evidence(&db.conn, n, BALLOT, &fields(&v))?;
+    event(&db.conn, Some(n), BALLOT, &receipt)?;
+    Ok(Some(Ballot {
+        receipt,
+        thread: v.thread,
+    }))
+}
+
+pub(super) fn checked(db: &State, n: u64, id: &str, s: &Session) -> Result<Option<Vote>> {
+    verify_vote(db, n, id, s, false)
+}
+
+// A transient failure is not an extra vote or an enrollment. Reconstruct
+// eligibility for the original check, including after a controller restart.
+pub(super) fn check_assignment(db: &State, n: u64, id: &str, s: &Session) -> Result<bool> {
+    Ok(verify_vote(db, n, id, s, true)?.is_some())
+}
+
+fn verify_vote(db: &State, n: u64, id: &str, s: &Session, resuming: bool) -> Result<Option<Vote>> {
+    let (Some(ballot), Some(review), Some(context)) = (&s.vote, &s.review, &s.merge_context) else {
+        return Ok(None);
+    };
+    let status = review.state["status"].as_str();
+    let transient = resuming
+        && matches!(
+            status,
+            Some(
+                "awaiting_access"
+                    | "unavailable"
+                    | "contended"
+                    | "waiting_inventory"
+                    | "waiting_release"
+            )
+        );
+    if s.generation
+        .is_some_and(|g| !resuming || g >= db.generation)
+        || s.status == INTERVENTION
+        || !available(db, n, id)?
+        || !(transient || matches!(status, Some("planned" | "tested" | "merged")))
+    {
+        return Ok(None);
+    }
+    let e = db.epoch(n)?;
+    if e.held
+        || e.imported
+        || e.phase != Phase::Repair
+        || !idle(&e, None)
+        || away(db, &e)?.is_some()
+    {
+        return Ok(None);
+    }
+    let Some(incident) = repair::lane_incident(db, n, id)? else {
+        return Ok(None);
+    };
+    let Some(replay) = diagnostic(db, n, id)? else {
+        return Ok(None);
+    };
+    if &merge_context(id, &incident, Some(&replay))? != context {
+        return Ok(None);
+    }
+    let retry;
+    let candidate = if transient {
+        retry = review.original_check();
+        &retry
+    } else {
+        review
+    };
+    let Some(v) = vote(n, id, candidate, ballot.thread, context, &incident, &replay) else {
+        return Ok(None);
+    };
+    let raw = serde_json::to_string(&fields(&v))?;
+    ensure!(
+        sha(&raw) == ballot.receipt
+            && db.conn.query_row::<bool, _, _>(
+                "SELECT count(*)=1 FROM evidence WHERE epoch=? AND kind=? AND sha=? AND data=?",
+                params![n, BALLOT, ballot.receipt, raw],
+                |r| r.get(0)
+            )?,
+        "changed independent patch vote"
+    );
+    Ok(Some(v))
+}
+
+// Read a single SQLite snapshot. The original push is always performed by
+// its own review. Other lanes can adopt only the exact tested merge. They
+// must still prove that their own qualified release includes it.
+fn ballots(
+    db: &State,
+    cfg: &engine::Config,
+    peers: &[(u64, String)],
+) -> Result<(Vec<Vote>, BTreeMap<u64, Review>)> {
+    let mut votes = Vec::new();
+    let mut reviews = BTreeMap::new();
+    for (m, id) in peers {
+        if cfg.assigned.contains(m)
+            && let Some(s) = get::<Session>(&db.conn, &key(id))?
+            && let Some(v) = checked(db, *m, id, &s)?
+            && let Some(review) = s.review
+        {
+            ensure!(
+                reviews.insert(*m, review).is_none(),
+                "ambiguous epoch votes"
+            );
+            votes.push(v);
+        }
+    }
+    Ok((votes, reviews))
+}
+
+// A tested write is reconciled by its owner. The wait is bounded by the
+// original test budget and ends on any rejection, dissent, or stale ballot.
+fn wait_for_write<'a>(
+    n: u64,
+    agreement: &'a Agreement,
+    reviews: &BTreeMap<u64, Review>,
+) -> Option<&'a u64> {
+    agreement.members.iter().find(|&&m| {
+        m != n && reviews[&m].state["status"] == "tested" && reviews[&m].within_budget()
+    })
+}
+
+fn adopt(
+    c: &Connection,
+    n: u64,
+    id: &str,
+    s: &mut Session,
+    matched: retained::Match,
+) -> Result<bool> {
+    let retained::Match {
+        review,
+        agreement,
+        source,
+        build,
+    } = matched;
+    let proof = json!({"review":sha(serde_json::to_vec(&review)?),"build":build,
+        "agreement":agreement.digest,"members":agreement.members,
+        "source_epoch":source,"epoch":n,"merge":review.state["merge"],
+        "candidate":review.state["candidate_sha256"],"tests":review.state["receipt"]});
+    let hash = evidence(c, n, "lane_shared_merge", &proof)?;
+    s.review = Some(review);
+    s.next("merged, awaiting release");
+    s.activity = Some("Shared fix passed independent checks".into());
+    s.due = now();
+    put(c, &key(id), s)?;
+    event(c, Some(n), "lane_shared_merge", &hash)?;
+    Ok(true)
+}
+
+pub(super) fn reuse(
+    db: &State,
+    cfg: &engine::Config,
+    peers: &[(u64, String)],
+    n: u64,
+    id: &str,
+    s: &mut Session,
+) -> Result<bool> {
+    if !s
+        .review
+        .as_ref()
+        .is_some_and(|r| r.state["status"] == "planned")
+        || s.generation.is_some()
+        || cfg.replay.worker_repairs.contains_key(&n)
+        || (peers.len() < 2 && cfg.replay.worker_repairs.is_empty())
+    {
+        return Ok(false);
+    }
+    db.transaction(|c| {
+        if db.paused()?
+            || get::<bool>(c, "drain")?.unwrap_or(false)
+            || get::<i64>(c, GENERATION)? != Some(db.generation)
+            || get::<i64>(c, "generation")? != Some(db.generation)
+            || blocked(c)?
+        {
+            return Ok(false);
+        }
+        let (votes, reviews) = ballots(db, cfg, peers)?;
+        let Some(own) = reviews.get(&n) else {
+            return Ok(false);
+        };
+        let rows = inventory(db, &cfg.destination)?;
+        if rows.len() < 3 {
+            return Ok(false);
+        }
+        if !cfg.replay.worker_repairs.is_empty()
+            && let Some(policy) =
+                serde_json::from_slice::<engine::Release>(&cfg.ownership.read()?)?.worker_policy
+            && let Some(matched) = retained::find(db, cfg, &policy, &votes, n, own, &rows)?
+        {
+            return adopt(c, n, id, s, matched);
+        }
+        let Some(agreement) = consensus::agree(&votes, n) else {
+            return Ok(false);
+        };
+        for &m in &agreement.members {
+            if m == n || cfg.replay.worker_repairs.contains_key(&m) {
+                continue;
+            }
+            if let Some(covered) = own.shared_merge(n, &reviews[&m], m, &rows)? {
+                return adopt(
+                    c,
+                    n,
+                    id,
+                    s,
+                    retained::Match {
+                        review: covered,
+                        agreement,
+                        source: m,
+                        build: reviews[&m].build_proof().unwrap_or_default(),
+                    },
+                );
+            }
+        }
+        if let Some(source) = wait_for_write(n, &agreement, &reviews) {
+            s.next("checking shared fix");
+            s.activity = Some(format!("Waiting for tested E{source} merge"));
+            s.due = now() + 5;
+            put(c, &key(id), s)?;
+            return Ok(true);
+        }
+        Ok(false)
+    })
+}
+
+// Called in the same transaction as the first check assignment. The
+// scheduler picks the first runnable lane by its normal deadline. A
+// proposal cannot choose a leader or reserve another agent's capacity.
+pub(super) fn started(
+    db: &State,
+    cfg: &engine::Config,
+    peers: &[(u64, String)],
+    n: u64,
+) -> Result<()> {
+    let (votes, reviews) = ballots(db, cfg, peers)?;
+    if let Some(a) = consensus::agree(&votes, n) {
+        let proof = json!({"agreement":a.digest, "members":a.members, "source_epoch":n,
+            "candidate":reviews[&n].shared_key(n)});
+        event(&db.conn, Some(n), "lane_consensus", &proof)?;
+    }
+    Ok(())
+}
+
+// No model can name the source or target set. Reconstruct every assignment
+// from open tickets, closed diagnostics and this controller's sealed review.
+#[derive(PartialEq, Eq, Debug, Serialize)]
+pub(crate) struct Offer {
+    pub source: u64,
+    pub revision: String,
+    pub image: crate::replay::Bound,
+    pub tests: String,
+    pub agreement: Option<String>,
+    pub reviews: BTreeMap<u64, String>,
+}
+
+pub(crate) fn offer(
+    db: &State,
+    cfg: &engine::Config,
+    policy: &engine::WorkerPolicy,
+) -> Result<Option<Offer>> {
+    let c = &db.conn;
+    if blocked(c)?
+        || get::<i64>(c, GENERATION)? != Some(db.generation)
+        || !c.query_row::<bool, _, _>(
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE k GLOB 'lane-agent:*'
+             AND json_extract(v,'$.review.state.status')='merged'
+             AND (json_type(v,'$.review.intent.plan.checks.qualified_worker')='object'
+                OR json_type(v,'$.review.state.shared_from')='integer'))",
+            [],
+            |r| r.get(0),
+        )?
+    {
+        return Ok(None);
+    }
+    let mut q = c.prepare("SELECT epoch,id FROM tickets WHERE result IS NULL ORDER BY rowid")?;
+    let peers = q
+        .query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Evaluate dissent before applying the issuer's release scope. A
+    // temporarily unavailable recipient cannot block its peers, nor can
+    // dropping it from the target list manufacture unanimity.
+    let (votes, reviews) = ballots(db, cfg, &peers)?;
+    if votes.is_empty() {
+        return Ok(None);
+    }
+    let rows = inventory(db, &cfg.destination)?;
+    if rows.len() < 3 {
+        return Ok(None);
+    }
+    let mut eligible = BTreeSet::new();
+    for v in &votes {
+        let n = v.epoch;
+        if policy.allows(n, now())
+            && v.worker == policy.base_worker_sha256
+            && !cfg.replay.worker_repairs.contains_key(&n)
+        {
+            let e = db.epoch(n)?;
+            if e.inventory == "missing"
+                && e.landed.is_none()
+                && engine::ready_for_dispatch(db, &e)?
+                && engine::observed_source_clear(db, &cfg.destination, &e)?
+            {
+                eligible.insert(n);
+            }
+        }
+    }
+    let parents = retained::parents(db, cfg, policy)?;
+    for v in &votes {
+        let n = v.epoch;
+        if !eligible.contains(&n) {
+            continue;
+        }
+        let donor = &reviews[&n];
+        let Some(image) = donor.qualified(n, policy, &parents, &db.dir, &rows)? else {
+            continue;
+        };
+        let agreement = consensus::agree(&votes, n);
+        let mut selected = BTreeMap::from([(n, sha(serde_json::to_vec(donor)?))]);
+        if let Some(a) = &agreement {
+            // Give all agreeing tickets one opportunity to adopt the receipt.
+            // An unrelated or dissenting proposal never waits on this group.
+            if a.members
+                .iter()
+                .any(|m| eligible.contains(m) && reviews[m].state["status"] == "planned")
+            {
+                let finished: Option<i64> = c.query_row(
+                    "SELECT max(at) FROM events WHERE epoch=? AND kind='lane_agent_finished'
+                    AND json_extract(data,'$.status')='merged, awaiting release'",
+                    [n],
+                    |r| r.get(0),
+                )?;
+                if finished.is_some_and(|at| (0..60).contains(&(now() - at))) {
+                    continue;
+                }
+            }
+            for &m in &a.members {
+                if m != n && eligible.contains(&m) && reviews[&m].same_release(m, donor, n) {
+                    selected.insert(m, sha(serde_json::to_vec(&reviews[&m])?));
+                }
+            }
+        }
+        return Ok(Some(Offer {
+            source: n,
+            revision: donor.state["merge"]
+                .as_str()
+                .context("missing merge")?
+                .into(),
+            image,
+            tests: donor.state["receipt"]
+                .as_str()
+                .context("missing test digest")?
+                .into(),
+            agreement: agreement.map(|a| a.digest),
+            reviews: selected,
+        }));
+    }
+    // An enrolled source can finish before a delayed peer's next turn.
+    // Its exact worker and this ticket's private adoption record must agree.
+    for v in &votes {
+        let n = v.epoch;
+        let review = &reviews[&n];
+        let Some(m) = review.state["shared_from"].as_u64() else {
+            continue;
+        };
+        let Some(prior) = cfg.replay.worker_repairs.get(&m) else {
+            continue;
+        };
+        if !policy.allows(m, now()) || m == n || !eligible.contains(&n) {
+            continue;
+        }
+        let Some(matched) = retained::find(db, cfg, policy, &votes, n, review, &rows)? else {
+            continue;
+        };
+        let hash = sha(serde_json::to_vec(review)?);
+        let mut q = c.prepare(
+            "SELECT e.sha,e.data FROM evidence e JOIN events a
+            ON e.epoch=a.epoch AND e.kind=a.kind AND a.data=json_quote(e.sha)
+            WHERE e.kind='lane_shared_merge' AND e.epoch=? AND json_extract(e.data,'$.review')=?",
+        )?;
+        let mut candidates = q.query(params![n, hash])?;
+        while let Some(row) = candidates.next()? {
+            let raw: String = row.get(1)?;
+            ensure!(
+                sha(&raw) == row.get::<_, String>(0)?,
+                "changed shared qualification"
+            );
+            let proof: V = serde_json::from_str(&raw)?;
+            if proof["source_epoch"] != m
+                || proof["epoch"] != n
+                || proof["tests"] != review.state["receipt"]
+                || proof["merge"] != prior.source_revision
+                || proof["candidate"] != review.state["candidate_sha256"]
+                || proof["build"] != matched.build
+                || matched.source != m
+            {
+                continue;
+            }
+            let agreement = proof["agreement"].as_str().context("missing shared vote")?;
+            ensure!(repair::digest(agreement, 64), "invalid shared vote");
+            return Ok(Some(Offer {
+                source: m,
+                revision: prior.source_revision.clone(),
+                image: prior.worker.clone(),
+                tests: proof["tests"].as_str().context("missing tests")?.into(),
+                agreement: Some(matched.agreement.digest),
+                reviews: BTreeMap::from([(n, hash.clone())]),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests;

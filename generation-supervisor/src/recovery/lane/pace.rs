@@ -31,11 +31,16 @@ impl Session {
         fix: &crate::replay::WorkerRepair,
     ) -> Result<i64> {
         if self.generation.is_some()
-            || self.review.is_some()
+            || self.review.as_ref().is_some_and(|r| {
+                r.state["status"] != "merged" || r.state["merge"] != fix.source_revision
+            })
             || self.failures != 0
             || !matches!(
                 self.status.as_str(),
-                "continuing" | WAITING_FOR_EVIDENCE | "handback declined"
+                "continuing"
+                    | WAITING_FOR_EVIDENCE
+                    | "handback declined"
+                    | "merged, awaiting release"
             )
             || self.worker_notice.as_ref() == Some(&fix.worker.sha256)
             || engine::diagnostic::ticket_digest(db, n, ticket)? != fix.ticket_sha256
@@ -164,6 +169,10 @@ impl Session {
             13 => at + 7200,
             _ => at + 14400,
         };
+    }
+
+    pub(super) fn blocked_review(&self) -> bool {
+        self.pace.as_ref().is_some_and(|p| p.blocked > 0)
     }
 
     pub(super) fn prior_blocked_review(&self) -> bool {

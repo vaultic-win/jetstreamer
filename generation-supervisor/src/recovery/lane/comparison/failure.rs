@@ -43,7 +43,7 @@ fn count(out: &mut Vec<u8>, n: usize) -> Option<()> {
     Some(())
 }
 
-pub(super) fn verify(row: &V, instruction: u8, error: &InstructionError) -> Option<()> {
+pub(super) fn verify(row: &V, instruction: u8, error: &InstructionError) -> Option<String> {
     let expected = json!({"InstructionError":[instruction,error]});
     let meta = &row["meta"];
     if row["version"] != "legacy"
@@ -52,6 +52,13 @@ pub(super) fn verify(row: &V, instruction: u8, error: &InstructionError) -> Opti
             .get("status")
             .is_some_and(|s| s != &json!({"Err":expected}))
     {
+        return None;
+    }
+    verified_message(row, instruction)
+}
+
+pub(super) fn verified_message(row: &V, instruction: u8) -> Option<String> {
+    if row["version"] != "legacy" {
         return None;
     }
     let tx = &row["transaction"];
@@ -111,16 +118,16 @@ pub(super) fn verify(row: &V, instruction: u8, error: &InstructionError) -> Opti
             .verify(&bytes, &decode::<64>(signature)?)
             .ok()?;
     }
-    Some(())
+    Some(sha(&bytes))
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{compare, ready, sample};
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
-    fn signed(expected: V, actual: V) -> (V, V) {
+    pub(in super::super) fn signed(expected: V, actual: V) -> (V, V) {
         let (mut view, mut rpc) = sample();
         let a = Ed25519KeyPair::from_seed_unchecked(&[71; 32]).unwrap();
         let b = Ed25519KeyPair::from_seed_unchecked(&[72; 32]).unwrap();

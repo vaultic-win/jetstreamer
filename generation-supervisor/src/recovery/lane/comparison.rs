@@ -5,6 +5,7 @@ mod activations;
 mod boundary;
 mod failure;
 mod rewards;
+mod supplement;
 
 use super::*;
 use crate::executor::InstructionError;
@@ -367,27 +368,28 @@ fn client(timeout: u64) -> Option<reqwest::blocking::Client> {
         .ok()
 }
 
+fn block(client: &reqwest::blocking::Client, slot: u64) -> Option<Vec<u8>> {
+    let response = client
+        .post(RPC)
+        .json(
+            &json!({"jsonrpc":"2.0","id":slot,"method":"getBlock","params":[slot,
+            {"commitment":"finalized","transactionDetails":"full","encoding":"json","rewards":false,
+            "maxSupportedTransactionVersion":0}]}),
+        )
+        .send()
+        .ok()?;
+    if response.status() != reqwest::StatusCode::OK {
+        return None;
+    }
+    let mut data = Vec::new();
+    response.take(LIMIT + 1).read_to_end(&mut data).ok()?;
+    Some(data)
+}
+
 fn fetch(site: Site, target: Option<boundary::Target>) -> Option<Observation> {
     let client = client(15)?;
-    let block = |slot: u64| {
-        let response = client
-            .post(RPC)
-            .json(
-                &json!({"jsonrpc":"2.0","id":slot,"method":"getBlock","params":[slot,
-                {"commitment":"finalized","transactionDetails":"full","encoding":"json","rewards":false,
-                "maxSupportedTransactionVersion":0}]}),
-            )
-            .send()
-            .ok()?;
-        if response.status() != reqwest::StatusCode::OK {
-            return None;
-        }
-        let mut data = Vec::new();
-        response.take(LIMIT + 1).read_to_end(&mut data).ok()?;
-        Some(data)
-    };
-    let data = block(site.slot)?;
-    Observation::parse(site, &data, target, block)
+    let data = block(&client, site.slot)?;
+    Observation::parse(site, &data, target, |slot| block(&client, slot))
 }
 
 // Broken optional receipts neither mask the diagnostic nor authorize
@@ -611,6 +613,15 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
                     }
                 }
             }
+            if let Some((field, summary)) = supplement::summary(c, &o, &digest, v)?
+                && serde_json::to_vec(v)?.len()
+                    + serde_json::to_vec(&extra)?.len()
+                    + serde_json::to_vec(&summary)?.len()
+                    + 80
+                    <= DIAGNOSTIC_LIMIT
+            {
+                extra[field] = summary;
+            }
             v["finalized_position"] = extra;
         }
     }
@@ -620,6 +631,7 @@ pub(super) fn attach(c: &Connection, v: &mut V) -> Result<()> {
 enum Measurement {
     Position(Box<Observation>),
     Loader(String, Box<Observation>),
+    Supplement(Box<supplement::Proof>),
     Rewards(rewards::Check),
     Activations(activations::Check),
 }
@@ -673,6 +685,7 @@ impl Probes {
                     Measurement::Loader(digest, mut obs) if obs.valid(&p.site) => {
                         LoaderCheck::commit(c, current, &digest, &mut obs)?;
                     }
+                    Measurement::Supplement(check) => check.commit(c, &p.site, current)?,
                     Measurement::Rewards(check) => check.commit(c, &p.site, current)?,
                     Measurement::Activations(check) => check.commit(c, &p.site, current)?,
                     _ => {}
@@ -695,10 +708,17 @@ impl Probes {
         enum Task {
             Position(Option<boundary::Target>),
             Loader(String),
+            Supplement(Box<supplement::Query>),
             Rewards(rewards::Query),
             Activations(activations::Query),
         }
         let (key, task) = match v.get("finalized_position") {
+            Some(position) if supplement::candidate(&site, v) => {
+                let Some(q) = supplement::query(c, &site, v, position)? else {
+                    return Ok(());
+                };
+                (q.key(), Task::Supplement(Box::new(q)))
+            }
             Some(_) if site.chain_error.is_some() => return Ok(()),
             Some(position) if position["top_level_program"] == goal::UPGRADEABLE_LOADER => {
                 let Some((digest, prior)) =
@@ -739,6 +759,7 @@ impl Probes {
         if let Ok(handle) = thread::Builder::new()
             .name("finalized-position".into())
             .spawn(move || match task {
+                Task::Supplement(q) => q.fetch().map(Box::new).map(Measurement::Supplement),
                 Task::Loader(digest) => {
                     fetch(query, None).map(|obs| Measurement::Loader(digest, Box::new(obs)))
                 }

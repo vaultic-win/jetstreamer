@@ -690,7 +690,7 @@ pub(super) fn collect(
 // splice candidate or remote strings into Rust source or command arguments.
 // The actual reader verifies index/payload checksums and reconstructs account
 // data for every ordered callback in the bucket, including leader skips.
-const VALIDATOR: &str = r#"
+pub(super) const VALIDATOR: &str = r#"
 use jetstreamer_horizon::archive::{ArchiveReader, BlockNotification, EntryRecord, SlotKind, SlotVisitor};
 use sha2::{Digest, Sha256};
 use std::{fs::File, io::{Read, Seek, SeekFrom}, path::PathBuf};

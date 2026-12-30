@@ -94,6 +94,7 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
             format!("diagnostic_accounts:{id}"),
             format!("diagnostic_finalized_position:{id}"),
             format!("diagnostic_finalized_loader:{id}"),
+            format!("diagnostic_signed_message:{id}"),
             format!("diagnostic_opening_rewards:{id}"),
             format!("diagnostic_feature_activations:{id}"),
         ]);
@@ -263,6 +264,7 @@ mod tests {
             "yield:op",
             "diagnostic_finalized_position:op",
             "diagnostic_finalized_loader:op",
+            "diagnostic_signed_message:op",
             "diagnostic_opening_rewards:op",
             "diagnostic_feature_activations:op",
             "repair:ticket",

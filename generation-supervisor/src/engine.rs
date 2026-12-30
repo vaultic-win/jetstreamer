@@ -50,8 +50,13 @@ pub(crate) mod local_playback;
 mod mismatch;
 pub(crate) mod proof_dump;
 pub(crate) mod public_playback;
+mod range_policy;
 pub(crate) mod relief;
+pub use range_policy::WorkerPolicy;
 mod routes;
+#[cfg(test)]
+pub(crate) use routes::automatic::additions as automatic_candidates;
+pub(crate) use routes::automatic::includes as auto_worker_included;
 pub(crate) use routes::{STORE8_SHA, check_worker_ticket};
 pub(crate) mod sbpf_dump;
 mod sizes;
@@ -136,6 +141,9 @@ pub struct Release {
     pub trace_sender: Option<executor::TraceSender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip: Option<crate::tip::capture::Grant>,
+    /// Separate opt-in to controller-built, tested repairs. Absence keeps manual releases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_policy: Option<WorkerPolicy>,
     /// Optional restriction to one reviewed, superseded private
     /// batch member. Never grants publication or peer ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,7 +169,7 @@ pub fn check_config(db: &State, path: &Path, hash: &str) -> Result<(usize, BTree
     let previews = cfg.check_assignments(db, Some(&release))?;
     Ok((cfg.assigned.len() - previews.len(), previews))
 }
-fn executable_volume(path: &Path) -> Result<()> {
+pub(crate) fn executable_volume(path: &Path) -> Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let dir = CString::new(path.as_os_str().as_bytes())?;
     let mut info = std::mem::MaybeUninit::uninit();
@@ -343,6 +351,9 @@ impl Config {
                 .all(|n| (db.config.first..=db.config.last).contains(n)),
             "proof outside observed range"
         );
+        if let Some(policy) = &r.worker_policy {
+            policy.validate(self, &r)?;
+        }
         if let Some(pin) = &r.private_tail_obsolete_sha256 {
             ensure!(
                 self.assigned.contains(&259)
@@ -1421,6 +1432,7 @@ fn queue_charge(mut available: u64, pending: &mut [(bool, i64, u64, u64)]) -> u6
 }
 
 mod dispatch;
+pub(crate) use dispatch::observed_source_clear;
 
 pub(crate) fn ready_for_dispatch(db: &State, e: &Epoch) -> Result<bool> {
     if !Intake::load(&db.conn, &db.config)?.includes(e.epoch) || handoff::queued(db, e.epoch)? {
@@ -4081,6 +4093,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     };
     let mut tracker = crate::tip::Tracker::default();
     let mut checked_binding = 0;
+    let mut checked_repair = 0;
     let mut recover_diagnostics_at = 0;
     let mut binding_valid = !options.follow;
     let mut last_route = 0;
@@ -4315,6 +4328,24 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     },
                 ));
             } else if !repoll && !stop.load(Ordering::SeqCst) && between_batches {
+                // A new release is only a binding. Poll owners again and
+                // adopt it through Runtime::follow before issuing any work.
+                if options.follow
+                    && !options.once
+                    && recovery.is_some()
+                    && release.worker_policy.is_some()
+                    && now() - checked_repair >= 30
+                {
+                    checked_repair = now();
+                    let change = routes::automatic::advance(db, r, stop);
+                    let replaced = matches!(change, Ok(true));
+                    gate(&db.conn, "worker_release", change.map(|_| ()))?;
+                    if replaced {
+                        checked_binding = 0;
+                        dirty = true;
+                        continue;
+                    }
+                }
                 replanned = plan_after_work(db, limits, assigned, replanned)?;
                 dirty |= diagnostic::promote::advance(db, cfg, &r.fence())?;
                 let port = handoff::tick(db, r);

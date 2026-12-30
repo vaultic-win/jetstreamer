@@ -6,7 +6,7 @@ mod flat;
 #[cfg(test)]
 mod flat_tests;
 #[cfg(test)]
-mod worker_tests;
+pub(crate) mod worker_tests;
 use super::*;
 use storage::local::disposable::{Scratch, unused};
 

@@ -467,7 +467,7 @@ struct Commit {
     raw: String,
 }
 impl Commit {
-    fn validate(&self, gate: &Gate<'_>, tree: &str, parents: &[&str], subject: &str) -> Result<()> {
+    fn headers(&self, tree: &str, parents: &[&str], subject: &str) -> Result<()> {
         let (header, message) = self.raw.split_once("\n\n").context("invalid commit")?;
         let mut lines = header.lines();
         ensure!(
@@ -484,11 +484,19 @@ impl Commit {
             lines.next().is_some_and(|s| s.starts_with("author "))
                 && lines.next().is_some_and(|s| s.starts_with("committer "))
                 && lines.next().is_none()
-                && message == format!("{subject}\n")
-                && gate.git(
-                    &["hash-object", "-w", "-t", "commit", "--stdin"],
-                    self.raw.as_bytes()
-                )? == oid(&self.id)?,
+                && message == format!("{subject}\n"),
+            "invalid commit metadata"
+        );
+        Ok(())
+    }
+
+    fn validate(&self, gate: &Gate<'_>, tree: &str, parents: &[&str], subject: &str) -> Result<()> {
+        self.headers(tree, parents, subject)?;
+        ensure!(
+            gate.git(
+                &["hash-object", "-w", "-t", "commit", "--stdin"],
+                self.raw.as_bytes()
+            )? == oid(&self.id)?,
             "invalid commit identity"
         );
         Ok(())
@@ -604,24 +612,134 @@ pub(super) struct Intent {
     merge: Commit,
 }
 impl Intent {
-    pub(super) fn samples_current(&self, rows: &[crate::r2::Observation]) -> Result<bool> {
-        sample_receipt(&self.plan.samples)?;
-        for sample in self.plan.samples["samples"].as_array().unwrap() {
-            let Some(row) = rows.iter().find(|r| sample["epoch"] == r.pair.epoch) else {
-                return Ok(false);
-            };
-            let proof = row.pair.classify()?;
-            if proof.state != crate::r2::InventoryState::ReadyPair
-                || proof.sidecar_sha256.as_deref() != sample["sidecar_sha256"].as_str()
-                || proof.archive_length != sample["archive_bytes"].as_u64()
-                || proof.archive_etag.as_deref() != sample["etag"].as_str()
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+    pub(super) fn qualification(&self) -> Option<&Value> {
+        self.plan.checks.get("qualified_worker")
     }
 
+    pub(super) fn merge_bytes(&self) -> &[u8] {
+        self.merge.raw.as_bytes()
+    }
+
+    pub(super) fn unchanged(&self, expected: &str) -> bool {
+        self.plan.proposal_sha256 == expected && self.plan.candidate_sha256 == expected
+    }
+
+    // Read only the controller's confirmed intent. Neither the proposal
+    // transcript nor the portable summary carries a local regression proof.
+    pub(super) fn shared_receipt(
+        &self,
+        epoch: u64,
+        base: &str,
+        file: &str,
+        expected: &str,
+        state: &Value,
+    ) -> Result<()> {
+        let p = &self.plan;
+        let (target, worker) = super::merge_tests::worker_receipt(file).context("worker suite")?;
+        let mut core = p.checks.clone();
+        if let Some(image) = core
+            .as_object_mut()
+            .and_then(|o| o.remove("qualified_worker"))
+        {
+            let pin = |v: &Value| {
+                v.as_str()
+                    .is_some_and(|s| crate::repair::digest(s, 64) && s.bytes().any(|b| b != b'0'))
+            };
+            ensure!(
+                p.file.starts_with("historical-runtime/v1_8_11/")
+                    && image["tree"] == p.tree
+                    && image.as_object().is_some_and(|o| if p.tip == p.source {
+                        o.len() == 3
+                    } else {
+                        o.len() == 4 && pin(&image["previous_build"])
+                    })
+                    && pin(&image["policy"])
+                    && pin(&image["sha256"]),
+                "invalid release image"
+            );
+        }
+        let unit = p.checks["unit"].as_str().context("check unit")?;
+        let id = uuid::Uuid::parse_str(
+            unit.strip_prefix("gs-check-")
+                .and_then(|v| v.strip_suffix(".service"))
+                .context("worker check identity")?,
+        )?;
+        let reviewer = uuid::Uuid::parse_str(&p.reviewer)?;
+        let remote = state["remote_tip"].as_str().context("remote tip")?;
+        for oid in [&p.tip[..], &p.tree, &self.head.id, &self.merge.id, remote] {
+            ensure!(
+                crate::repair::digest(oid, 40) && oid.bytes().any(|b| b != b'0'),
+                "invalid object"
+            );
+        }
+        ensure!(
+            p.epoch == epoch
+                && p.source == base
+                && p.file == file
+                && self.unchanged(expected)
+                && p.tip != self.head.id
+                && p.tip != self.merge.id
+                && self.merge.id != self.head.id
+                && remote != p.tip
+                && remote != self.head.id
+                && (1..=3).contains(&p.rounds)
+                && !reviewer.is_nil()
+                && reviewer.to_string() == p.reviewer
+                && id.get_version_num() == 4
+                && unit == format!("gs-check-{}.service", id.simple())
+                && p.samples["validator_sha256"] == sha(super::samples::VALIDATOR)
+                && core
+                    == json!({"status":"passed","tree":p.tree,"target":target,"offline":true,
+                "archive_regression":true,"permanent_fix_review":true,"unit":unit,
+                "elapsed_ms":p.checks["elapsed_ms"].as_u64().context("duration")?,
+                "historical_worker":worker})
+                && *state
+                    == json!({"status":"merged","merge":self.merge.id,"head":self.head.id,
+                "remote_tip":remote,"candidate_sha256":expected,"proposal_sha256":expected,
+                "tree":p.tree,"receipt":p.digest()?}),
+            "different tested worker merge"
+        );
+        validate_advice(&p.edit)?;
+        ensure!(
+            !p.edit.original.trim().is_empty()
+                && !p.edit.replacement.trim().is_empty()
+                && p.edit.original != p.edit.replacement,
+            "empty edit"
+        );
+        let (title, message) = p.titles()?;
+        self.head.headers(&p.tree, &[&p.tip], &title)?;
+        self.merge
+            .headers(&p.tree, &[&p.tip, &self.head.id], &message)
+    }
+
+    pub(super) fn samples_current(&self, rows: &[crate::r2::Observation]) -> Result<bool> {
+        current_pairs(&self.plan.samples, rows)
+    }
+
+    pub(super) fn sample_proof(&self) -> &Value {
+        &self.plan.samples
+    }
+}
+
+pub(super) fn current_pairs(samples: &Value, rows: &[crate::r2::Observation]) -> Result<bool> {
+    sample_receipt(samples)?;
+    for sample in samples["samples"].as_array().unwrap() {
+        let Some(row) = rows.iter().find(|r| sample["epoch"] == r.pair.epoch) else {
+            return Ok(false);
+        };
+        let proof = row.pair.classify()?;
+        if proof.state != crate::r2::InventoryState::ReadyPair
+            || proof.sidecar_sha256.as_deref() != sample["sidecar_sha256"].as_str()
+            || proof.archive_length != sample["archive_bytes"].as_u64()
+            || proof.archive_etag.as_deref() != sample["etag"].as_str()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+impl Intent {
     pub(super) fn parent(&self) -> &str {
         &self.plan.tip
     }
@@ -645,7 +763,7 @@ impl Intent {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::time::Duration;
 
@@ -677,7 +795,7 @@ mod tests {
         Ok(())
     }
 
-    fn samples() -> Value {
+    pub(in crate::recovery::agent) fn samples() -> Value {
         let rows = [201u64, 230, 298].map(|epoch| {
             let ranges = [(0, 64), (64, 512), (4096, 256), (4352, 48)].map(|(offset, bytes)| {
                 json!({"offset":offset,"bytes":bytes,"sha256":sha(format!("{epoch}:{offset}"))})

@@ -80,7 +80,7 @@ fn campaign_at(
     Order,
     ResultFile,
 )> {
-    let (tmp, _, _, _, mut original, mut order, mut result) = fixture()?;
+    let (tmp, _, _, _, original, order, result) = fixture()?;
     let db = State::open(
         &tmp.path().join("worker-state"),
         Some(Campaign::new(
@@ -91,11 +91,22 @@ fn campaign_at(
         )?),
         true,
     )?;
+    let (e, ticket, original, previous, result) = add_case(&db, n, original, order, result)?;
+    Ok((tmp, db, e, ticket, original, previous, result))
+}
+
+fn add_case(
+    db: &State,
+    n: u64,
+    mut original: Order,
+    mut order: Order,
+    mut result: ResultFile,
+) -> Result<(Epoch, String, Order, Order, ResultFile)> {
     let mut e = db.epoch(n)?;
     e.inventory = "missing".into();
     e.snapshot_bytes = original.plan.snapshot.size;
     e.transition(Phase::Planned, "test")?;
-    allocate(&db, &mut e)?;
+    allocate(db, &mut e)?;
     let path = |i: usize| {
         db.config
             .root
@@ -156,14 +167,29 @@ fn campaign_at(
             serde_json::to_string(&original)?
         ],
     )?;
-    finished(&db, &mut e, &original, &result)?;
+    finished(db, &mut e, &original, &result)?;
     let ticket: String = db
         .conn
-        .query_row("SELECT id FROM tickets", [], |r| r.get(0))?;
+        .query_row("SELECT id FROM tickets WHERE epoch=?", [n], |r| r.get(0))?;
     put(&db.conn, "pause", &false)?;
     order.plan.epoch = n;
-    let previous = traced(&db, &order)?;
-    Ok((tmp, db, e, ticket, original, previous, result))
+    let previous = traced(db, &order)?;
+    Ok((e, ticket, original, previous, result))
+}
+
+pub(crate) fn add_signed_case(db: &State, n: u64) -> Result<(tempfile::TempDir, String)> {
+    let (tmp, _, _, _, original, order, result) = fixture()?;
+    let (mut e, id, old, diag, mut r) = add_case(db, n, original, order, result)?;
+    reserve(db, &mut e, &id, old.id, &diag)?;
+    private(&diag.plan.root)?;
+    created(&diag)?;
+    publish(&diag.dir.join("order.json"), &serde_json::to_vec(&diag)?)?;
+    mismatch(&mut r, &diag, false)?;
+    r.replay_failure.as_mut().unwrap()["execution_mismatch"]["signature_sha256"] =
+        json!(sha(n.to_string()));
+    finish(db, &mut e, &diag, Some(&r))?;
+    retire(db, &diag, i64::MAX, || Ok(()))?;
+    Ok((tmp, id))
 }
 
 #[test]
@@ -445,4 +471,14 @@ fn production_repair_requires_matching_drained_observation_even_after_cleanup() 
     assert!(worker_candidate(&db, e.epoch, &ticket, &fix).is_err());
     assert!(valid(&e, &fix).is_err());
     Ok(())
+}
+
+pub(crate) fn signed_fixture(n: u64) -> Result<(tempfile::TempDir, State, Epoch, String)> {
+    let (tmp, db, mut e, id, old, order, mut r) = campaign_at(n)?;
+    reserve(&db, &mut e, &id, old.id, &order)?;
+    mismatch(&mut r, &order, false)?;
+    r.replay_failure.as_mut().unwrap()["execution_mismatch"]["signature_sha256"] =
+        json!(sha("signature"));
+    finish(&db, &mut e, &order, Some(&r))?;
+    Ok((tmp, db, e, id))
 }

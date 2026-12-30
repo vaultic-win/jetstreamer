@@ -49,6 +49,14 @@ pub(super) fn source_clear(db: &State, destination: &r2::Destination, e: &Epoch)
         // Delivery authorizes its own predecessor against a fresh inspection.
         return Ok(true);
     }
+    observed_source_clear(db, destination, e)
+}
+
+pub(crate) fn observed_source_clear(
+    db: &State,
+    destination: &r2::Destination,
+    e: &Epoch,
+) -> Result<bool> {
     let index = e
         .epoch
         .checked_sub(db.config.first)

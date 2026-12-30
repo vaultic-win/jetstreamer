@@ -2,6 +2,7 @@
 //! issuer and the controller still qualify each ticket independently.
 use super::*;
 use replay::WorkerRepair;
+pub(in crate::engine) mod automatic;
 mod plan;
 pub use plan::plan_worker_repairs;
 
@@ -246,7 +247,7 @@ pub(super) fn review(db: &State, cfg: &Config, release: &Release) -> Result<()> 
 mod tests {
     use super::*;
 
-    fn fixture(dir: &Path) -> Result<(Config, Release, WorkerRepair)> {
+    pub(super) fn fixture(dir: &Path) -> Result<(Config, Release, WorkerRepair)> {
         let n = 290;
         let mut template = replay::tests::single_epoch(dir, n);
         let worker = template.workers[replay::runtime(n)?].clone();

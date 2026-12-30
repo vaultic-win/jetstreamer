@@ -1,14 +1,19 @@
 //! The controller owns the ticket. One isolated Codex thread per epoch
 //! continues across attempts. It can request a handback, never run it.
 mod comparison;
+mod consensus;
 mod escalation;
+mod investigation;
 mod pace;
+mod shared;
 use super::*;
 use crate::{engine, repair, storage};
 use agent::goal::{self, Failure, Focus, Outcome, Reply};
 use agent::review::Review;
 pub(crate) use comparison::{confirmed_deploy, confirmed_ed25519, confirmed_vm_call};
 use rusqlite::Connection;
+pub(super) use shared::panel::recover as recover_comparisons;
+pub(crate) use shared::{Offer, offer, retain_build};
 use std::collections::BTreeSet;
 
 const GENERATION: &str = "lane-agent-generation";
@@ -49,6 +54,12 @@ struct Session {
     pace: Option<pace::Pace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     escalation: Option<escalation::Escalation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    investigation: Option<investigation::Investigation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vote: Option<shared::Ballot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compared: Option<String>,
     // Scheduling only. A release for a different ticket must not wake this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worker_notice: Option<String>,
@@ -117,7 +128,7 @@ fn diagnostic(db: &State, n: u64, id: &str) -> Result<Option<V>> {
 
 // The caller supplies a checked, closed diagnostic. Reconstruct the pinned
 // observation chain even if the ticket has since moved on to a successor.
-fn reattach_comparison(c: &Connection, view: &V) -> Result<V> {
+pub(crate) fn reattach_comparison(c: &Connection, view: &V) -> Result<V> {
     let mut v = view.clone();
     if let Some(fields) = v.as_object_mut() {
         fields.remove("finalized_position");
@@ -164,6 +175,10 @@ fn marker(v: &V) -> Option<(String, String)> {
         "failed+opening-rewards"
     } else if v["finalized_position"]["loader"].is_object() {
         "failed+deployment"
+    } else if v["finalized_position"]["signed_vote"].is_object() {
+        "failed+signed-vote"
+    } else if v["finalized_position"]["account_privileges"].is_object() {
+        "failed+account-privileges"
     } else if v.get("finalized_position").is_some() {
         "failed+position"
     } else {
@@ -666,20 +681,29 @@ enum Response {
     // Keep the response timestamp even if the controller pauses before collection.
     Chat(Box<Reply>, Option<V>, i64),
     Merge(Box<Review>),
+    Evidence(V),
 }
 type AgentResult = std::result::Result<Response, Failure>;
 #[derive(Default)]
 pub(super) struct Queue {
     jobs: BTreeMap<String, Job>,
     probes: comparison::Probes,
+    comparison: Option<shared::panel::Active>,
     poll: i64,
 }
 impl Queue {
     pub(super) fn len(&self) -> usize {
         self.jobs.len()
+            + self
+                .comparison
+                .as_ref()
+                .map_or(0, shared::panel::Active::len)
     }
     pub(super) fn join(&mut self) {
         self.probes.join();
+        if let Some(active) = self.comparison.take() {
+            active.join();
+        }
         for j in std::mem::take(&mut self.jobs).into_values() {
             let _ = j.handle.join();
         }
@@ -693,15 +717,36 @@ impl Queue {
         cancel: &Arc<AtomicBool>,
         capacity: usize,
     ) -> Result<()> {
-        self.poll_with(
+        self.poll_queue(
             db,
             Some((runtime, cfg)),
             capacity,
+            Some(cancel),
             |n, focus, prompt, review, activity| {
                 let rows = if review.is_some() {
                     inventory(db, &runtime.destination).map_err(std::io::Error::other)?
                 } else {
                     vec![]
+                };
+                let policy = if review.is_some() && prompt["request"]["range_eligible"] == true {
+                    runtime
+                        .validate(db)
+                        .map_err(std::io::Error::other)?
+                        .worker_policy
+                        .filter(|p| p.allows(n, now()) && p.base_revision == cfg.revision)
+                        .map(|policy| {
+                            let parents = shared::retained::parents(db, runtime, &policy)?;
+                            let awaiting = shared::retained::awaiting(db, runtime, &policy)?;
+                            Ok::<_, anyhow::Error>(agent::review::BuildPolicy {
+                                policy,
+                                parents,
+                                awaiting,
+                            })
+                        })
+                        .transpose()
+                        .map_err(std::io::Error::other)?
+                } else {
+                    None
                 };
                 let cfg = cfg.clone();
                 let cancel = cancel.clone();
@@ -714,8 +759,20 @@ impl Queue {
                     .spawn(move || {
                         if let Some(review) = review {
                             return Ok(Response::Merge(Box::new(
-                                review.advance(cfg, n, rows, &cancel, &activity),
+                                review.advance(cfg, n, rows, policy, &cancel, &activity),
                             )));
+                        }
+                        if prompt["request"].get("evidence_task").is_some() {
+                            activity.report("Collecting repair evidence");
+                            return goal::investigate::run(
+                                cfg,
+                                n,
+                                focus,
+                                &prompt["request"],
+                                &cancel,
+                            )
+                            .map(Response::Evidence)
+                            .map_err(|_| Failure::Transient);
                         }
                         let mut prompt = prompt;
                         let opinion = escalation::consult(&mut prompt, focus, |other, request| {
@@ -735,11 +792,29 @@ impl Queue {
         )
     }
 
+    #[cfg(test)]
     fn poll_with(
         &mut self,
         db: &State,
         runtime: Option<(&engine::Config, &agent::Config)>,
         capacity: usize,
+        launch: impl Fn(
+            u64,
+            Focus,
+            V,
+            Option<Review>,
+            goal::Activity,
+        ) -> std::io::Result<JoinHandle<AgentResult>>,
+    ) -> Result<()> {
+        self.poll_queue(db, runtime, capacity, None, launch)
+    }
+
+    fn poll_queue(
+        &mut self,
+        db: &State,
+        runtime: Option<(&engine::Config, &agent::Config)>,
+        capacity: usize,
+        cancel: Option<&Arc<AtomicBool>>,
         launch: impl Fn(
             u64,
             Focus,
@@ -783,6 +858,11 @@ impl Queue {
                 )?;
                 return Err(error);
             }
+        }
+        // Collect every completed decision before assigning comparisons or
+        // a first merge. A short window absorbs staggered proposal arrivals.
+        if let (Some((cfg, agent)), Some(cancel)) = (runtime, cancel) {
+            shared::panel::tick(self, db, cfg, agent, cancel, capacity)?;
         }
         let mut q=db.conn.prepare("SELECT epoch,id FROM tickets WHERE result IS NULL AND json_extract(request,'$.class')!='transport'
             AND NOT EXISTS(SELECT 1 FROM epochs e JOIN settings s ON s.k='diagnostic_candidate:'||e.epoch
@@ -842,9 +922,18 @@ impl Queue {
             } else {
                 s.due
             };
+            let due = if runtime.is_some()
+                && !waiting
+                && s.evidence_due(now())
+                && shared::available(db, *n, id)?
+            {
+                due.min(now())
+            } else {
+                due
+            };
             sessions.insert(id.clone(), (s, replay, waiting, due));
         }
-        // Keep nearby evidence in ticket order, independent of dispatch priority.
+        // Keep coordination independent of dispatch priority.
         let peers = open.clone();
         open.sort_by_key(|(_, id)| sessions[id].3);
         let mut busy: BTreeSet<_> = self.jobs.values().map(|j| j.epoch).collect();
@@ -874,6 +963,9 @@ impl Queue {
                 continue;
             }
             let epoch = db.epoch(n)?;
+            if epoch.held || epoch.imported {
+                continue;
+            }
             let can_hand_back = idle(&epoch, replay.as_ref());
             if let Some(status) = away(db, &epoch)? {
                 s.next(status);
@@ -912,6 +1004,15 @@ impl Queue {
                 })?;
                 continue;
             }
+            // Verifying a committed merge does not consume a model slot.
+            if let Some((cfg, _)) = runtime
+                && s.review.is_some()
+                && s.vote.is_some()
+                && !blocked(&db.conn)?
+                && shared::reuse(db, cfg, &peers, n, id, s)?
+            {
+                continue;
+            }
             if self.len() >= capacity {
                 if s.status.is_empty() {
                     s.status = "assigned".into();
@@ -919,21 +1020,8 @@ impl Queue {
                 }
                 continue;
             }
-            let at = incident["exited_at"].as_i64().context("missing exit")?;
-            let mut nearby = vec![];
-            for (other, k) in &peers {
-                if *other != n
-                    && let Ok(Some(peer)) = repair::lane_incident(db, *other, k)
-                    && peer["exited_at"]
-                        .as_i64()
-                        .is_some_and(|t| t.abs_diff(at) <= 1800)
-                {
-                    nearby.push(peer);
-                    if nearby.len() == 4 {
-                        break;
-                    }
-                }
-            }
+            // Time proximity does not establish a common failure. Keep all
+            // model turns private to one epoch, including proposal wording.
             if s.turns == 0 && !incident["reader_sha256"].is_null() {
                 s.focus = Focus::Delivery
             }
@@ -1004,18 +1092,19 @@ impl Queue {
             } else {
                 None
             };
-            if !s.review_due(
+            let scheduled = s.review_due(
                 now(),
                 basis.as_ref(),
                 runtime.and_then(|(cfg, _)| cfg.replay.worker_repairs.get(&n)),
-            ) {
-                continue;
-            }
-            let mut request = json!({"epoch":n,"role":"controller","incident":incident,"nearby":nearby,
+            );
+            let mut request = json!({"epoch":n,"role":"controller","incident":incident,"nearby":[],
                 "runtime_selection":if inspect.is_none() { repair::lane_selection(db, n, id) } else { None },
                 "retry_basis":basis,"pull_request":s.review.as_ref().map(Review::summary),
                 "review_only":inspect.is_some(),"capacity_pressure":can_hand_back && pressure(db)?,"source_focus":s.focus,
                 "turn":s.turns+1,"cycle":s.decisions+1,"previous_status":s.status});
+            if merging && s.vote.is_some() && shared::check_assignment(db, n, id, s)? {
+                request["range_eligible"] = json!(true);
+            }
             if let Some(view) = replay.take() {
                 if inspect.is_none()
                     && let Some(inputs) =
@@ -1034,16 +1123,51 @@ impl Queue {
                 }
                 request["source_focus"] = json!(s.focus);
             }
-            if s.defer_review(&request, revision, rechecked, now())? {
+            let immediate = if !merging
+                && can_hand_back
+                && let Some(runtime) = runtime
+            {
+                match s.prepare_evidence(db, &epoch, id, runtime, &mut request) {
+                    Ok(ready) => ready,
+                    Err(_) => {
+                        db.transaction(|c| {
+                            s.block_evidence(c, n, id)?;
+                            put(c, &key(id), &s)
+                        })?;
+                        continue;
+                    }
+                }
+            } else {
+                false
+            };
+            // Early polls may only dispatch the original evidence task or
+            // its direct follow-up. Keep all normal deadlines intact.
+            if !scheduled && !immediate {
+                continue;
+            }
+            let collecting = request.get("evidence_task").is_some();
+            if !immediate && s.defer_review(&request, revision, rechecked, now())? {
                 db.transaction(|c| put(c, &key(id), &s))?;
                 continue;
             }
-            if !merging && let Some(suggested) = s.next_excerpt(n, &request) {
+            if !merging
+                && !immediate
+                && let Some(suggested) = s.next_excerpt(n, &request)
+            {
                 s.focus = suggested;
                 request["source_focus"] = json!(s.focus);
             }
             let prompt = db.transaction(|c| {
-                if !merging && can_hand_back {
+                if merging && s.vote.is_some()
+                    && let Some((cfg,_)) = runtime
+                    && s.review.as_ref().is_some_and(|r| r.state["status"]=="planned") {
+                    shared::started(db,cfg,&peers,n)?;
+                }
+                if collecting {
+                    event(c,Some(n),"lane_evidence_assigned",&json!({
+                        "ticket":id,"scope":request["evidence_task"]["scope"],"kind":request["evidence_task"]["kind"],
+                        "focus":s.focus, "turn":s.turns+1}))?;
+                } else if !merging && !immediate && can_hand_back {
                     s.reserve_opinion(id, n, revision, &mut request)?;
                 }
                 if let Some(review) = request.get("second_opinion") {
@@ -1056,7 +1180,10 @@ impl Queue {
                 s.context = sha(serde_json::to_vec(&request)?);
                 s.turns += 1;
                 s.generation = Some(db.generation);
-                s.status = if inspect.is_some() {
+                s.status = if collecting {
+                    s.activity=Some("Collecting repair evidence".into());
+                    investigation::COLLECTING
+                } else if inspect.is_some() {
                     "checking merge"
                 } else {
                     "working"
@@ -1122,6 +1249,11 @@ fn release_covers(
             if review.repairs_worker()
                 && fix.ticket_sha256 == engine::diagnostic::ticket_digest(db, n, ticket)? =>
         {
+            if review.state["merge"] == fix.source_revision
+                && engine::auto_worker_included(db, n, fix, &sha(serde_json::to_vec(review)?))?
+            {
+                return Ok(Some(true));
+            }
             &fix.source_revision
         }
         _ => &release.source_revision,
@@ -1161,6 +1293,31 @@ fn finish(
             && !get::<bool>(c, "drain")?.unwrap_or(false)
             && away(db, &epoch)?.is_none()
             && runtime.is_none_or(|(r, _)| r.assigned.contains(&n));
+        // Revalidate the primary follow-up under the same assignment as the
+        // specialist. The request preserves the optional manifest projection.
+        let collecting = request.get("evidence_task").is_some();
+        let scoped = collecting || request.get("investigation_scope").is_some();
+        let scope = if scoped
+            && current
+            && can_hand_back
+            && !epoch.held
+            && !epoch.imported
+            && epoch.phase == Phase::Repair
+            && shared::available(db, n, id)?
+            && get::<i64>(c, GENERATION)? == Some(db.generation)
+            && get::<i64>(c, "generation")? == Some(db.generation)
+            && let Some((cfg, agent)) = runtime
+        {
+            let rev = agent.revision.as_str();
+            let pin = investigation::scope(id, (rev, cfg.ownership.sha256.as_str()), request)?;
+            (request["investigation_scope"] == pin
+                && !matches!(&reply, Ok(Response::Chat(answer, ..)) if answer.revision != rev))
+            .then_some((rev, pin))
+        } else {
+            None
+        };
+        let drift = scope.is_some() && s.check_evidence(db, &epoch, id, request).is_err();
+        let current = current && (!scoped || (scope.is_some() && !drift));
         let mut message = json!({"epoch":n,"role":"agent","context":context,"turn":s.turns});
         if current {
             // A disposition can supersede a final, not-yet-polled update.
@@ -1172,7 +1329,24 @@ fn finish(
                 s.activity = Some(update);
             }
         }
-        if let Ok(Response::Merge(review)) = &reply {
+        if drift {
+            s.block_evidence(c, n, id)?;
+            message["role"] = json!("controller");
+        } else if collecting {
+            s.finish_evidence(
+                c,
+                request,
+                &mut message,
+                scope.as_ref().map(|(r, p)| (*r, p.as_str())),
+                &reply,
+            )?;
+        } else if scoped && !current {
+            // A stale primary cannot consume the review, cast a ballot or
+            // influence the next turn's focus and failure counters.
+            s.next("stale evidence review");
+            s.repair_eta = None;
+            message["role"] = json!("controller");
+        } else if let Ok(Response::Merge(review)) = &reply {
             ensure!(
                 request["review_only"] == true && s.review.is_some(),
                 "unexpected merge result"
@@ -1182,6 +1356,7 @@ fn finish(
             let (label, delay) = match status["status"].as_str() {
                 Some("awaiting_access") => ("needs SSH agent", 300),
                 Some("tested") => ("tested, ready to push", 1),
+                Some("waiting_release") => ("waiting for preceding worker release", 30),
                 Some("waiting_inventory") => ("waiting for verified R2 samples", 60),
                 Some("contended") => ("branch advanced, retesting", 5),
                 Some("corruption") => ("R2 corruption, merge blocked", 300),
@@ -1212,6 +1387,9 @@ fn finish(
                 )?;
             }
             message["reply"] = json!(answer);
+            if current && let Some(track) = &mut s.investigation {
+                track.primary_reviewed(request);
+            }
             s.record_review(current, answer, now());
             let source = s.focus;
             s.decisions += 1;
@@ -1253,9 +1431,22 @@ fn finish(
                 && let Some(review) = Review::new(source, answer)
             {
                 s.merge_context = Some(merge_context(id, &request["incident"], replay.as_ref())?);
+                s.vote = shared::cast(
+                    db,
+                    n,
+                    id,
+                    &review,
+                    answer,
+                    s.merge_context.as_deref().unwrap(),
+                    request,
+                )?;
                 s.review = Some(review);
                 s.next("preparing merge");
-                s.due = now() + 5;
+                s.due = if let Some(ballot) = &s.vote {
+                    shared::panel::due(c, n, ballot, now())?
+                } else {
+                    now() + 5
+                };
             } else {
                 match answer.decision.outcome {
                     Outcome::RequestMoreTime => s.next("continuing"),
@@ -1319,6 +1510,8 @@ fn finish(
             }
         } else if let Err(f) = &reply {
             s.failed(*f, current.then_some(request));
+        } else {
+            anyhow::bail!("unsolicited evidence response");
         }
         if unchanged && s.status != "returned for retry" {
             s.intervention(db, n)?;

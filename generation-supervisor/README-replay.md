@@ -301,7 +301,7 @@ E282 needs a separate comparison because its passive loader stopped at an Ed2551
 
 The supervisor permits one isolated comparison on E282 attempt 1. Production and the retired passive loader must agree on the signed failure at slot 121898426, entry 898, transaction 3227, instruction 0. The finalized transaction must have succeeded and match the zero-account Ed25519 instruction. Reservation spends the comparison even if launch fails. The E273 and E295 combined worker remains separate. Production keeps its original worker and retry requirements.
 
-Before binding the E282 pin, qualify a controller and status readers that understand `ed25519_only_worker`. Older readers reject that field. New production orders record the full grant even though they run the base worker. Keep the original binaries and releases for already running jobs.
+Before binding the E282 pin, qualify a controller and status readers that understand `ed25519_only_worker`. Older readers reject that field. Production orders retain the observer pins and select only their own epoch’s production worker. Keep the original binaries and releases for already running jobs.
 
 For E273, retain the exact passive loader, return-data and Ed25519 pins and add `--opening-273` to `qualify-trace` only after independent review. This enables one private comparison against the combined worker. The pinned first-block census must show eight skipped slots before 117936008. The closed production and loader runs must agree on the signed vote failure at 117936009. The supervisor rechecks the predecessor Bank at 117935999, the opening freeze and reward records, and the exact three surviving feature accounts for Ed25519, log data and return data.
 
@@ -438,6 +438,16 @@ The controller closes the original ticket only when it accepts the archive into 
 
 An unexplained crash deserves investigation. A signal or coincident exit time alone proves neither exhaustion nor a code defect. When a guardian proves a memory, runtime or disk limit, the coordinator checks for a real resource correction and a fresh fit. The source agent investigates unsupported behavior in `account-updates`. Transport retries retain their separate policy.
 
+After a blocked answer without an edit, the controller can schedule read-only checks in the same repair queue. The ticket must be local, idle and eligible for a source change, with no pending retry, merge review or capacity pressure. Each check concerns one epoch. The controller keeps other agents' conversations and proposals private.
+
+| Check | Evidence |
+| --- | --- |
+| `trace_history` | For a completed or failed diagnostic, compare the production stop with up to twelve closed diagnostics. Verify the replacement chain, selected observers, signed transaction positions and outcomes where available. |
+| `source_comparison` | Compare the selected and related source excerpts with the ordered and observer revisions where known. An identical excerpt does not establish that two files match. |
+| `release_check` | Check assignment, worker enrollment and diagnostic closure. A missing observation stays unknown. |
+
+Each check allows up to three starts per evidence set and four minutes per advisor call. The controller records `lane_evidence_assigned` and `lane_evidence_checked`. It checks the ticket, incident, diagnostic, replay inputs, runtime and revision pins again before accepting a finding. The original agent reviews each finding or unavailable check before the next assignment. Only that agent can propose an edit or request a retry.
+
 The replay incident's `capture` section distinguishes an absent or null embedded failure report from a validated v2 report. A v2 report can contain resource counters without a retained stderr excerpt. The exit code and signal belong to the replay node. The last memory sample can follow worker teardown. Goal and disposition prompts carry the same evidence limits, including on resume. The coordinator records the planned runtime, warmup and root checkpoints with a new repair request when it can verify the order’s pinned manifest and bootstrap. These fields describe the plan. They cannot tell you which checkpoint the worker reached.
 
 A resumed repair review receives the same planned ranges when the pinned manifest is still available. The supervisor compares the two base plans after excluding the workspace root and storage paths. The diagnostic can select different executables through tracing even when those plans match. Each order reports whether it requested a local slot-range override. A missing override digest alone says nothing about slot coverage. A clean diagnostic exit cannot certify a production archive or authorize a retry.
@@ -449,6 +459,8 @@ After the first repair decision, a replay investigation can compare the ordered 
 Follow-ups can also trace transaction counts through entry assembly and legacy encoding (`reader` or `replay`), the final checkpoint refresh and evidence checks (`replay`), and slot emission through archive flush and sync (`response` or `replay`). The coordinator adds each group only if it fits after the earlier evidence. Source limits cannot establish the size of an actual entry, the last present slot, or how far a failed attempt progressed.
 
 For a failed diagnostic tied to the same epoch and original operation, replay and response follow-ups can receive `ordered_build.instruction_context` alongside the comparison. When the archive expected success and the worker reported `ProgramFailedToComplete`, the group shows the Bank recording flags and BPF loader error paths. For `Custom(2)` with a successful finalized vote instruction at the same slot, transaction and instruction index, it shows child Bank creation and the SlotHashes update. A positional match alone cannot establish transaction identity. These excerpts describe possible paths and cannot recover missing VM logs or actual Bank state.
+
+Two comparisons can supplement a pinned finalized position. The coordinator rechecks the public block, unique signature and signed legacy message. For E232's vote `Custom(2)`, `finalized_position.signed_vote` reports the last voted slot and Bank hash, plus agreement with a distinct vote when available. It cannot recover the local Bank hash. For E300's `MissingAccount` versus `PrivilegeEscalation`, `finalized_position.account_privileges` reports ordered and repeated account indices and declared signer and write permissions. Optional inner instruction indices come from RPC metadata. They cannot establish runtime permissions or identify the failing invocation.
 
 When present, `worker_execution.matched.vote.boundary` records the opening Bank at freeze, its predecessor slot and Bank hash, capitalization, signature count and last blockhash. The transition covers child construction only. It includes write versions, the SlotHashes write and optional staking and voting reward totals. An unavailable reward lock or oversized list leaves totals unknown. The worker never rescans account storage. When a matching finalized transaction succeeds, the coordinator can check signed votes for that predecessor in the same block and, if needed, one linked parent block. A matching vote is supporting evidence only. The last blockhash cannot stand in for a Bank hash. Missing or conflicting votes leave the original comparison intact.
 
@@ -462,9 +474,9 @@ The coordinator waits for the matching terminal goal and completed turn before a
 
 After three blocked answers on the same evidence without an edit, the next eligible investigation gets an independent second opinion. The controller reserves one review per set of evidence and at most three per ticket. A controller restart preserves these limits. The reviewer uses the same agent slot, reads a different source excerpt and has up to four minutes. It can suggest a correction, a regression test or a missing observation. Only the original agent can propose the edit or request a retry. If the reviewer is unavailable, the investigation continues. Active diagnostics, capacity pressure and merge checks take precedence.
 
-Run `diagnose --epoch N` with the campaign state to see `repair_agent.escalation`. For `inspect_evidence`, compare the proposed next check with the retained failure and diagnostic. For `inspect_agent`, follow the operator intervention steps below. For `qualify_release`, verify the merged correction in the intended release before binding it. The controller checks again every five minutes while it awaits that release. The private event log records `lane_opinion_reserved`, `lane_opinion_returned` and `lane_escalated`. Advice cannot grant a retry, authorize a release or change an assignment.
+Run `diagnose --epoch N` with the campaign state to see `repair_agent.escalation`. For `inspect_evidence`, compare the proposed next check with the retained failure and diagnostic. For `inspect_agent`, follow the operator intervention steps below. For `qualify_release`, check whether the [preapproved worker policy](#preapprove-a-v1811-worker-repair) covers the merge. Otherwise verify and bind the release manually. The controller checks again every five minutes while it awaits a release. The private event log records `lane_opinion_reserved`, `lane_opinion_returned` and `lane_escalated`. Advice cannot grant a retry, authorize a release or change an assignment.
 
-When a repair repeatedly asks for more time with a blocked goal and no edit, the controller compares the incident, nearby failures, runtime selection, diagnostic, replay inputs and pinned revisions. After twelve such answers on the same evidence, revisiting a source focus waits one hour, then two, then at most four. The controller still checks the evidence at the ordinary review interval (at most 30 minutes). These checks take no agent turn. New evidence, a new source focus, a retry basis or measured capacity pressure bypasses the extra wait. Diagnostic transitions and operator rechecks can wake the thread sooner. Provider cooldowns, active diagnostics, merge checks and retry requirements still apply.
+After twelve blocked answers without an edit on unchanged evidence, revisiting a source focus waits one hour, then two, then at most four. The controller still checks this ticket’s evidence at the ordinary review interval (at most 30 minutes) without starting a model turn. New evidence, a new source focus, a retry basis or measured capacity pressure bypasses the extra wait. Diagnostic transitions and operator rechecks can wake the thread sooner. Provider cooldowns, active diagnostics, merge checks and retry requirements still apply.
 
 | Outcome | Controller action |
 |---|---|
@@ -506,7 +518,45 @@ Missing access, stale inventory and unavailable checks can delay the merge until
 
 Give the prompt to the investigating chat. It includes the affected archive and triggering repair, UTC time, exact byte ranges and hashes, evidence identifier and read-only checks. New bucket alerts also include slot coverage. The prompt is generated locally from the active alert and its matching saved receipt. If those disagree, inspect the originals privately and keep merges blocked. Never paste raw `explain --evidence` output into a chat. The alert survives restart. The merge workflow never rewrites R2 objects.
 
-**Merged, awaiting release** means the operator must qualify and bind a release containing the merge. A three-way comparison checks that the repair survived later edits to the same file. Keep the required Git history available locally. A retry also requires a completed goal, the current one-use retry basis, drain and fresh admission checks.
+**Merged, awaiting release** means the controller still needs proof that the active release includes the repair. By default the issuer qualifies and binds that release manually. Keep the required Git history available for the three-way comparison against later edits. An eligible preapproved worker can instead use its own enrollment receipt and subsequent `release_bound` event. Either route still requires a completed goal, a current one-use retry basis, physical drain and fresh admission checks.
+
+#### Share a tested worker merge
+
+The controller compares independent proposals from open local tickets. A vote requires a failed diagnostic tied to the original attempt and a matching finalized signature and instruction index. The controller groups votes by runtime, parent and worker digests, top-level program and expected and actual outcomes. Consensus requires two or more epochs with distinct threads, tickets, evidence contexts and failures. Every current vote in the group must match the same base revision, source focus, original file digest and proposed file digest. Dissent prevents sharing. Individual reviews can still proceed.
+
+For v1.8.11, the first proposal opens a 30-second window. Later proposals in the group share the same deadline. If two to four lanes propose different changes to the exact same lines and the queue has room, each gets one private comparison. The controller checks the Rust again and shuffles the choices separately for each advisor. Each advisor sees its own discrepancy, the source excerpt and anonymous edits. It receives no peer messages, instructions, vote counts or identities. It can choose one edit or abstain.
+
+A comparison has 120 seconds including parsing, with at most 90 seconds for the advisor. The controller must confirm unanimous replies from distinct fresh threads and recheck the original evidence, voters and release. It records all votes in one transaction. Dissent, abstention, timeout, a changed group or an interrupted comparison leaves each ticket with its original proposal. The controller allows one comparison per evidence context. Check the `lane_comparison_started`, `lane_comparison_agreed`, `lane_comparison_finished` and `lane_comparison_interrupted` events.
+
+The first runnable review performs the mandatory checks and push. An agreeing ticket that has yet to start checks can wait within the original validation window, then adopt the confirmed merge after the controller checks the exact edit, test receipt and all three sampled R2 pairs again. Look for `lane_patch_vote`, `lane_consensus` and `lane_shared_merge`. Adoption grants no push or retry. An adopted review cannot supply a merge to another ticket.
+
+#### Preapprove a v1.8.11 worker repair
+
+**Optional.** To let a continuous `run --follow --repair-lanes` controller bind a tested worker, the issuer adds `worker_policy` to the ownership release alongside `trace_sender`. Use `--diagnostic-replays` to acquire new diagnostic evidence. Omit the policy for manual releases. The placeholders and zero expiry deliberately fail validation.
+
+```json
+{
+  "worker_policy": {
+    "first": 274,
+    "last": 280,
+    "base_revision": "<40-lowercase-hex-repair-commit>",
+    "base_worker_sha256": "<64-lowercase-hex-original-worker-digest>",
+    "valid_until": 0
+  }
+}
+```
+
+Every epoch in the inclusive range must already be assigned and exclusive, use `solana-v1.8.11` and have no transfer or private tail. Pin the original production worker. Set the expiry to a future Unix timestamp in seconds no later than the ownership expiry. Refresh the config's ownership digest and use the ordinary `check` and `bind` procedure. Wait for `release_bound` before adding worker entries.
+
+Set `base_revision` to the repair source `--revision`. The first build requires that exact branch tip. A later build can use a previously enrolled merge at the tip under the same policy if the target file still matches the original. The controller waits for the earlier binding to take effect before using that merge. Overlapping edits require fresh qualification.
+
+Only an unchanged proposal with a current vote can add the [isolated release build](src/recovery/agent/merge_tests/README.md#build-an-ordinary-release-worker) after mandatory tests and sample playback. If this build fails or the policy expires during it, the controller cannot seal that test result. Automatic enrollment requires a changed worker digest and a confirmed merge recorded as the remote tip. A revised edit, an already-present change without a tested receipt or a policy mismatch requires separate qualification.
+
+Between maintenance batches the controller checks the active binding and fresh inventories. The artifact and worker filesystems must allow writes and execution. Pause, drain, pending reports or control requests, an existing `approved_runtime` pin and publication, binding or recovery errors block enrollment. Each target needs its own open local repair, matching failed plan and drained diagnostic, local inputs, absent archive and marker, and settled status. Holds, active owners and pending retries exclude a target.
+
+The controller may enroll the originating ticket alone. It allows up to a minute for agreeing proposals to adopt the tested merge. The controller retains a compact build receipt with a `worker_build_checked` event. A later `release_bound` event for the same config proves adoption. A new ticket can then join even after the original epoch's detailed records have been retired. It needs an independent vote, agreement with the original and all current votes in the group, and matching evidence for the enrolled image, tests and sampled pairs. Both epochs must remain within the unexpired policy.
+
+The controller seals a new ownership file and config under `$STATE/qualified-workers`, adding matching entries to `trace_sender.worker_repairs` and `replay.worker_repairs`. It probes the executables and rechecks the evidence before publishing the binding. Check `gate:worker_release` for errors. Each ticket needs its own `qualified_worker_release` receipt followed by `release_bound` for the same config digest. If a merged fix lacks automatic qualification, use the manual route below. Never replace a sealed executable in place.
 
 #### Qualify a v1.8.11 worker for related failures
 
@@ -523,7 +573,7 @@ Keep the shared worker, all observer pins, ownership scope and policies unchange
 | `failure_sha256` | The same ticket’s repair failure evidence digest |
 | `diagnostic_drain_sha256` | Digest of the latest physically drained diagnostic on that ticket |
 
-Use a controller and monitor that understand these fields. Check the release before binding it. The controller checks the original assignment and requires a completed or failed comparison with its process group drained. Binding runs `--probe-worker-mainnet-features-v1` and rejects a worker accepting any of the twelve diagnostic probes. A lost or still active comparison cannot qualify. Existing operations keep their original plans.
+Use a controller and monitor that understand these fields. Check the release before binding it. Both release paths verify the original assignment and physical drain. Manual enrollment accepts a completed or failed diagnostic. Automatic enrollment needs the matched failure above. Binding and adoption require a valid `--probe-worker-mainnet-features-v1` response and rejection of all twelve diagnostic probes. Existing operations keep their original plans.
 
 **Expanding after a trial.** Before cleanup, retain the trial’s verified replay order, worker hash, retry receipt and link to the delivered archive. After cleanup, the compact landing proves the archive, marker and boundaries. It omits the producing executable. Check the retained records against the enrolled worker before reusing it. Identify related failures from each ticket’s evidence. Sharing a runtime alone is insufficient.
 
@@ -545,7 +595,7 @@ Count delivery only after authenticated readback, canonical marker verification 
 
 #### Manual checks without publication
 
-From `generation-supervisor`, point `GS_R2_SAMPLE_INVENTORY` to a JSON array of authenticated `r2::Observation` records for eligible epochs in a private, writable directory. All three ignored tests make real range requests. The two merge rehearsals need a loaded SSH identity, `/home/ubuntu/.local/bin/codex` and the isolated runner. The reader rehearsal fetches `account-updates` and requires it to contain local HEAD. The worker rehearsal uses local HEAD and the prepared 1.8.11 dependencies. Both apply disposable edits. Neither invokes a model or pushes a commit.
+From `generation-supervisor`, point `GS_R2_SAMPLE_INVENTORY` to a JSON array of authenticated `r2::Observation` records for eligible epochs in a private, writable directory. All three ignored tests make real range requests. The two merge rehearsals need a loaded SSH identity, `/home/ubuntu/.local/bin/codex` and the isolated runner. The reader rehearsal fetches `account-updates` and requires it to contain local HEAD. The worker rehearsal uses local HEAD and the prepared 1.8.11 dependencies. Both apply disposable edits. Neither invokes a model, pushes a commit or enrolls an executable.
 
 ```sh
 export GS_R2_SAMPLE_INVENTORY=/absolute/private/verified-observations.json

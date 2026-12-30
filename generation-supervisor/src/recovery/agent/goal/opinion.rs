@@ -12,13 +12,13 @@ const ROLE: &str = concat!(
     "Return JSON only. Set original and replacement to empty strings. Limit summary and next to 600 bytes each, one line each, without paths, credentials, environment variables, identifiers or logs."
 );
 
-fn pin(value: &Value, width: usize) -> bool {
+pub(super) fn pin(value: &Value, width: usize) -> bool {
     value
         .as_str()
         .is_some_and(|s| crate::repair::digest(s, width) && s.bytes().any(|byte| byte != b'0'))
 }
 
-fn prose(s: &str, limit: usize) -> bool {
+pub(super) fn prose(s: &str, limit: usize) -> bool {
     let lower = s.to_ascii_lowercase();
     s.len() <= limit
         && !s.trim().is_empty()
@@ -44,7 +44,7 @@ fn prose(s: &str, limit: usize) -> bool {
 // These sections are already the controller's incident, diagnostic, input
 // comparison and runtime projections. Keep chat and deployment data out,
 // including the optional raw text of any retained stderr excerpt.
-fn facts_only(value: &mut Value) {
+pub(super) fn facts_only(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             fields.retain(|key, v| {
@@ -183,7 +183,7 @@ fn prompt(
     Ok(p)
 }
 
-fn checked_answer(advice: &Advice, thread: Uuid, revision: &str) -> Result<Value> {
+pub(super) fn checked_answer(advice: &Advice, thread: Uuid, revision: &str) -> Result<Value> {
     validate_advice(advice)?;
     ensure!(
         !thread.is_nil()

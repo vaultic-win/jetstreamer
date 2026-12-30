@@ -1958,6 +1958,7 @@ fn main() -> Result<()> {
                         offload: None,
                         trace_sender: None,
                         tip: None,
+                        worker_policy: None,
                         private_tail_obsolete_sha256: None,
                     })
                 }

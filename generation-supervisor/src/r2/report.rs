@@ -496,7 +496,7 @@ fn assert_current(db: &State, e: &Epoch, live: Option<&Owner>) -> Result<Option<
                 && o.ticks > 0
                 && !o.unit.is_empty()
                 && crate::executor::is_live(o),
-            "unconfirmed current invocation"
+            UNCONFIRMED
         );
         let id = e.operation.context("effect")?;
         let (kind, started, generation, spec): (String, i64, i64, String) = c.query_row(
@@ -1686,17 +1686,140 @@ fn next(
     Ok(true)
 }
 
+const UNCONFIRMED: &str = "unconfirmed current invocation";
+
 fn local_sample_race(reason: &str) -> bool {
-    matches!(
-        reason,
-        "unconfirmed current invocation" | "storage root already owned"
-    )
+    matches!(reason, UNCONFIRMED | "storage root already owned")
+}
+
+// A retry can finish its first probe before it publishes anything. The old
+// status still belongs to the failed attempt. Authenticate that publication
+// and the disposition without transferring ownership or consuming the grant.
+fn retry_probe(
+    db: &State,
+    e: &Epoch,
+    order: &Order,
+    metadata: &Value,
+    reason: &str,
+    destination: &Destination,
+) -> Result<bool> {
+    let n = e.epoch;
+    let status = e.status.as_ref().context("missing retry predecessor")?;
+    if reason != UNCONFIRMED
+        || !(FIRST..=LAST).contains(&n)
+        || e.phase != Phase::Acquire
+        || e.attempt != 2
+        || e.inventory != "missing"
+        || e.landed.is_some()
+        || e.archive_bytes != 0
+        || !matches!(order.action, Action::Probe(_))
+        || status["origin_attempt"] != 1
+        || status.get("predecessor_sha256").is_some()
+        || state::status_pending(&db.conn, n)?
+        || db.epoch(n)? != *e
+    {
+        return Ok(false);
+    }
+    // A matching string from an earlier operation is not this sample.
+    let event = |kind: &str| -> Result<(i64, Value)> {
+        let (seq, raw): (i64, String) = db.conn.query_row(
+            "SELECT seq,data FROM events WHERE epoch=? AND kind=? ORDER BY seq DESC LIMIT 1",
+            params![n, kind],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((seq, serde_json::from_str(&raw)?))
+    };
+    let (start, dispatch) = event("dispatched")?;
+    let (blocked, failure) = event("status_blocked")?;
+    let (end, completion) = event("completed")?;
+    ensure!(
+        start < blocked && blocked < end
+            && dispatch["op"] == json!(order.id)
+            && dispatch["phase"] == json!(Phase::Preflight)
+            && dispatch["attempt"] == e.attempt
+            && failure == reason
+            && completion["attempt"] == e.attempt
+            && completion["phase"] == json!(e.phase)
+            && completion.get("op") == Some(&Value::Null)
+            && db.conn.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=?1 AND id=?2
+                    AND generation=?3 AND started=?4 AND rowid=(SELECT max(rowid) FROM effects WHERE epoch=?1))
+                 AND NOT EXISTS(SELECT 1 FROM effects WHERE epoch=?1 AND result IS NULL)",
+                params![n,order.id.to_string(),order.generation,order.issued],|r| r.get(0))?
+            && (1..=db.generation).contains(&order.generation)
+            && order.plan.snapshot.size == e.snapshot_bytes
+            && state::get::<Value>(&db.conn,&format!("metadata:{n}"))?.as_ref() == Some(metadata),
+        "different completed retry preflight"
+    );
+    order
+        .plan
+        .accept_preflight(&serde_json::to_vec(metadata)?)?;
+
+    let retry = crate::repair::pending_retry(&db.conn, n)?.context("missing replay retry")?;
+    let raw: String = db.conn.query_row(
+        "SELECT v FROM settings WHERE k=?",
+        [format!("superseded:{n}:1")],
+        |r| r.get(0),
+    )?;
+    let archived = status_evidence(db, n, "superseded", &state::sha(&raw))?;
+    let mut old = e.clone();
+    old.attempt = 1;
+    old.artifacts = serde_json::from_value(archived["artifacts"].clone())?;
+    let incident = crate::repair::replay_restart(db, &old, &retry)?;
+    let grant = status_evidence(db, n, "lane_retry", &retry)?;
+    let ticket = grant["ticket"].as_str().context("missing retry ticket")?;
+    let original = &incident["diagnostics"]["actions"][0]["id"];
+    let root = db.config.root.join(format!("epoch-{n}"));
+    ensure!(
+        archived["epoch"] == n
+            && archived["attempt"] == old.attempt
+            && archived["reason"] == crate::repair::RETRY
+            && archived["retry"] == retry
+            && incident["artifacts"] == archived["artifacts"]
+            && old.artifacts.len() == 3
+            && e.artifacts.len() == 3
+            && old
+                .artifacts
+                .iter()
+                .chain(&e.artifacts)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                == 6
+            && [
+                order.plan.snapshot_dir(),
+                order.plan.cache_path(),
+                order.plan.output_dir()
+            ]
+            .into_iter()
+            .eq(e.artifacts.iter().map(|id| root.join(id.to_string())))
+            && match status.get("diagnostic") {
+                Some(pin) => pin["original"] == *original && pin["ticket"] == ticket,
+                None =>
+                    status["operation_id"] == *original
+                        && status
+                            .get("repair")
+                            .is_none_or(|claim| claim["ticket"] == ticket
+                                && claim["failure_sha256"] == grant["failure"]),
+            },
+        "different replay retry predecessor"
+    );
+    let proof = export_predecessor(db, e)?;
+    let receipt: Value = serde_json::from_str(
+        proof["receipt"]
+            .as_str()
+            .context("missing predecessor receipt")?,
+    )?;
+    ensure!(
+        receipt["destination"] == json!(destination),
+        "different predecessor destination"
+    );
+    Ok(true)
 }
 
 // A probe or download can finish between owner's poll and status sampling.
 // Only reconcile a missed *local* sample, never an outstanding publication.
 // Recheck the exact durable transition even when the controller has restarted.
-fn completed_intake(db: &State, e: &Epoch) -> Result<bool> {
+fn completed_intake(db: &State, e: &Epoch, reason: &str, dest: &Destination) -> Result<bool> {
     let expected = match e.phase {
         Phase::Acquire => Phase::Preflight,
         Phase::Warmup => Phase::Acquire,
@@ -1729,11 +1852,11 @@ fn completed_intake(db: &State, e: &Epoch) -> Result<bool> {
         let Some(status) = &e.status else {
             return Ok(false);
         };
-        if owned.epoch != e.epoch
-            || status["owner_iid"] != owned.owner
-            || status["origin_attempt"] != e.attempt
-        {
+        if owned.epoch != e.epoch || status["owner_iid"] != owned.owner {
             return Ok(false);
+        }
+        if status["origin_attempt"] != e.attempt {
+            return retry_probe(db, e, &order, &result.result, reason, dest);
         }
         predecessor(db, e, &owned)?;
     }
@@ -1868,12 +1991,11 @@ pub(crate) fn report_inner(
             if !cycle
                 && !pending
                 && e.operation.is_none()
-                && failures
-                    .get(&n)
-                    .is_some_and(|reason| local_sample_race(reason))
+                && let Some(reason) = failures.get(&n)
+                && local_sample_race(reason)
             {
                 if e.phase != Phase::Landed && !repair_status::idle(&e) {
-                    return completed_intake(db, &e);
+                    return completed_intake(db, &e, reason, dest);
                 }
                 // A missed local sample cannot postpone status retirement
                 // until the next cut. Fall through to the authenticated CAS
@@ -2732,6 +2854,17 @@ pub(super) mod tests {
     pub(crate) fn managed_replay_status(db: &State, e: Epoch) -> Result<Epoch> {
         let (id, owner) = closed_effect(db, &e)?;
         published_for(db, e, id, owner)
+    }
+
+    impl OwnedStatus {
+        pub(crate) fn publish_for_test(
+            db: &State,
+            e: Epoch,
+            id: Uuid,
+            owner: Owner,
+        ) -> Result<Epoch> {
+            published_for(db, e, id, owner)
+        }
     }
 
     pub(super) fn published_for(db: &State, mut e: Epoch, id: Uuid, owner: Owner) -> Result<Epoch> {
