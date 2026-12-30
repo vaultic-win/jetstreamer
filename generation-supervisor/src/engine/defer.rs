@@ -10,7 +10,56 @@ pub(super) fn cache(
     rows: &[storage::StorageSummary],
     e: &Epoch,
 ) -> Result<bool> {
-    if e.profile != replay::AGAVE_V3
+    Ok(rows.iter().any(|r| {
+        e.artifacts.get(1) == Some(&r.id)
+            && r.epoch == e.epoch
+            && r.node == db.config.node
+            && r.kind == Kind::Cache
+            && r.phase == storage::Phase::Writing
+            && r.creator == format!("e{}-a{}", e.epoch, e.attempt)
+            && matches!(r.consumers.as_slice(), [owner] if owner == &r.creator)
+    }) && room(db, limits, e)?)
+}
+
+// A previous maintenance turn can already have closed the inputs. A new
+// removal would hash them again. Do not delay an existing removal intent.
+pub(crate) fn inputs(
+    db: &State,
+    limits: &Limits,
+    assigned: &BTreeSet<u64>,
+) -> Result<Option<storage::DeferredInputs>> {
+    if assigned.len() != 1 {
+        return Ok(None);
+    }
+    let n = *assigned.first().unwrap();
+    if !replay::modern_epoch(n) {
+        return Ok(None);
+    }
+    let e = db.epoch(n)?;
+    let [snapshot, cache, _] = e.artifacts.as_slice() else {
+        return Ok(None);
+    };
+    if !room(db, limits, &e)?
+        || get::<String>(&db.conn, &format!("diagnostic_adopted:{n}"))?.is_some()
+    {
+        return Ok(None);
+    }
+    let Some(drain) = get::<String>(&db.conn, &format!("cleanup:{n}:{}", e.attempt))? else {
+        return Ok(None);
+    };
+    Ok(Some(storage::DeferredInputs {
+        epoch: n,
+        creator: format!("e{n}-a{}", e.attempt),
+        snapshot: *snapshot,
+        cache: *cache,
+        drain,
+    }))
+}
+
+fn room(db: &State, limits: &Limits, e: &Epoch) -> Result<bool> {
+    if e.held
+        || e.imported
+        || e.profile != replay::AGAVE_V3
         || e.private_tail.is_some()
         || e.archive_bytes == 0
         || e.landed.is_some()
@@ -23,15 +72,6 @@ pub(super) fn cache(
                 | Phase::Commit
                 | Phase::Repair
         )
-        || !rows.iter().any(|r| {
-            e.artifacts.get(1) == Some(&r.id)
-                && r.epoch == e.epoch
-                && r.node == db.config.node
-                && r.kind == Kind::Cache
-                && r.phase == storage::Phase::Writing
-                && r.creator == format!("e{}-a{}", e.epoch, e.attempt)
-                && matches!(r.consumers.as_slice(), [owner] if owner == &r.creator)
-        })
         || repair::active(db) != 0
         || db.epochs()?.iter().any(|other| {
             other.epoch != e.epoch && (other.operation.is_some() || other.owner.is_some())
@@ -134,6 +174,27 @@ mod tests {
         e.phase = Phase::Landed;
         assert!(!prepare(&e)?);
         e.phase = Phase::LocalChecks;
+        e.operation = None;
+        db.save(&mut e, "test")?;
+        let assigned = BTreeSet::from([n]);
+        assert!(inputs(&db, &limits, &assigned)?.is_none());
+        put(
+            &db.conn,
+            &format!("cleanup:{n}:{}", e.attempt),
+            &sha(b"closed"),
+        )?;
+        let pair = inputs(&db, &limits, &assigned)?.unwrap();
+        assert_eq!([pair.snapshot, pair.cache], e.artifacts[..2]);
+        assert!(inputs(&db, &limits, &BTreeSet::from([n, n + 1]))?.is_none());
+        put(&db.conn, "pressure", &true)?;
+        put(&db.conn, "pressure_reason", &(db.generation, Disk))?;
+        assert!(inputs(&db, &limits, &assigned)?.is_none());
+        put(&db.conn, "pressure_reason", &(db.generation, Check))?;
+        assert!(inputs(&db, &limits, &assigned)?.is_some());
+        e.landed = Some(now());
+        db.save(&mut e, "test")?;
+        assert!(inputs(&db, &limits, &assigned)?.is_none());
+        e.landed = None;
         let idx = rows.iter().position(|r| r.id == e.artifacts[1]).unwrap();
         rows[idx].consumers.push("another-worker".into());
         assert!(!cache(&db, &limits, &rows, &e)?);

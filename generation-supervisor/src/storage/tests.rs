@@ -502,6 +502,45 @@ fn hard_links_symlinks_and_unknown_children_protect_tree() -> Result<()> {
 }
 
 #[test]
+fn defer_only_fresh_removal_of_the_current_replay_inputs() -> Result<()> {
+    let host = Host::new()?;
+    let s = host.open(1)?;
+    let snapshot = closed(&s, Kind::Snapshot)?;
+    let cache = closed(&s, Kind::Cache)?;
+    let prior = closed(&s, Kind::Cache)?;
+    let drain = sha(b"closed replay");
+    for id in [snapshot, cache, prior] {
+        s.prove(id, Gate::Obsolete, &drain)?;
+    }
+    let pair = DeferredInputs {
+        epoch: 229,
+        creator: "integration-1".into(),
+        snapshot,
+        cache,
+        drain,
+    };
+    let mut a = s.load(cache)?;
+    assert!(pair.matches(&a));
+    a.creator = "other".into();
+    assert!(!pair.matches(&a));
+    a = s.load(cache)?;
+    a.proofs.remove(&Gate::Obsolete);
+    assert!(!pair.matches(&a));
+    s.recover_except(None, Some(&pair))?;
+    assert_eq!(s.load(prior)?.phase, Removed);
+    assert_eq!(s.load(snapshot)?.phase, Retained);
+    let mut a = s.load(cache)?;
+    assert_eq!(a.phase, Retained);
+    s.save(&mut a, Removing, "test interrupted removal intent", "")?;
+    s.recover_except(None, Some(&pair))?;
+    assert_eq!(s.load(cache)?.phase, Removed);
+    assert_eq!(s.load(snapshot)?.phase, Retained);
+    s.sweep()?;
+    assert_eq!(s.load(snapshot)?.phase, Removed);
+    Ok(())
+}
+
+#[test]
 fn partial_removal_requires_prior_intent_and_same_tree() -> Result<()> {
     let host = Host::new()?;
     let mut s = host.open(1)?;

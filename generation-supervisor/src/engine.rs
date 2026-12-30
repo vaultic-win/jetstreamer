@@ -30,7 +30,7 @@ pub use backfill::{
     approve_backfill_extension, inspect_backfill_extension, inspect_backfill_producer,
 };
 mod corroborate;
-mod defer;
+pub(crate) mod defer;
 pub(crate) mod delivery_retry;
 pub use delivery_retry::{approve_delivery_retry, inspect_delivery_retry};
 pub(crate) mod diagnostic;

@@ -315,6 +315,8 @@ readback and plugin playback. Only the ordinary canonical marker and landing
 count as delivery. Preserve both operations for cleanup after landing.
 
 For a single assigned Agave epoch with room for delivery, defer closing the
-writing replay cache while delivery or its repair is pending. This keeps a
-long cache scan from occupying the maintenance loop during publication.
+writing replay cache while delivery or its repair is pending. If a previous turn already
+released the snapshot and cache, delay starting their removal scan too.
+The replay receipt must match both the attempt and the obsolete proof
+for each deferred input.
 Disk pressure, removal recovery and landed cleanup keep their existing checks.

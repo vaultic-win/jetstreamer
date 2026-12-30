@@ -1390,7 +1390,13 @@ pub(crate) fn rotate(
                 "active managed storage requires execution mode"
             );
         } else {
-            let swept = store.sweep()?;
+            let pending = match (assigned, release, offload) {
+                (Some(assigned), Some((until, _)), None) if until > now() => {
+                    crate::engine::defer::inputs(db, limits, assigned)?
+                }
+                _ => None,
+            };
+            let swept = store.recover_except(None, pending.as_ref())?;
             sweep_repairs(db)?;
             release_cleared(&store, &swept)?;
         }

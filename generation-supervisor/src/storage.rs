@@ -173,6 +173,27 @@ pub struct StorageSummary {
     pub scratch_objects: Option<u64>,
 }
 
+pub(crate) struct DeferredInputs {
+    pub epoch: u64,
+    pub creator: String,
+    pub snapshot: Uuid,
+    pub cache: Uuid,
+    pub drain: String,
+}
+impl DeferredInputs {
+    fn matches(&self, a: &Artifact) -> bool {
+        a.epoch == self.epoch
+            && a.creator == self.creator
+            && a.phase == Retained
+            && a.set.is_none()
+            && a.lane.is_none()
+            && a.consumers.is_empty()
+            && a.proofs.get(&Gate::Obsolete) == Some(&self.drain)
+            && ((a.kind == Kind::Snapshot && a.id == self.snapshot)
+                || (a.kind == Kind::Cache && a.id == self.cache))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Artifact {
     id: Uuid,
@@ -1400,6 +1421,13 @@ impl<'a> Store<'a> {
     }
     /// Retry interrupted intents independently. Preserve the exact blocker on error.
     pub fn recover(&self, backend: Option<&dyn ScratchBackend>) -> Result<Vec<StorageSummary>> {
+        self.recover_except(backend, None)
+    }
+    fn recover_except(
+        &self,
+        backend: Option<&dyn ScratchBackend>,
+        pending: Option<&DeferredInputs>,
+    ) -> Result<Vec<StorageSummary>> {
         self.fence()?;
         for item in explain(self.db, &self.node)? {
             scans::check()?;
@@ -1417,6 +1445,7 @@ impl<'a> Store<'a> {
                 continue;
             }
             let result = match a.phase {
+                Retained if pending.is_some_and(|p| p.matches(&a)) => continue,
                 Retained | Cleared if a.blocker(false).is_none() => self.retire(&mut a, false),
                 Removing => self.retire(&mut a, false),
                 Reserved | Uploading | Verifying | Parked | Evicting | Restoring | Installing
