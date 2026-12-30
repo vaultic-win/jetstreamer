@@ -12,6 +12,10 @@ const MAX_STARTS: u8 = 3;
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Investigation {
     scope: String,
+    // Fence each in-flight turn to its private proposal. A new rejection
+    // cannot replenish the checks already spent on the same facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_sha256: Option<String>,
     // Receipt hashes only. Load facts from the original epoch's evidence.
     receipts: Vec<String>,
     unavailable: Vec<String>,
@@ -144,6 +148,18 @@ impl Session {
         )
     }
 
+    fn review_pin(&self) -> Result<Option<String>> {
+        self.review
+            .as_ref()
+            .map(|r| serde_json::to_vec(r).map(sha))
+            .transpose()
+            .map_err(Into::into)
+    }
+
+    pub(super) fn evidence_request(&self, request: &V) -> bool {
+        self.review.as_ref().is_none_or(Review::locally_rejected) && self.investigating(request)
+    }
+
     pub(super) fn check_evidence(
         &self,
         db: &State,
@@ -155,6 +171,10 @@ impl Session {
             .investigation
             .as_ref()
             .context("missing investigation")?;
+        ensure!(
+            self.evidence_request(request) && track.review_sha256 == self.review_pin()?,
+            "changed investigation review"
+        );
         let (reports, _) = track.inputs(db, epoch, id, request)?;
         ensure!(
             request["investigation_scope"] == track.scope
@@ -170,7 +190,7 @@ impl Session {
     }
 
     pub(super) fn evidence_due(&self, at: i64) -> bool {
-        if self.review.is_some()
+        if !self.review.as_ref().is_none_or(Review::locally_rejected)
             || self.capacity_only
             || self.provider_resume > at
             || self.failures >= 16
@@ -220,7 +240,7 @@ impl Session {
     ) -> Result<bool> {
         let n = epoch.epoch;
         let (cfg, agent) = runtime;
-        if self.review.is_some()
+        if !self.evidence_request(r)
             || !shared::available(db, n, id)?
             || !cfg.assigned.contains(&n)
             || epoch.held
@@ -230,7 +250,6 @@ impl Session {
             || !goal::source_allowed(&r["incident"])
             || r["capacity_pressure"] != false
             || !r["retry_basis"].is_null()
-            || r["review_only"] != false
         {
             return Ok(false);
         }
@@ -244,10 +263,12 @@ impl Session {
             self.pace = None;
             return Ok(true);
         }
+        let review_pin = self.review_pin()?;
         let track = self.investigation.get_or_insert_with(|| Investigation {
             scope: pin,
             ..Default::default()
         });
+        track.review_sha256 = review_pin;
         let (reports, history) = track.inputs(db, epoch, id, r)?;
         if closed(r) && history.is_none() && !track.unavailable.iter().any(|s| s == "trace_history")
         {

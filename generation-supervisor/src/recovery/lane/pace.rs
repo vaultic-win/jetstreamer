@@ -96,7 +96,7 @@ impl Session {
         recheck: i64,
         at: i64,
     ) -> Result<bool> {
-        if self.review.is_some()
+        if !self.evidence_request(request)
             || request.get("retry_basis") != Some(&V::Null)
             || request["capacity_pressure"] != false
             || request["diagnostic_replay"]["state"] == "running"
@@ -190,7 +190,7 @@ mod tests {
         json!({"incident":{"operation":"a"},"nearby":[],"runtime_selection":"a",
             "diagnostic_replay":{"operation":"b","state":"failed"},
             "replay_inputs":{"same_snapshot":true},"capacity_pressure":false,
-            "retry_basis":null,"pull_request":null,"turn":1,"cycle":1,
+            "retry_basis":null,"pull_request":null,"review_only":false,"turn":1,"cycle":1,
             "previous_status":"assigned","source_focus":"replay"})
     }
 
@@ -562,6 +562,45 @@ mod tests {
             s.failed(Failure::Transient, Some(&request));
             assert_eq!(s.due, s.provider_resume);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_edit_keeps_blocked_pacing_and_wakes_read_only_work() -> Result<()> {
+        let mut s = Session {
+            status: "continuing".into(),
+            ..Default::default()
+        };
+        let review: Review = serde_json::from_value(json!({
+            "base":"a".repeat(40),"original":sha("before"),"expected":sha("after"),
+            "focus":"replay","state":{"status":"rejected","reason":"needs a different edit"},
+            "advice":{"summary":"edit","next":"verify","original":"old","replacement":"new"}
+        }))?;
+        let mut r = packet();
+        r["pull_request"] = review.summary();
+        s.review = Some(review);
+        assert!(!s.defer_review(&r, REV, 0, 100)?);
+        s.record_review(true, &blocked(), 100);
+        assert!(s.evidence_due(100));
+        let mut resumed: Session = serde_json::from_value(serde_json::to_value(&s)?)?;
+        resumed.decisions = 20;
+        resumed.last_answer = sha("blocked");
+        resumed.diagnostic = marker(&r["diagnostic_replay"]);
+        let now = now();
+        resumed.failed(Failure::MessagingLoop, Some(&r));
+        assert!(resumed.due >= now + 1800 && !resumed.evidence_due(resumed.due - 1));
+        assert!(resumed.evidence_due(resumed.due));
+        for _ in 1..12 {
+            s.record_review(true, &blocked(), 100);
+        }
+        assert!(s.defer_review(&r, REV, 0, 101)?);
+        r["review_only"] = json!(true);
+        assert!(!s.defer_review(&r, REV, 0, 102)?);
+        assert!(!s.blocked_review());
+        r["review_only"] = json!(false);
+        r["pull_request"] = V::Null;
+        assert!(!s.defer_review(&r, REV, 0, 103)?);
+        assert!(s.pace.is_none());
         Ok(())
     }
 }

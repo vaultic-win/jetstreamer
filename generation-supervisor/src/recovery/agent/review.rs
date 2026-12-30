@@ -80,6 +80,16 @@ impl Review {
         self.checks_started.get_or_insert_with(crate::state::now);
     }
 
+    // Only a local rejection ends review without an outstanding write.
+    // A tested push or a superseded merge can also carry a rejected label.
+    pub(in crate::recovery) fn locally_rejected(&self) -> bool {
+        self.intent.is_none()
+            && !self.adopted()
+            && self.state["status"] == "rejected"
+            && self.state["reason"].is_string()
+            && self.state.as_object().is_some_and(|state| state.len() == 2)
+    }
+
     pub fn needs_checks(&self) -> bool {
         !self.adopted()
             && self.intent.is_none()

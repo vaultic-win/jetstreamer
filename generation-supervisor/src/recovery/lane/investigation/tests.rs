@@ -533,3 +533,152 @@ fn an_unrelated_failure_or_cooldown_cannot_start_a_specialist() -> Result<()> {
     assert!(!s.evidence_due(at));
     Ok(())
 }
+
+fn rejected_review() -> Result<Review> {
+    Ok(serde_json::from_value(json!({
+        "base":"a".repeat(40),"original":sha("before"),"expected":sha("after"),
+        "focus":"replay","state":{"status":"rejected","reason":"needs a different edit"},
+        "advice":{"summary":"edit","next":"verify","original":"old","replacement":"new"}
+    }))?)
+}
+
+#[test]
+fn rejected_edit_gets_a_checked_finding_without_a_merge_or_retry() -> Result<()> {
+    let case = Case::new()?;
+    let c = &case.db.conn;
+    let k = key(&case.ticket);
+    let mut s = get::<Session>(c, &k)?.unwrap();
+    s.review = Some(rejected_review()?);
+    let original = serde_json::to_value(&s.review)?;
+    put(c, &k, &s)?;
+    let (mut q, report) = case.launch()?;
+    case.no_start(&mut q, 0)?;
+    assert_eq!(case.reports()?, 1);
+    let mut restarted = Queue::default();
+    restarted.poll_with(&case.db, case.runtime(), 1, |_, _, prompt, merge, _| {
+        let r = &prompt["request"];
+        assert!(merge.is_none() && r["review_only"] == false);
+        assert_eq!(r["pull_request"], original["state"]);
+        assert_eq!(r["evidence_findings"], json!([report]));
+        assert!(r["evidence_task"].is_null() && r["retry_basis"].is_null());
+        Ok(thread::spawn(|| Err(Failure::Cancelled)))
+    })?;
+    assert_eq!(restarted.len(), 1);
+    restarted.join();
+    let after = get::<Session>(c, &k)?.unwrap();
+    assert_eq!(serde_json::to_value(after.review)?, original);
+    assert_eq!(after.decisions, 20);
+    assert_eq!(case.reports()?, 1);
+    case.unchanged()
+}
+
+#[test]
+fn rejected_edit_cannot_accept_evidence_across_a_changed_review() -> Result<()> {
+    for specialist in [true, false] {
+        let case = Case::new()?;
+        let c = &case.db.conn;
+        let k = key(&case.ticket);
+        let mut s = get::<Session>(c, &k)?.unwrap();
+        s.review = Some(rejected_review()?);
+        put(c, &k, &s)?;
+        let mut q = if specialist {
+            case.launch()?.0
+        } else {
+            primary(&case)?
+        };
+        let mut s = get::<Session>(c, &k)?.unwrap();
+        if specialist {
+            s.review.as_mut().unwrap().state["reason"] = json!("validation window expired");
+        } else {
+            // Distinct edits can have exactly the same public rejection.
+            let mut other = serde_json::to_value(&s.review)?;
+            other["expected"] = json!(sha("different edit"));
+            s.review = Some(serde_json::from_value(other)?);
+        }
+        let changed = serde_json::to_value(&s.review)?;
+        put(c, &k, &s)?;
+        case.no_start(&mut q, 0)?;
+        let after = get::<Session>(c, &k)?.unwrap();
+        assert_eq!(serde_json::to_value(after.review)?, changed);
+        assert_eq!(after.decisions, 20);
+        assert!(after.vote.is_none());
+        assert_eq!(case.reports()?, usize::from(!specialist));
+        assert_eq!(after.status, super::BLOCKED);
+        case.unchanged()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn rejected_label_never_bypasses_a_pending_or_shared_merge() -> Result<()> {
+    let case = Case::new()?;
+    let mut s = get::<Session>(&case.db.conn, &key(&case.ticket))?.unwrap();
+    let state = rejected_review()?.state;
+    let policy = engine::WorkerPolicy {
+        first: 274,
+        last: 295,
+        only_epochs: None,
+        allow_retired_comparisons: false,
+        base_revision: "1".repeat(40),
+        base_worker_sha256: sha("original"),
+        valid_until: now() + 100,
+    };
+    let (mut sealed, _) = agent::review::qualified_fixture(&policy)?;
+    sealed.state = state;
+    s.review = Some(sealed);
+    assert!(!s.evidence_due(now()));
+    for field in ["number", "head", "merge", "shared_from", "already_present"] {
+        let mut review = rejected_review()?;
+        review.state[field] = json!("prior");
+        s.review = Some(review);
+        assert!(!s.evidence_due(now()), "{field}");
+    }
+    for status in [
+        "planned",
+        "tested",
+        "legacy_review",
+        "timeout",
+        "unavailable",
+        "merged",
+    ] {
+        let mut review = rejected_review()?;
+        review.state["status"] = json!(status);
+        s.review = Some(review);
+        assert!(!s.evidence_due(now()), "{status}");
+    }
+    s.review = Some(rejected_review()?);
+    assert!(s.evidence_due(now()));
+    s.provider_resume = now() + 3600;
+    assert!(!s.evidence_due(now()));
+    case.unchanged()
+}
+
+#[test]
+fn rejected_edit_preserves_the_existing_ticket_budget_across_restart() -> Result<()> {
+    let case = Case::new()?;
+    let c = &case.db.conn;
+    let k = key(&case.ticket);
+    let (mut q, report) = case.launch()?;
+    case.no_start(&mut q, 0)?;
+    let mut s = get::<Session>(c, &k)?.unwrap();
+    let track = s.investigation.as_mut().unwrap();
+    assert!(track.follow_up);
+    track.follow_up = false;
+    s.status = WAITING_FOR_EVIDENCE.into();
+    s.due = now() + 3600;
+    s.review = Some(rejected_review()?);
+    put(c, &k, &s)?;
+    let mut restarted = Queue::default();
+    restarted.poll_with(&case.db, case.runtime(), 1, |_, _, prompt, merge, _| {
+        let r = &prompt["request"];
+        assert!(merge.is_none() && r["retry_basis"].is_null());
+        assert_eq!(r["investigation_scope"], report["scope"]);
+        assert_eq!(r["evidence_findings"], json!([report]));
+        assert_eq!(r["evidence_task"]["kind"], "source_comparison");
+        Ok(thread::spawn(|| Err(Failure::Cancelled)))
+    })?;
+    assert_eq!(restarted.len(), 1);
+    restarted.join();
+    assert_eq!(case.reports()?, 1);
+    case.unchanged()
+}

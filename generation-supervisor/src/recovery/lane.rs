@@ -212,7 +212,8 @@ fn recheck(c: &Connection) -> Result<i64> {
 
 impl Session {
     fn failed(&mut self, failure: Failure, current_request: Option<&V>) {
-        let messaging_loop = matches!(failure, Failure::MessagingLoop) && self.review.is_none();
+        let messaging_loop = matches!(failure, Failure::MessagingLoop)
+            && (self.review.is_none() || current_request.is_some_and(|r| self.evidence_request(r)));
         let diagnostic = current_request
             .and_then(|r| r.get("diagnostic_replay"))
             .and_then(marker);

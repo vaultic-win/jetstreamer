@@ -75,7 +75,7 @@ impl Session {
 
     // Only an ordinary investigation can consult. The queue sets review_only
     // for every merge job and withholds uncovered merges before this point.
-    fn investigating(&self, r: &V) -> bool {
+    pub(super) fn investigating(&self, r: &V) -> bool {
         r["review_only"] == false
             && match self.review.as_ref() {
                 None => r["pull_request"].is_null(),
