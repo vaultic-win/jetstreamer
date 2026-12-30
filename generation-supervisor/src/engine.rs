@@ -3774,6 +3774,32 @@ fn maintenance_gate(c: &Connection, key: &str, result: Result<bool>) -> Result<(
     Ok(())
 }
 
+// Return whether the controller is now between batches. A busy loop can
+// replace every completed batch in the same turn, so checking before join
+// would starve both the start and the commit of asynchronous tip discovery.
+fn poll_storage(
+    c: &Connection,
+    batch: &mut Option<storage::scans::Batch>,
+    last_gc: &mut i64,
+    checked_binding: &mut i64,
+) -> Result<bool> {
+    if batch.as_ref().is_some_and(|h| h.is_finished()) {
+        let res = batch
+            .take()
+            .unwrap()
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("storage thread failed")));
+        // No idle sweep delay between successful transfer batches. Still
+        // poll workers, recheck the binding and run admission first.
+        if matches!(res, Ok(storage::Maintenance::MoreParts)) {
+            *last_gc = 0;
+            *checked_binding = 0;
+        }
+        gate(c, "storage", res.map(|_| ()))?;
+    }
+    Ok(batch.is_none())
+}
+
 #[derive(Default)]
 struct ReportCadence {
     last_check: i64,
@@ -4102,9 +4128,13 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
     let mut sweeper = diagnostic::cleanup::Sweeper::default();
     let mut maintenance: Option<storage::scans::Batch> = None;
     while !stop.load(Ordering::SeqCst) {
-        if let Some(current) = tracked.as_mut()
-            && maintenance.is_none()
-        {
+        let between_batches = poll_storage(
+            &tracked.as_ref().unwrap_or(db).conn,
+            &mut maintenance,
+            &mut last_gc,
+            &mut checked_binding,
+        )?;
+        if between_batches && let Some(current) = tracked.as_mut() {
             let res = tracker.tick(current, options.once, |first, last| {
                 if let Some(r) = runtime.as_mut() {
                     r.extend_leases(first, last)?;
@@ -4121,21 +4151,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         if !options.once {
             maintenance_gate(&db.conn, "disk_inventory", inventory.tick(db))?;
         }
-        if maintenance.as_ref().is_some_and(|h| h.is_finished()) {
-            let res = maintenance
-                .take()
-                .unwrap()
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("storage thread failed")));
-            // No idle sweep delay between successful transfer batches. Still
-            // poll workers, recheck the binding and run admission first.
-            if matches!(res, Ok(storage::Maintenance::MoreParts)) {
-                last_gc = 0;
-                checked_binding = 0;
-            }
-            gate(&db.conn, "storage", res.map(|_| ()))?;
-        }
-        if options.follow && maintenance.is_none() && now() - checked_binding >= 5 {
+        if options.follow && between_batches && now() - checked_binding >= 5 {
             let result = routes::Runtime::follow(db, &mut runtime);
             if matches!(result, Ok(true)) || binding_valid != result.is_ok() {
                 dirty = true;
@@ -4173,11 +4189,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         )?;
         let limits = runtime.as_ref().map_or(&default_limits, |r| &r.cfg.limits);
         let assigned = enabled.map(|r| &r.cfg.assigned);
-        dirty |= process_requests(
-            db,
-            enabled.is_some() || stream.active(),
-            maintenance.is_none(),
-        )?;
+        dirty |= process_requests(db, enabled.is_some() || stream.active(), between_batches)?;
         if let Some(batch) = &maintenance
             && (enabled.is_none() || db.paused()?)
         {
@@ -4207,7 +4219,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 enabled,
                 limits,
                 &hash,
-                !workers.unresolved && maintenance.is_none(),
+                !workers.unresolved && between_batches,
             );
             dirty |= matches!(result, Ok(true));
             gate(&db.conn, "live_capture", result.map(|_| ()))?;
@@ -4269,7 +4281,6 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
         if let Some(r) = enabled.filter(|_| !workers.unresolved && !stop.load(Ordering::SeqCst)) {
             let (cfg, release) = (&r.cfg, &r.release);
             gate(&db.conn, "resource_relief", relief::check(db, cfg))?;
-            let between_batches = maintenance.is_none();
             let mut repoll = false;
             if reports.due(now(), dirty, between_batches) && !stop.load(Ordering::SeqCst) {
                 let live = (!options.once).then_some(&workers);

@@ -5,6 +5,48 @@ mod intake_status;
 pub(super) mod restored_snapshot;
 
 #[test]
+fn tip_gets_a_turn_between_consecutive_storage_batches() -> Result<()> {
+    use storage::{Maintenance, scans::Batch};
+    let (_tmp, db, _, _) = campaign()?;
+    let (mut gc, mut binding) = (120, 121);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut batch = None;
+    assert!(poll_storage(&db.conn, &mut batch, &mut gc, &mut binding)?);
+    batch = Some(Batch::spawn(None, 0, move || {
+        rx.recv()?;
+        Ok(Maintenance::Idle)
+    }));
+    assert!(!poll_storage(&db.conn, &mut batch, &mut gc, &mut binding)?);
+    assert!(batch.is_some());
+    tx.send(())?;
+    // A slow controller can be due to start another batch on every turn.
+    // Discovery must be able to start its probe and collect it on a later turn.
+    let mut finish = |batch: &mut Option<Batch>| -> Result<_> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !batch.as_ref().unwrap().is_finished() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(poll_storage(&db.conn, batch, &mut gc, &mut binding)?);
+        assert!(batch.is_none());
+        Ok((gc, binding))
+    };
+    assert_eq!(finish(&mut batch)?, (120, 121));
+    batch = Some(Batch::spawn(None, 0, || Ok(Maintenance::MoreParts)));
+    assert_eq!(finish(&mut batch)?, (0, 0));
+    batch = Some(Batch::spawn(None, 0, || bail!("scan failed")));
+    finish(&mut batch)?;
+    assert_eq!(
+        get::<String>(&db.conn, "gate:storage")?.as_deref(),
+        Some("scan failed")
+    );
+    batch = Some(Batch::spawn(None, 0, || Ok(Maintenance::Idle)));
+    finish(&mut batch)?;
+    assert_eq!(get::<Option<String>>(&db.conn, "gate:storage")?, Some(None));
+    Ok(())
+}
+
+#[test]
 fn busy_reports_get_one_pass_before_the_next_transfer_batch() {
     let mut reports = ReportCadence::default();
     reports.checked(100, true, &Ok(Some(())));
