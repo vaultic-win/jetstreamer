@@ -36,6 +36,18 @@ writer, verification states and blockers. Check `routes` and `doctor` before
 admitting work. No archive upload, snapshot download or node bootstrap is
 part of these commands.
 
+Each epoch's `old_faithful` field preserves the last probe. Use
+`backfill_available` for the CAR and index check at the report's `as_of`
+time. A successful probe counts through `car_ready_until` (Unix seconds),
+five minutes after the scheduled six-hour refresh. An expired observation
+returns to `awaiting_car_or_index` until a new probe succeeds. This check
+alone cannot authorize a replay.
+
+When many checks are overdue, discovery gives the first missing epoch
+waiting for historical input in the active range one of the eight probe
+slots if its check is due. Other probes keep their normal order and all
+retry delays still apply.
+
 The foreground equivalent for a new directory is
 `generation-supervisor run --range 1000-tip --follow --listen`.
 Use one controller at a time. To resume the same directory, omit `--range`.

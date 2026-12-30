@@ -40,7 +40,8 @@ pub fn report(db: &State) -> Result<Value> {
     ensure!(config.track_tip, "tip requires an N-tip campaign");
     let snap = snapshot(&tx)?;
     let live = get::<capture::Status>(&tx, "capture_progress")?;
-    let newest = snap.newest_car();
+    let as_of = now();
+    let newest = snap.newest_car_at(as_of);
     let mut rows = vec![];
     let mut holes = vec![];
     let mut awaiting = vec![];
@@ -59,7 +60,7 @@ pub fn report(db: &State) -> Result<Value> {
                 |r| r.get::<_, bool>(0),
             )?;
         let source = snap.sources.get(&n);
-        let ready = source.is_some_and(|s| s.availability == discovery::Availability::Ready);
+        let ready = snap.available_at(n, as_of);
         if !ready && snap.chain.is_some_and(|h| n < h.epoch) {
             holes.push(n);
         }
@@ -75,6 +76,7 @@ pub fn report(db: &State) -> Result<Value> {
         );
         rows.push(
             json!({"epoch":n,"stage":e.phase,"old_faithful":source,"trust":status,
+            "backfill_available":ready,"car_ready_until":source.and_then(discovery::Source::ready_until),
             "landed":landed,"inventory":e.inventory,"live_receipt":closed,
             "early_local":get::<Value>(&tx,&format!("early:{n}"))?,
             "early_published":get::<Value>(&tx,&format!("early_remote:{n}"))?,
@@ -96,7 +98,7 @@ pub fn report(db: &State) -> Result<Value> {
             gates.insert(key.into(), Value::String(message));
         }
     }
-    let result = json!({"gates":gates,"campaign":config.id,"range":format!("{}-tip",config.first),"as_of":now(),
+    let result = json!({"gates":gates,"campaign":config.id,"range":format!("{}-tip",config.first),"as_of":as_of,
         "transaction_warning":transaction_warning(config.last),
         "paused":db.paused()?,"mainnet":snap.chain,"rpc_failures":snap.rpc_failures,
         "old_faithful":newest,"awaiting_car_or_index":holes,"awaiting_comparison":awaiting,

@@ -102,6 +102,16 @@ pub struct Source {
     pub last_failure: Option<ProbeFailure>,
 }
 
+impl Source {
+    pub(super) fn ready_until(&self) -> Option<i64> {
+        if self.availability == Availability::Ready {
+            self.retry_at.checked_add(300)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Snapshot {
     pub chain: Option<Chain>,
@@ -116,23 +126,34 @@ pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
 
 impl Snapshot {
     pub fn newest_car(&self) -> Option<u64> {
-        self.sources
-            .iter()
-            .rev()
-            .find(|(_, s)| s.availability == Availability::Ready)
-            .map(|(&n, _)| n)
+        self.newest_car_at(now())
     }
-    fn due(&self, first: u64, through: u64, time: i64) -> Vec<u64> {
-        // Probe new holes first, then overdue checks in order. One missing
-        // CAR cannot hide a newer epoch or consume the entire polling budget.
+    pub(super) fn newest_car_at(&self, time: i64) -> Option<u64> {
+        self.sources
+            .keys()
+            .rev()
+            .copied()
+            .find(|&n| self.available_at(n, time))
+    }
+    pub(super) fn available_at(&self, n: u64, time: i64) -> bool {
+        self.chain.is_some_and(|c| n < c.epoch)
+            && self
+                .sources
+                .get(&n)
+                .and_then(Source::ready_until)
+                .is_some_and(|until| time <= until)
+    }
+    fn due(&self, first: u64, through: u64, time: i64, waiting: Option<u64>) -> Vec<u64> {
+        // Reserve at most one of the eight due probes for historical intake.
+        // Keep new holes and the oldest outstanding checks in their usual order.
         let mut work = (first..through)
             .filter_map(|epoch| {
                 let due = self.sources.get(&epoch).map_or(0, |s| s.retry_at);
-                (due <= time).then_some((due, std::cmp::Reverse(epoch)))
+                (due <= time).then_some((Some(epoch) != waiting, due, std::cmp::Reverse(epoch)))
             })
             .collect::<Vec<_>>();
         work.sort_unstable();
-        work.into_iter().take(8).map(|(_, n)| n.0).collect()
+        work.into_iter().take(8).map(|(_, _, n)| n.0).collect()
     }
     fn observe(
         &mut self,
@@ -187,12 +208,7 @@ pub fn backfill_available(db: &State, n: u64) -> Result<bool> {
     if !db.config.track_tip {
         return Ok(true);
     }
-    let snap = snapshot(&db.conn)?;
-    Ok(snap.chain.is_some_and(|c| n < c.epoch)
-        && snap
-            .sources
-            .get(&n)
-            .is_some_and(|s| s.availability == Availability::Ready && s.retry_at + 300 >= now()))
+    Ok(snapshot(&db.conn)?.available_at(n, now()))
 }
 
 pub fn summary(c: &Connection, cfg: &Campaign) -> Result<Option<String>> {
@@ -206,13 +222,14 @@ pub fn summary(c: &Connection, cfg: &Campaign) -> Result<Option<String>> {
             cfg.first
         )));
     };
+    let time = now();
     let newest = snap
-        .newest_car()
+        .newest_car_at(time)
         .map_or_else(|| "—".to_owned(), |n| format!("E{n}"));
     let available = snap
         .sources
-        .values()
-        .filter(|s| s.availability == Availability::Ready)
+        .keys()
+        .filter(|&&n| snap.available_at(n, time))
         .count();
     let live = get::<super::capture::Status>(c, "capture_progress")?
         .map(|v| {
@@ -224,7 +241,7 @@ pub fn summary(c: &Connection, cfg: &Campaign) -> Result<Option<String>> {
             )
         })
         .unwrap_or_default();
-    let stale = if snap.rpc_failures > 0 || now() - head.sampled > 180 {
+    let stale = if snap.rpc_failures > 0 || time - head.sampled > 180 {
         " · stale"
     } else {
         ""
@@ -345,7 +362,7 @@ struct Observation {
     chain: Option<Chain>,
     sources: BTreeMap<u64, Source>,
 }
-fn probe(first: u64, mut state: Snapshot) -> Result<Observation> {
+fn probe(first: u64, mut state: Snapshot, waiting: Option<u64>) -> Result<Observation> {
     let c = Client::builder()
         .https_only(true)
         .no_proxy()
@@ -364,7 +381,7 @@ fn probe(first: u64, mut state: Snapshot) -> Result<Observation> {
     }
     let mut sources = BTreeMap::new();
     if let Some(known) = state.chain {
-        let due = state.due(first, known.epoch, now());
+        let due = state.due(first, known.epoch, now(), waiting);
         for batch in due.chunks(4) {
             thread::scope(|scope| {
                 let client = &c;
@@ -456,6 +473,29 @@ fn commit(db: &mut State, data: Observation, at: i64) -> Result<bool> {
     Ok(old != db.config.last)
 }
 
+// A missing epoch can be waiting for the next extension before it has
+// an assignment. This hint only orders public CAR/index probes.
+fn next_input(db: &State) -> Result<Option<u64>> {
+    use crate::state::{Intake, Phase};
+    let intake = Intake::load(&db.conn, &db.config)?;
+    Ok(db
+        .epochs()?
+        .into_iter()
+        .find(|e| {
+            intake.active(e.epoch)
+                && e.inventory == "missing"
+                && !e.held
+                && !e.imported
+                && e.operation.is_none()
+                && e.owner.is_none()
+                && matches!(
+                    e.phase,
+                    Phase::Reconcile | Phase::Planned | Phase::Preflight | Phase::Acquire
+                )
+        })
+        .map(|e| e.epoch))
+}
+
 #[derive(Default)]
 pub struct Tracker {
     job: Option<thread::JoinHandle<Result<Observation>>>,
@@ -476,7 +516,8 @@ impl Tracker {
                 return Ok(false);
             }
             let first = db.config.first;
-            self.job = Some(thread::spawn(move || probe(first, state)));
+            let waiting = next_input(db)?;
+            self.job = Some(thread::spawn(move || probe(first, state, waiting)));
         }
         if !once && !self.job.as_ref().unwrap().is_finished() {
             return Ok(false);
@@ -661,18 +702,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            s.due(1001, 1012, 200),
+            s.due(1001, 1012, 200, None),
             (1004..1012).rev().collect::<Vec<_>>()
         );
         for n in 1004..1012 {
             s.observe(n, 200, Ok((Availability::Missing, None)))
         }
-        assert_eq!(s.due(1001, 1012, 201), [1003, 1002, 1001]);
-        assert_eq!(s.due(1004, 1012, 500), [1011]);
+        assert_eq!(s.due(1001, 1012, 201, None), [1003, 1002, 1001]);
+        assert_eq!(s.due(1004, 1012, 500, None), [1011]);
         s.observe(1011, 500, Ok((Availability::AwaitIndex, Some(500))));
-        assert!(s.newest_car().is_none());
+        assert!(s.newest_car_at(500).is_none());
         s.observe(1011, 620, Ok((Availability::Ready, Some(500))));
-        assert_eq!(s.newest_car(), Some(1011));
+        assert_eq!(s.newest_car_at(620), Some(1011));
         for time in 700..710 {
             s.observe(
                 1011,
@@ -680,11 +721,107 @@ mod tests {
                 Err(ProbeError::new(FailureStage::Car, FailureKind::Timeout)),
             );
         }
-        assert!(s.newest_car().is_none());
+        assert!(s.newest_car_at(710).is_none());
         assert_eq!(s.sources[&1011].last_ready, Some(620));
         assert_eq!(s.sources[&1011].retry_at, 1609);
         Ok(())
     }
+    #[test]
+    fn reserve_one_due_probe_for_the_next_missing_input() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut cfg = Campaign::new("test".into(), 1000, 1128, tmp.path().join("storage"))?;
+        cfg.track_tip = true;
+        let db = State::open(&tmp.path().join("db"), Some(cfg), true)?;
+        for n in [1001, 1002, 1003] {
+            let mut e = db.epoch(n)?;
+            e.inventory = "missing".into();
+            e.held = n == 1002;
+            record(&db.conn, &mut e, "test")?;
+        }
+        let target = next_input(&db)?;
+        assert_eq!(target, Some(1001));
+        let mut s = Snapshot::default();
+        for n in 1000..1128 {
+            s.observe(n, 100, Ok((Availability::Ready, Some(1))));
+        }
+        let due = s.sources[&1001].retry_at;
+        let rest = s.due(1000, 1128, due, None);
+        assert!(!rest.contains(&1001));
+        let first = s.due(1000, 1128, due, target);
+        assert_eq!(first[0], 1001);
+        assert_eq!(first[1..], rest[..7]);
+        assert_eq!(s.due(1000, 1128, due, Some(1128)), rest);
+        assert_eq!(s.due(1000, 1128, due, Some(999)), rest);
+        assert!(s.due(1000, 1128, due - 1, target).is_empty());
+        s.observe(
+            1001,
+            due,
+            Err(ProbeError::new(FailureStage::Index, FailureKind::Timeout)),
+        );
+        assert_eq!(s.due(1000, 1128, due + 1, target), rest);
+        assert!(Intake::apply(&db, "1002-1128", 0, None)?);
+        assert_eq!(next_input(&db)?, Some(1003));
+        Ok(())
+    }
+
+    #[test]
+    fn car_grace_is_inclusive_and_never_covers_the_open_epoch() {
+        let mut s = Snapshot {
+            chain: observed(1002, 100).chain,
+            ..Default::default()
+        };
+        for n in 1001..=1002 {
+            s.observe(n, 100, Ok((Availability::Ready, Some(1))));
+        }
+        let until = s.sources[&1001].retry_at + 300;
+        assert!(s.available_at(1001, until));
+        assert!(!s.available_at(1002, until));
+        assert_eq!(s.newest_car_at(until), Some(1001));
+        assert!(!s.available_at(1001, until + 1));
+        assert_eq!(s.newest_car_at(until + 1), None);
+        s.chain = None;
+        assert!(!s.available_at(1001, until));
+    }
+
+    #[test]
+    fn expired_car_no_longer_counts_as_ready_but_keeps_its_observation() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut db = State::open(
+            &tmp.path().join("db"),
+            Some(campaign(tmp.path(), true)?),
+            true,
+        )?;
+        let at = now();
+        commit(&mut db, observed(1003, at), at)?;
+        let mut state = snapshot(&db.conn)?;
+        state.observe(1001, at, Ok((Availability::Ready, Some(123))));
+        state.observe(1002, at - 7 * 3600, Ok((Availability::Ready, Some(456))));
+        put(&db.conn, KEY, &state)?;
+        assert_eq!(state.newest_car(), Some(1001));
+        assert!(backfill_available(&db, 1001)?);
+        assert!(!backfill_available(&db, 1002)?);
+        let view = crate::tip::report(&db)?;
+        assert_eq!(view["old_faithful"], 1001);
+        assert_eq!(view["awaiting_car_or_index"], json!([1002]));
+        let rows = &view["epochs"];
+        assert_eq!(rows[0]["backfill_available"], true);
+        assert_eq!(rows[1]["backfill_available"], false);
+        assert_eq!(rows[1]["old_faithful"]["availability"], "ready");
+        assert_eq!(
+            rows[1]["car_ready_until"],
+            state.sources[&1002].retry_at + 300
+        );
+        assert_eq!(rows[2]["backfill_available"], false);
+        assert!(rows[2]["car_ready_until"].is_null());
+        assert!(
+            summary(&db.conn, &db.config)?
+                .unwrap()
+                .contains("Old Faithful E1001 (1 ready)")
+        );
+        assert_eq!(state, snapshot(&db.conn)?);
+        Ok(())
+    }
+
     #[test]
     fn fixed_campaign_never_follows_or_gains_materialized_epochs() -> Result<()> {
         let tmp = tempfile::tempdir()?;
