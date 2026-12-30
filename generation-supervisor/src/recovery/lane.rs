@@ -21,6 +21,7 @@ const INTERVENTION: &str = "operator intervention";
 const RESETTING: &str = "resetting goal";
 const WAITING_ON_DIAGNOSTIC: &str = "waiting on diagnostic";
 const WAITING_FOR_EVIDENCE: &str = "waiting for new evidence";
+const RECONCILE_ONLY: &str = "reconciling enrolled worker";
 pub(crate) const ACTIVITY_WIDTH: usize = 64;
 pub(crate) fn turn_active(c: &Connection, id: &str) -> Result<bool> {
     let generation = get::<i64>(c, "generation")?.context("missing controller generation")?;
@@ -58,11 +59,15 @@ struct Session {
     investigation: Option<investigation::Investigation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vote: Option<shared::Ballot>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    worker_dissent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compared: Option<String>,
     // Scheduling only. A release for a different ticket must not wake this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worker_notice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_prompt: Option<pace::WorkerPrompt>,
     #[serde(default)]
     review: Option<Review>,
     // A persisted write permit is local to this ticket and its incident.
@@ -927,9 +932,10 @@ impl Queue {
             s.recheck_paced(rechecked);
             let due = if !waiting
                 && !self.jobs.contains_key(id)
-                && let Some(fix) = runtime.and_then(|(cfg, _)| cfg.replay.worker_repairs.get(n))
+                && let Some((cfg, _)) = runtime
+                && let Some(fix) = cfg.replay.worker_repairs.get(n)
             {
-                s.worker_due(db, *n, id, fix)?
+                s.worker_due(db, *n, id, fix, &cfg.ownership.sha256)?
             } else {
                 s.due
             };
@@ -1044,6 +1050,23 @@ impl Queue {
                 })?;
                 continue;
             }
+            // A proposal can predate a binding or a restart. Leave any
+            // issued write with its original owner for reconciliation.
+            let enrollment_block = match (runtime, &s.review) {
+                (Some((cfg, _)), Some(review)) => shared::enrollment_block(cfg, n, review)?,
+                _ => None,
+            };
+            if let Some(reason) = enrollment_block
+                && let Some(review) = s.review.as_mut()
+                && review.commit_pin().is_none()
+            {
+                review.state = json!({"status":"rejected","reason":reason});
+                s.vote = None;
+                s.next("worker already enrolled");
+                s.activity = Some(reason.into());
+                db.transaction(|c| put(c, &key(id), &s))?;
+                continue;
+            }
             // Verifying a committed merge does not consume a model slot.
             if let Some((cfg, _)) = runtime
                 && s.review.is_some()
@@ -1142,7 +1165,11 @@ impl Queue {
                 "retry_basis":basis,"pull_request":s.review.as_ref().map(Review::summary),
                 "review_only":inspect.is_some(),"capacity_pressure":can_hand_back && pressure(db)?,"source_focus":s.focus,
                 "turn":s.turns+1,"cycle":s.decisions+1,"previous_status":s.status});
-            if merging && s.vote.is_some() && shared::check_assignment(db, n, id, s)? {
+            if merging
+                && s.vote.is_some()
+                && let Some((cfg, _)) = runtime
+                && shared::check_assignment(db, cfg, n, id, s)?
+            {
                 request["range_eligible"] = json!(true);
             }
             if let Some(view) = replay.take() {
@@ -1216,13 +1243,17 @@ impl Queue {
                 chat::seed(c, n)?;
                 let earlier = chat::recent(c, n)?;
                 let entry = chat::append(c, n, request.clone())?;
-                s.note_worker_request(&request);
+                s.note_worker_request(&request, revision.map(|(_, pin)| pin));
                 s.context = sha(serde_json::to_vec(&request)?);
                 s.turns += 1;
                 s.generation = Some(db.generation);
                 s.status = if collecting {
                     s.activity=Some("Collecting repair evidence".into());
                     investigation::COLLECTING
+                } else if inspect.is_some() && enrollment_block.is_some() {
+                    // permit() only allows "checking merge". An uncertain
+                    // writer may fetch and confirm its commit, never push.
+                    RECONCILE_ONLY
                 } else if inspect.is_some() {
                     "checking merge"
                 } else {
@@ -1369,6 +1400,7 @@ fn finish(
                 s.activity = Some(update);
             }
         }
+        let worker_prompt = s.worker_prompt.take();
         if drift {
             s.block_evidence(c, n, id)?;
             message["role"] = json!("controller");
@@ -1464,12 +1496,26 @@ fn finish(
             s.last_answer = signature;
             s.focus = answer.decision.focus;
             s.failures = 0;
+            let proposal = (current
+                && source.available(n, request)
+                && goal::source_allowed(&request["incident"]))
+            .then(|| Review::new(source, answer))
+            .flatten();
             if !current {
                 s.next("stale response")
-            } else if source.available(n, request)
-                && goal::source_allowed(&request["incident"])
-                && let Some(review) = Review::new(source, answer)
+            } else if let Some((cfg, _)) = runtime
+                && let Some(review) = &proposal
+                && let Some(reason) = shared::enrollment_block(cfg, n, review)?
             {
+                // Keep the enrolled receipt for release checks. A competing
+                // edit withdraws consent to share it within this family.
+                s.worker_dissent = s.vote.is_some()
+                    && s.review.as_ref().and_then(|r| r.shared_key(n)) != review.shared_key(n);
+                s.next("worker already enrolled");
+                s.activity = Some(reason.into());
+                message["merge_declined"] = json!(reason);
+            } else if let Some(review) = proposal {
+                s.worker_dissent = false;
                 s.merge_context = Some(merge_context(id, &request["incident"], replay.as_ref())?);
                 let individual = request["diagnostic_replay"]["state"] == "completed";
                 let enabled = if individual
@@ -1545,18 +1591,26 @@ fn finish(
                             && answer.decision.advice.original.is_empty()
                             && answer.decision.advice.replacement.is_empty()
                             && release_covers(db, runtime, n, id, &s.review)? == Some(true)
-                            && let Some((cfg, _)) = runtime
-                            && repair::request_retry(
-                                db,
-                                cfg,
-                                n,
-                                id,
-                                &answer.decision.basis,
-                                answer.decision.restart_stage,
-                            )? =>
+                            && let Some((cfg, _)) = runtime =>
                     {
-                        s.next("returned for retry");
-                        s.due = now() + 30;
+                        // Keep the original prompt only for an exact answer.
+                        // A late enrollment can change the release before
+                        // staging or before the final disposition transaction.
+                        s.worker_prompt = worker_prompt;
+                        if repair::request_retry(
+                            db,
+                            cfg,
+                            n,
+                            id,
+                            &answer.decision.basis,
+                            answer.decision.restart_stage,
+                        )? {
+                            s.worker_dissent = false;
+                            s.next("returned for retry");
+                            s.due = now() + 30;
+                        } else {
+                            s.next("handback declined");
+                        }
                     }
                     _ => s.next("handback declined"),
                 }
@@ -1662,6 +1716,12 @@ mod tests {
         let allow = || permit(&db.dir, n, &r, |_| Ok(true));
         put(&db.conn, GENERATION, &db.generation)?;
         put(&db.conn, "pause", &false)?;
+        put(&db.conn, &key(&id), &s)?;
+        assert!(allow()?);
+        s.status = RECONCILE_ONLY.into();
+        put(&db.conn, &key(&id), &s)?;
+        assert!(!allow()?);
+        s.status = "checking merge".into();
         put(&db.conn, &key(&id), &s)?;
         assert!(allow()?);
         assert!(!permit(&db.dir, n, &r, |_| Ok(false))?);

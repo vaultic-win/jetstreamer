@@ -112,6 +112,125 @@ pub(super) fn cast_checked(db: &State, n: u64, id: &str, other: bool) -> Result<
     Ok(get(&db.conn, &key(id))?.unwrap())
 }
 
+fn candidate_config(db: &State, n: u64) -> Result<engine::Config> {
+    let template = crate::replay::tests::single_epoch(&db.dir, n);
+    let pin = json!({"path":db.dir.join("pin"),"sha256":sha("unused")});
+    Ok(serde_json::from_value(json!({
+        "destination":{"account":"1".repeat(32),"bucket":crate::r2::BUCKET,
+            "public_origin":crate::r2::PUBLIC_ORIGIN},
+        "rules":pin,"uploader":pin,"ownership":pin,"assigned":[n],"replay":template
+    }))?)
+}
+
+pub(super) fn enroll(cfg: &mut engine::Config, n: u64) {
+    let base = cfg.replay.workers["solana-v1.8.11"].clone();
+    cfg.replay.worker_repairs.insert(
+        n,
+        crate::replay::WorkerRepair {
+            worker: crate::replay::Bound {
+                path: base.path.with_file_name("tested-worker"),
+                sha256: sha("new worker"),
+            },
+            base_worker_sha256: base.sha256,
+            source_revision: "5".repeat(40),
+            ticket_sha256: sha(format!("ticket-{n}")),
+            failure_sha256: sha(format!("failure-{n}")),
+            diagnostic_drain_sha256: sha(format!("drain-{n}")),
+        },
+    );
+}
+
+#[test]
+fn enrolled_worker_cannot_lead_another_range_check_after_restart() -> Result<()> {
+    let n = 294;
+    let (_root, db, _, id) = signed_fixture(n)?;
+    let mut cfg = candidate_config(&db, n)?;
+    position(&db.conn, &diagnostic(&db, n, &id)?.unwrap())?;
+    let mut s = cast_checked(&db, n, &id, false)?;
+    let vote = checked(&db, n, &id, &s)?.unwrap();
+    assert!(check_assignment(&db, &cfg, n, &id, &s)?);
+    enroll(&mut cfg, n);
+    assert!(!check_assignment(&db, &cfg, n, &id, &s)?);
+    assert_eq!(checked(&db, n, &id, &s)?, Some(vote));
+    s.generation = Some(db.generation - 1);
+    s.review.as_mut().unwrap().state["status"] = json!("waiting_release");
+    assert!(!check_assignment(&db, &cfg, n, &id, &s)?);
+    Ok(())
+}
+
+#[test]
+fn enrolled_merge_guard_is_scoped_and_keeps_existing_receipts() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let n = 294;
+    let (_root, db, _, _) = signed_fixture(n)?;
+    let mut cfg = candidate_config(&db, n)?;
+    let mut policy = engine::WorkerPolicy {
+        first: 274,
+        last: 295,
+        only_epochs: Some(vec![274, n, 295]),
+        base_worker_sha256: cfg.replay.workers["solana-v1.8.11"].sha256.clone(),
+        allow_retired_comparisons: false,
+        base_revision: "1".repeat(40),
+        valid_until: now() + 600,
+    };
+    let owner = |cfg: &mut engine::Config, policy: Option<&engine::WorkerPolicy>| -> Result<()> {
+        let bytes = serde_json::to_vec(&json!({
+            "schema":"generation-supervisor-owner-v1","campaign":db.config.id,"node":db.config.node,
+            "boot":boot()?,"destination":cfg.destination,"exclusive":cfg.assigned,
+            "rules_sha256":cfg.rules.sha256,"uploader_sha256":cfg.uploader.sha256,
+            "source_revision":"a".repeat(40),"prior_writer_drained":true,"conditional_writes_verified":true,
+            "valid_until":now()+7200,"transfers":{},"worker_policy":policy
+        }))?;
+        let path = db.dir.join(format!("owner-{}", sha(&bytes)));
+        std::fs::write(&path, &bytes)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400))?;
+        cfg.ownership = crate::r2::Bound {
+            path,
+            sha256: sha(bytes),
+        };
+        Ok(())
+    };
+    let mut planned = Review::new(Focus::Worker18, &proposed()).unwrap();
+    owner(&mut cfg, Some(&policy))?;
+    assert_eq!(enrollment_block(&cfg, n, &planned)?, None);
+    enroll(&mut cfg, n);
+    let reason = enrollment_block(&cfg, n, &planned)?.unwrap();
+    assert!(reason.contains("already enrolled"));
+    assert_eq!(goal::activity_text(reason).as_deref(), Some(reason));
+    assert_eq!(enrollment_block(&cfg, 295, &planned)?, None);
+    let mut unrelated = proposed();
+    unrelated.file = Focus::Delivery.source().0.into();
+    let delivery = Review::new(Focus::Delivery, &unrelated).unwrap();
+    assert_eq!(enrollment_block(&cfg, n, &delivery)?, None);
+    let (mut donor, _) = agent::review::qualified_fixture(&policy)?;
+    assert_eq!(enrollment_block(&cfg, n, &donor)?, None);
+    // A tested intent has no published head. Preserve the original
+    // commit so the owner can reconcile an uncertain response.
+    let commit = donor.commit_pin();
+    donor.state = json!({"status":"tested","receipt":donor.state["receipt"],
+        "tree":donor.state["tree"],"base":policy.base_revision,
+        "candidate_sha256":donor.state["candidate_sha256"]});
+    assert!(donor.commit_pin().is_some());
+    assert_eq!(enrollment_block(&cfg, n, &donor)?, Some(reason));
+    assert_eq!(donor.commit_pin(), commit);
+    for status in ["merged", "rejected"] {
+        planned.state["status"] = json!(status);
+        assert_eq!(enrollment_block(&cfg, n, &planned)?, None);
+    }
+    planned.state["status"] = json!("waiting_release");
+    policy.valid_until = now() - 1;
+    owner(&mut cfg, Some(&policy))?;
+    assert_eq!(enrollment_block(&cfg, n, &planned)?, Some(reason));
+    policy.only_epochs = Some(vec![274, 295]);
+    owner(&mut cfg, Some(&policy))?;
+    assert_eq!(enrollment_block(&cfg, n, &planned)?, None);
+    owner(&mut cfg, None)?;
+    assert_eq!(enrollment_block(&cfg, n, &planned)?, None);
+    cfg.ownership.sha256 = sha("different owner");
+    assert!(enrollment_block(&cfg, n, &planned).is_err());
+    Ok(())
+}
+
 #[test]
 fn four_independent_closed_replays_require_the_same_checked_fix() -> Result<()> {
     let mut votes = vec![];
@@ -142,6 +261,7 @@ fn four_independent_closed_replays_require_the_same_checked_fix() -> Result<()> 
 fn changed_or_unavailable_votes_are_never_counted() -> Result<()> {
     let n = 294;
     let (_temp, db, _, id) = signed_fixture(n)?;
+    let cfg = candidate_config(&db, n)?;
     position(&db.conn, &diagnostic(&db, n, &id)?.unwrap())?;
     let mut s = cast_checked(&db, n, &id, false)?;
     let check = |s: &Session| checked(&db, n, &id, s);
@@ -158,11 +278,11 @@ fn changed_or_unavailable_votes_are_never_counted() -> Result<()> {
         "waiting_inventory",
     ] {
         s.review.as_mut().unwrap().state["status"] = json!(status);
-        assert!(check_assignment(&db, n, &id, &s)?);
+        assert!(check_assignment(&db, &cfg, n, &id, &s)?);
         s.generation = Some(db.generation - 1);
-        assert!(check_assignment(&db, n, &id, &s)?);
+        assert!(check_assignment(&db, &cfg, n, &id, &s)?);
         s.generation = Some(db.generation);
-        assert!(!check_assignment(&db, n, &id, &s)?);
+        assert!(!check_assignment(&db, &cfg, n, &id, &s)?);
         s.generation = None;
         assert!(check(&s)?.is_none());
     }

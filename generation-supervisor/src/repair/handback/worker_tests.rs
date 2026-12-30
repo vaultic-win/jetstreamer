@@ -91,6 +91,36 @@ fn committed_worker_survives_restart_only_with_its_ticket_and_dispatch() -> Resu
     g.worker_repair_sha256 = Some(sha(serde_json::to_vec(&fix)?));
     let summary = g.agent_basis(Some(&fix))?;
     assert_eq!(summary["id"], g.id);
+    // A peer can be enrolled between our prompt and the reply. The old
+    // answer must fail, but the coordinator can promptly ask again.
+    let mut next = Grant::new(
+        db.generation,
+        &t,
+        "owner-with-peer",
+        g.dispatch.clone(),
+        &json!(["replay", "release", "corrected"]),
+        "worker changed",
+    )?;
+    next.worker_repair_sha256 = g.worker_repair_sha256.clone();
+    assert!(!next.accepts(&g.id, g.restart_stage));
+    let review = &summary["worker_scope_sha256"];
+    assert!(review.as_str().is_some_and(|s| digest(s, 64)));
+    assert_eq!(
+        next.agent_basis(Some(&fix))?["worker_scope_sha256"],
+        *review
+    );
+    for field in 0..3 {
+        let mut changed = next.clone();
+        match field {
+            0 => changed.dispatch = sha("unrelated dispatch"),
+            1 => changed.fingerprint = sha("other correction"),
+            _ => changed.generation += 1,
+        }
+        assert_ne!(
+            changed.agent_basis(Some(&fix))?["worker_scope_sha256"],
+            *review
+        );
+    }
     assert_eq!(
         summary["worker_repair"],
         json!({

@@ -30,7 +30,7 @@ fn selected_epochs<'de, D: serde::Deserializer<'de>>(
 }
 
 impl WorkerPolicy {
-    fn selected(&self, n: u64) -> bool {
+    pub(crate) fn selected(&self, n: u64) -> bool {
         (self.first..=self.last).contains(&n)
             && self
                 .only_epochs

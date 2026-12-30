@@ -570,6 +570,10 @@ The controller may enroll the originating ticket alone. It allows up to a minute
 
 The controller seals a new ownership file and config under `$STATE/qualified-workers`, adding matching entries to `trace_sender.worker_repairs` and `replay.worker_repairs`. It probes the executables and rechecks the evidence before publishing the binding. Check `gate:worker_release` for errors. Each ticket needs its own `qualified_worker_release` receipt followed by `release_bound` for the same config digest. If a merged fix lacks automatic qualification, use the manual route below. Never replace a sealed executable in place.
 
+A late enrollment can change the release while another agent is returning its decision. The controller rejects the old retry ID. If the ticket, correction, controller generation and dispatch still match, it asks that agent to review a fresh ID as soon as the queue permits. Committed retries retain their original dispatch checks.
+
+Each selected epoch can enroll one worker under this policy. A later proposal for a different worker edit leaves the enrolled receipt intact and blocks sharing within that failure group. The agent can still assess the existing worker. A second fix needs a new release. The controller can check whether an earlier push landed, but cannot push another worker change for that epoch under this policy.
+
 #### Qualify a v1.8.11 worker for related failures
 
 Build the ordinary package with its pinned toolchain from `historical-runtime/v1_8_11` using `cargo build --release --locked --offline -p jetstreamer-historical-worker-v1-8-11`. Verify the reviewed commit and install a separate, immutable executable. The default profile resolves the mainnet feature accounts at Bank restore and activation. It reads activation state from the accounts. It does not force success or set a slot by epoch number.

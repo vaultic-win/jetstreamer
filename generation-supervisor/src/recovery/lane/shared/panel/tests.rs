@@ -417,6 +417,51 @@ fn last_vote_collected_on_the_first_overdue_poll_still_joins_its_peers() -> Resu
 }
 
 #[test]
+fn enrolled_peer_cannot_lead_but_can_still_object() -> Result<()> {
+    split(|db, cfg, ids| {
+        let policy = engine::WorkerPolicy {
+            first: 280,
+            last: 295,
+            only_epochs: Some(vec![280, 295]),
+            allow_retired_comparisons: false,
+            base_revision: REV.into(),
+            valid_until: now() + 3600,
+            base_worker_sha256: cfg.replay.workers["solana-v1.8.11"].sha256.clone(),
+        };
+        let mut open: Vec<_> = [274, 280, 290, 295]
+            .into_iter()
+            .zip(ids.iter().cloned())
+            .collect();
+        open.insert(1, (277, "unrelated".into()));
+        // A readiness snapshot from just before E280 was enrolled.
+        let ready = BTreeSet::from([274, 280, 290, 295]);
+        super::super::tests::enroll(cfg, 280);
+        cast_checked(db, 290, &ids[2], false)?;
+        cast_checked(db, 295, &ids[3], false)?;
+        cast_checked(db, 280, &ids[1], true)?;
+        let original = open.clone();
+        prefer_builder(db, cfg, &policy, &ready, &mut open)?;
+        assert_eq!(open, original);
+        assert!(ballots(db, cfg, &open)?.agreement(295).is_none());
+        let mut enrolled = cast_checked(db, 280, &ids[1], false)?;
+        // The saved review must match the enrolled merge even if this
+        // agent subsequently proposed a different patch.
+        enrolled.worker_dissent = true;
+        put(&db.conn, &key(&ids[1]), &enrolled)?;
+        assert!(ballots(db, cfg, &open)?.sharing(295).is_none());
+        assert!(ballots(db, cfg, &open)?.agreement(280).is_none());
+        enrolled.worker_dissent = false;
+        put(&db.conn, &key(&ids[1]), &enrolled)?;
+        prefer_builder(db, cfg, &policy, &ready, &mut open)?;
+        assert_eq!(
+            open.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [295, 277, 280, 290, 274]
+        );
+        Ok(())
+    })
+}
+
+#[test]
 fn a_sparse_grant_prioritizes_a_matching_builder_without_moving_unrelated_work() -> Result<()> {
     split(|db, cfg, ids| {
         let c = &db.conn;

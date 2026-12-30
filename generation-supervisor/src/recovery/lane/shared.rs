@@ -156,10 +156,42 @@ enum Purpose {
     PendingWrite,
 }
 
+// Range enrollment is additive. A second worker edit for an enrolled
+// epoch could advance the branch to a build the controller cannot adopt.
+// Leave completed reviews and outstanding write receipts intact.
+pub(super) fn enrollment_block(
+    cfg: &engine::Config,
+    n: u64,
+    review: &Review,
+) -> Result<Option<&'static str>> {
+    if !cfg.replay.worker_repairs.contains_key(&n)
+        || !review.repairs_worker()
+        || matches!(review.state["status"].as_str(), Some("merged" | "rejected"))
+        || !review.state["number"].is_null()
+        || !review.state["head"].is_null()
+    {
+        return Ok(None);
+    }
+    let release: engine::Release = serde_json::from_slice(&cfg.ownership.read()?)?;
+    // Expiry removes build authority. It cannot reopen an enrolled epoch
+    // for a second merge. Check list membership even after expiry.
+    Ok(release
+        .worker_policy
+        .is_some_and(|p| p.selected(n))
+        .then_some("Worker already enrolled. A second fix needs a new release."))
+}
+
 // A transient failure is not an extra vote or an enrollment. Reconstruct
 // eligibility for the original check, including after a controller restart.
-pub(super) fn check_assignment(db: &State, n: u64, id: &str, s: &Session) -> Result<bool> {
-    Ok(verify_vote(db, n, id, s, Purpose::Resume)?.is_some())
+pub(super) fn check_assignment(
+    db: &State,
+    cfg: &engine::Config,
+    n: u64,
+    id: &str,
+    s: &Session,
+) -> Result<bool> {
+    Ok(!cfg.replay.worker_repairs.contains_key(&n)
+        && verify_vote(db, n, id, s, Purpose::Resume)?.is_some())
 }
 
 fn verify_vote(
@@ -266,6 +298,7 @@ struct Ballots {
     votes: Vec<Vote>,
     reviews: BTreeMap<u64, Review>,
     in_flight: Vec<Vote>,
+    withdrawn: Vec<Vote>,
 }
 
 impl Ballots {
@@ -273,6 +306,13 @@ impl Ballots {
     // when the builder has already landed and only its retained proof remains.
     fn sharing(&self, n: u64) -> Option<&[Vote]> {
         let own = self.votes.iter().find(|v| v.epoch == n)?;
+        if self
+            .withdrawn
+            .iter()
+            .any(|v| v.worker == own.worker && v.family == own.family)
+        {
+            return None;
+        }
         if self.in_flight.iter().any(|v| {
             v.worker == own.worker && v.family == own.family && v.candidate != own.candidate
         }) {
@@ -299,7 +339,9 @@ fn ballots(db: &State, cfg: &engine::Config, peers: &[(u64, String)]) -> Result<
             && let Some(review) = s.review
         {
             ensure!(seen.insert(*m), "ambiguous epoch votes");
-            if s.generation.is_some() {
+            if s.worker_dissent {
+                group.withdrawn.push(v);
+            } else if s.generation.is_some() {
                 group.in_flight.push(v);
             } else {
                 group.reviews.insert(*m, review);
@@ -396,10 +438,12 @@ pub(super) fn prefer_builder(
 ) -> Result<()> {
     let current = ballots(db, cfg, open)?;
     let at = now();
+    // An enrolled peer can still object, but cannot lead the next build.
+    let runnable = |n: &u64| ready.contains(n) && !cfg.replay.worker_repairs.contains_key(n);
     let mut visited = BTreeSet::new();
     for v in &current.votes {
         if v.worker != policy.base_worker_sha256
-            || !ready.contains(&v.epoch)
+            || !runnable(&v.epoch)
             || !visited.insert(&v.family)
         {
             continue;
@@ -410,7 +454,7 @@ pub(super) fn prefer_builder(
         let mut members = open
             .iter()
             .enumerate()
-            .filter(|(_, (n, _))| ready.contains(n) && group.members.binary_search(n).is_ok());
+            .filter(|(_, (n, _))| runnable(n) && group.members.binary_search(n).is_ok());
         if let Some((first, (n, _))) = members.next()
             && !policy.allows(*n, at)
             && let Some((builder, _)) = members.find(|(_, (m, _))| policy.allows(*m, at))

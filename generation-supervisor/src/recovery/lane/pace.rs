@@ -2,6 +2,13 @@
 //! This state is local scheduling data, never a retry or merge permit.
 use super::*;
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct WorkerPrompt {
+    ownership: String,
+    id: String,
+    scope: String,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Pace {
     inputs: String,
@@ -29,20 +36,32 @@ impl Session {
         n: u64,
         ticket: &str,
         fix: &crate::replay::WorkerRepair,
+        ownership: &str,
     ) -> Result<i64> {
-        if self.generation.is_some()
-            || self.review.as_ref().is_some_and(|r| {
-                r.state["status"] != "merged" || r.state["merge"] != fix.source_revision
-            })
-            || self.failures != 0
-            || !matches!(
+        let notified = self.worker_notice.as_ref() == Some(&fix.worker.sha256);
+        let first = !notified
+            && matches!(
                 self.status.as_str(),
                 "continuing"
                     | WAITING_FOR_EVIDENCE
                     | "handback declined"
                     | "merged, awaiting release"
+            );
+        let refresh = notified
+            && matches!(
+                self.status.as_str(),
+                "handback declined" | "returned for retry"
             )
-            || self.worker_notice.as_ref() == Some(&fix.worker.sha256)
+            && self
+                .worker_prompt
+                .as_ref()
+                .is_some_and(|p| p.ownership != ownership);
+        if self.generation.is_some()
+            || self.review.as_ref().is_some_and(|r| {
+                r.state["status"] != "merged" || r.state["merge"] != fix.source_revision
+            })
+            || self.failures != 0
+            || !(first || refresh)
             || engine::diagnostic::ticket_digest(db, n, ticket)? != fix.ticket_sha256
         {
             return Ok(self.due);
@@ -65,12 +84,34 @@ impl Session {
             return false;
         };
         let repair = &basis["worker_repair"];
-        repair["worker_sha256"] == fix.worker.sha256 && repair["ticket_sha256"] == fix.ticket_sha256
+        repair["worker_sha256"] == fix.worker.sha256
+            && repair["ticket_sha256"] == fix.ticket_sha256
+            && (self.worker_notice.as_ref() != Some(&fix.worker.sha256)
+                || self.worker_prompt.as_ref().is_some_and(|old| {
+                    basis["worker_scope_sha256"] == old.scope
+                        && basis["id"]
+                            .as_str()
+                            .is_some_and(|id| id != old.id && repair::digest(id, 64))
+                }))
     }
 
-    pub(super) fn note_worker_request(&mut self, request: &V) {
-        if let Some(worker) = request["retry_basis"]["worker_repair"]["worker_sha256"].as_str() {
+    pub(super) fn note_worker_request(&mut self, request: &V, ownership: Option<&str>) {
+        self.worker_prompt = None;
+        let basis = &request["retry_basis"];
+        if let Some(worker) = basis["worker_repair"]["worker_sha256"].as_str() {
             self.worker_notice = Some(worker.to_owned());
+            if let (Some(ownership), Some(id), Some(scope)) = (
+                ownership,
+                basis["id"].as_str(),
+                basis["worker_scope_sha256"].as_str(),
+            ) && [ownership, id, scope].iter().all(|s| repair::digest(s, 64))
+            {
+                self.worker_prompt = Some(WorkerPrompt {
+                    ownership: ownership.into(),
+                    id: id.into(),
+                    scope: scope.into(),
+                });
+            }
         }
     }
 
@@ -247,7 +288,7 @@ mod tests {
         let queued = session.due;
         let original = serde_json::to_value(&session)?;
         assert!(original.get("worker_notice").is_none());
-        assert_eq!(session.worker_due(&db, n, &id, &fix)?, queued);
+        assert_eq!(session.worker_due(&db, n, &id, &fix, "owner")?, queued);
         assert_eq!(serde_json::to_value(&session)?, original);
         fix.ticket_sha256 = engine::diagnostic::ticket_digest(&db, n, &id)?;
         for change in [
@@ -261,18 +302,21 @@ mod tests {
                 .unwrap()
                 .extend(change.as_object().unwrap().clone());
             let s: Session = serde_json::from_value(row.clone())?;
-            assert_eq!(s.worker_due(&db, n, &id, &fix)?, queued);
+            assert_eq!(s.worker_due(&db, n, &id, &fix, "owner")?, queued);
             assert_eq!(serde_json::to_value(s)?, row);
         }
         assert_eq!(
-            session.worker_due(&db, n, &id, &fix)?,
+            session.worker_due(&db, n, &id, &fix, "owner")?,
             session.provider_resume
         );
         assert_eq!(serde_json::to_value(&session)?, original);
-        session.note_worker_request(&json!({"retry_basis":{"worker_repair":{
-            "worker_sha256":fix.worker.sha256,"ticket_sha256":fix.ticket_sha256}}}));
+        session.note_worker_request(
+            &json!({"retry_basis":{"worker_repair":{
+            "worker_sha256":fix.worker.sha256,"ticket_sha256":fix.ticket_sha256}}}),
+            None,
+        );
         let restored: Session = serde_json::from_value(serde_json::to_value(&session)?)?;
-        assert_eq!(restored.worker_due(&db, n, &id, &fix)?, queued);
+        assert_eq!(restored.worker_due(&db, n, &id, &fix, "owner")?, queued);
         assert_eq!(restored.worker_notice, Some(fix.worker.sha256));
         Ok(())
     }
@@ -309,18 +353,75 @@ mod tests {
         let basis = json!({"worker_repair":{"worker_sha256":fix.worker.sha256,
                                            "ticket_sha256":fix.ticket_sha256}});
         for at in [100, 105] {
-            assert_eq!(first.worker_due(&db, n, &id, &fix)?, 100);
+            assert_eq!(first.worker_due(&db, n, &id, &fix, "owner")?, 100);
             assert!(!first.review_due(at, None, Some(&fix)));
             assert!(!first.review_due(at, Some(&json!({"id":"another remedy"})), Some(&fix)));
             assert!(first.worker_notice.is_none());
         }
         assert!(first.review_due(110, Some(&basis), Some(&fix)));
-        first.note_worker_request(&json!({"retry_basis":basis}));
-        assert_eq!(first.worker_due(&db, n, &id, &fix)?, 1800);
-        assert_eq!(second.worker_due(&peer, m, &key, &fix)?, 1800);
-        assert_eq!(second.worker_due(&peer, m, &key, &other)?, 100);
+        first.note_worker_request(&json!({"retry_basis":basis}), None);
+        assert_eq!(first.worker_due(&db, n, &id, &fix, "owner")?, 1800);
+        assert_eq!(second.worker_due(&peer, m, &key, &fix, "owner")?, 1800);
+        assert_eq!(second.worker_due(&peer, m, &key, &other, "owner")?, 100);
         assert!(!second.review_due(110, Some(&basis), Some(&other)));
         assert!(second.review_due(1800, None, Some(&other)));
+        Ok(())
+    }
+
+    #[test]
+    fn late_peer_requires_one_new_worker_answer_in_the_same_scope() -> Result<()> {
+        let (_temp, db, n, ticket) = engine::review_fixture(None)?;
+        let fix = crate::replay::WorkerRepair {
+            base_worker_sha256: sha("base"),
+            worker: crate::replay::Bound {
+                path: "/test/fixed".into(),
+                sha256: sha("fixed"),
+            },
+            source_revision: "c".repeat(40),
+            ticket_sha256: engine::diagnostic::ticket_digest(&db, n, &ticket)?,
+            failure_sha256: sha("failed"),
+            diagnostic_drain_sha256: sha("drained"),
+        };
+        let owner = sha("first owner");
+        let extended = sha("owner after peer enrollment");
+        let original = json!({"id":sha("old token"),"worker_scope_sha256":sha("scope"),
+            "worker_repair":{"worker_sha256":fix.worker.sha256,"ticket_sha256":fix.ticket_sha256}});
+        let mut fresh = original.clone();
+        fresh["id"] = json!(sha("new token"));
+        for status in ["handback declined", "returned for retry"] {
+            let mut s = Session {
+                decisions: 22,
+                provider_resume: 150,
+                ..Default::default()
+            };
+            s.note_worker_request(&json!({"retry_basis":original}), Some(&owner));
+            s.next(status);
+            let mut s: Session = serde_json::from_value(serde_json::to_value(&s)?)?;
+            assert_eq!(s.worker_due(&db, n, &ticket, &fix, &owner)?, s.due);
+            assert_eq!(s.worker_due(&db, n, &ticket, &fix, &extended)?, 150);
+            assert!(!s.review_due(151, None, Some(&fix)));
+            assert!(!s.review_due(151, Some(&original), Some(&fix)));
+            for (field, value) in [
+                ("id", json!("invalid")),
+                ("worker_scope_sha256", json!(sha("different"))),
+                ("worker_scope_sha256", V::Null),
+            ] {
+                let mut changed = fresh.clone();
+                changed[field] = value;
+                assert!(!s.review_due(151, Some(&changed), Some(&fix)));
+            }
+            for blocked in [INTERVENTION, "continuing", "retrying (MessagingLoop)"] {
+                s.status = blocked.into();
+                assert_eq!(s.worker_due(&db, n, &ticket, &fix, &extended)?, s.due);
+            }
+            s.status = status.into();
+            assert!(s.review_due(151, Some(&fresh), Some(&fix)));
+            s.note_worker_request(&json!({"retry_basis":fresh}), Some(&extended));
+            assert_eq!(s.worker_due(&db, n, &ticket, &fix, &extended)?, s.due);
+            assert!(!s.review_due(152, Some(&fresh), Some(&fix)));
+            s.worker_prompt = None;
+            assert_eq!(s.worker_due(&db, n, &ticket, &fix, &owner)?, s.due);
+        }
         Ok(())
     }
 

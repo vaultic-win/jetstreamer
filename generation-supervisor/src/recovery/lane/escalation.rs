@@ -20,6 +20,7 @@ fn scope(id: &str, revision: (&str, &str), r: &V) -> Result<String> {
     let mut basis = r["retry_basis"].clone();
     if let Some(fields) = basis.as_object_mut() {
         fields.remove("id");
+        fields.remove("worker_scope_sha256");
     }
     Ok(sha(serde_json::to_vec(&(
         id,
@@ -371,6 +372,7 @@ mod tests {
             let mut next: Session = serde_json::from_str(&restored)?;
             if r["retry_basis"].is_object() {
                 r["retry_basis"]["id"] = json!(sha("grant from new generation"));
+                r["retry_basis"]["worker_scope_sha256"] = json!(sha("new scheduling digest"));
             }
             assert_eq!(reserve(&mut next, &r)?, r);
             assert!(next.escalation_reason().is_none());

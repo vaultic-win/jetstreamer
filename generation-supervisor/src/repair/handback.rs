@@ -81,6 +81,12 @@ impl Grant {
                 self.stage == "replay" && pin == &sha(serde_json::to_vec(fix)?),
                 "changed worker enrollment"
             );
+            // Scheduling only. The full retry id still binds the entire
+            // release. The remaining fields bind this ticket's correction,
+            // dispatch, controller generation and worker enrollment.
+            let mut scope = self.clone();
+            scope.id.clear();
+            basis["worker_scope_sha256"] = json!(sha(serde_json::to_vec(&scope)?));
             basis["worker_repair"] = json!({
                 "profile": crate::executor::MAINNET_WORKER_REPLY.trim_end(),
                 "source_revision":fix.source_revision,
