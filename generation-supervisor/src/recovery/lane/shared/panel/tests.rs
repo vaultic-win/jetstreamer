@@ -129,6 +129,40 @@ fn finished(db: &State, round: &Round, choices: Option<&[Choice]>) -> Result<()>
 }
 
 #[test]
+fn a_busy_voter_cannot_be_dropped_from_a_comparison() -> Result<()> {
+    split(|db, cfg, ids| {
+        let c = &db.conn;
+        let k = key(&ids[3]);
+        let mut s: Session = get(c, &k)?.unwrap();
+        s.generation = Some(db.generation);
+        s.status = "checking merge".into();
+        put(c, &k, &s)?;
+        assert!(db.transaction(|_| prepare(db, cfg, REV, 4))?.is_none());
+        s.generation = None;
+        put(c, &k, &s)?;
+        let round = start(db, cfg)?;
+        let (_root, id) = add_signed_case(db, 294)?;
+        position(c, &diagnostic(db, 294, &id)?.unwrap())?;
+        let mut late = cast_checked(db, 294, &id, true)?;
+        late.generation = Some(db.generation);
+        late.status = "checking merge".into();
+        put(c, &key(&id), &late)?;
+        let answers = unanimous(&round.members[0].vote.candidate);
+        assert!(!db.transaction(|_| round.finish(db, cfg, REV, &answers))?);
+        assert_eq!(
+            get::<Session>(c, &key(&id))?.unwrap().generation,
+            Some(db.generation)
+        );
+        for member in &round.members {
+            let current: Session = get(c, &key(&member.id))?.unwrap();
+            assert!(current.generation.is_none());
+            assert_eq!(current.vote.unwrap().thread, member.vote.thread);
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn either_unanimous_edit_gets_four_new_independent_votes_only() -> Result<()> {
     for selected in [0, 3] {
         split(|db, cfg, _| {

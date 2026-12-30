@@ -149,6 +149,9 @@ pub(super) fn checked(db: &State, n: u64, id: &str, s: &Session) -> Result<Optio
 
 enum Purpose {
     Current,
+    // A running check or comparison still has a ballot. Its vote can
+    // prevent agreement, but cannot authorize a build or an adoption.
+    InFlight,
     Resume,
     PendingWrite,
 }
@@ -178,7 +181,12 @@ fn verify_vote(
     if matches!(purpose, Purpose::PendingWrite) && !pending {
         return Ok(None);
     }
-    let transient = resuming
+    let valid_generation = match purpose {
+        Purpose::InFlight => s.generation == Some(db.generation),
+        Purpose::Resume => s.generation.is_none_or(|g| g < db.generation),
+        Purpose::Current | Purpose::PendingWrite => s.generation.is_none(),
+    };
+    let transient = (resuming || matches!(purpose, Purpose::InFlight))
         && matches!(
             status,
             Some(
@@ -189,8 +197,7 @@ fn verify_vote(
                     | "waiting_release"
             )
         );
-    if s.generation
-        .is_some_and(|g| !resuming || g >= db.generation)
+    if !valid_generation
         || s.status == INTERVENTION
         || !available(db, n, id)?
         || !(pending || transient || matches!(status, Some("planned" | "tested" | "merged")))
@@ -246,30 +253,61 @@ fn verify_vote(
     Ok(Some(v))
 }
 
+fn family_vote(db: &State, n: u64, id: &str, s: &Session) -> Result<Option<Vote>> {
+    if s.generation.is_some() {
+        verify_vote(db, n, id, s, Purpose::InFlight)
+    } else {
+        checked(db, n, id, s)
+    }
+}
+
+#[derive(Default)]
+struct Ballots {
+    votes: Vec<Vote>,
+    reviews: BTreeMap<u64, Review>,
+    in_flight: Vec<Vote>,
+}
+
+impl Ballots {
+    // Use the same veto for scheduling, merge reuse and enrollment, including
+    // when the builder has already landed and only its retained proof remains.
+    fn sharing(&self, n: u64) -> Option<&[Vote]> {
+        let own = self.votes.iter().find(|v| v.epoch == n)?;
+        if self.in_flight.iter().any(|v| {
+            v.worker == own.worker && v.family == own.family && v.candidate != own.candidate
+        }) {
+            return None;
+        }
+        Some(&self.votes)
+    }
+
+    fn agreement(&self, n: u64) -> Option<Agreement> {
+        consensus::agree(self.sharing(n)?, n)
+    }
+}
+
 // Read a single SQLite snapshot. The original push is always performed by
 // its own review. Other lanes can adopt only the exact tested merge. They
 // must still prove that their own qualified release includes it.
-fn ballots(
-    db: &State,
-    cfg: &engine::Config,
-    peers: &[(u64, String)],
-) -> Result<(Vec<Vote>, BTreeMap<u64, Review>)> {
-    let mut votes = Vec::new();
-    let mut reviews = BTreeMap::new();
+fn ballots(db: &State, cfg: &engine::Config, peers: &[(u64, String)]) -> Result<Ballots> {
+    let mut group = Ballots::default();
+    let mut seen = BTreeSet::new();
     for (m, id) in peers {
         if cfg.assigned.contains(m)
             && let Some(s) = get::<Session>(&db.conn, &key(id))?
-            && let Some(v) = checked(db, *m, id, &s)?
+            && let Some(v) = family_vote(db, *m, id, &s)?
             && let Some(review) = s.review
         {
-            ensure!(
-                reviews.insert(*m, review).is_none(),
-                "ambiguous epoch votes"
-            );
-            votes.push(v);
+            ensure!(seen.insert(*m), "ambiguous epoch votes");
+            if s.generation.is_some() {
+                group.in_flight.push(v);
+            } else {
+                group.reviews.insert(*m, review);
+                group.votes.push(v);
+            }
         }
     }
-    Ok((votes, reviews))
+    Ok(group)
 }
 
 // A tested write is reconciled by its owner. The wait is bounded by the
@@ -356,17 +394,17 @@ pub(super) fn prefer_builder(
     ready: &BTreeSet<u64>,
     open: &mut [(u64, String)],
 ) -> Result<()> {
-    let (votes, _) = ballots(db, cfg, open)?;
+    let current = ballots(db, cfg, open)?;
     let at = now();
     let mut visited = BTreeSet::new();
-    for v in &votes {
+    for v in &current.votes {
         if v.worker != policy.base_worker_sha256
             || !ready.contains(&v.epoch)
             || !visited.insert(&v.family)
         {
             continue;
         }
-        let Some(group) = consensus::agree(&votes, v.epoch) else {
+        let Some(group) = current.agreement(v.epoch) else {
             continue;
         };
         let mut members = open
@@ -411,11 +449,15 @@ pub(super) fn reuse(
         {
             return Ok(false);
         }
-        let (votes, reviews) = ballots(db, cfg, peers)?;
+        let current = ballots(db, cfg, peers)?;
+        let Some(votes) = current.sharing(n) else {
+            return Ok(false);
+        };
+        let reviews = &current.reviews;
         let Some(own) = reviews.get(&n) else {
             return Ok(false);
         };
-        if let Some(source) = reconciling(db, cfg, peers, n, &votes)? {
+        if let Some(source) = reconciling(db, cfg, peers, n, votes)? {
             s.next("checking shared fix");
             s.activity = Some(format!("Checking E{source} merge confirmation"));
             s.due = now() + 5;
@@ -428,11 +470,11 @@ pub(super) fn reuse(
         }
         if !cfg.replay.worker_repairs.is_empty()
             && let Some(policy) = policy
-            && let Some(matched) = retained::find(db, cfg, policy, &votes, n, own, &rows)?
+            && let Some(matched) = retained::find(db, cfg, policy, votes, n, own, &rows)?
         {
             return adopt(c, n, id, s, matched);
         }
-        let Some(agreement) = consensus::agree(&votes, n) else {
+        let Some(agreement) = consensus::agree(votes, n) else {
             return Ok(false);
         };
         for &m in &agreement.members {
@@ -467,7 +509,7 @@ pub(super) fn reuse(
                 );
             }
         }
-        if let Some(source) = wait_for_write(n, &agreement, &reviews) {
+        if let Some(source) = wait_for_write(n, &agreement, reviews) {
             s.next("checking shared fix");
             s.activity = Some(format!("Waiting for tested E{source} merge"));
             s.due = now() + 5;
@@ -487,10 +529,10 @@ pub(super) fn started(
     peers: &[(u64, String)],
     n: u64,
 ) -> Result<()> {
-    let (votes, reviews) = ballots(db, cfg, peers)?;
-    if let Some(a) = consensus::agree(&votes, n) {
+    let current = ballots(db, cfg, peers)?;
+    if let Some(a) = current.agreement(n) {
         let proof = json!({"agreement":a.digest, "members":a.members, "source_epoch":n,
-            "candidate":reviews[&n].shared_key(n)});
+            "candidate":current.reviews[&n].shared_key(n)});
         event(&db.conn, Some(n), "lane_consensus", &proof)?;
     }
     Ok(())
@@ -534,8 +576,9 @@ pub(crate) fn offer(
     // Evaluate dissent before applying the issuer's release scope. A
     // temporarily unavailable recipient cannot block its peers, nor can
     // dropping it from the target list manufacture unanimity.
-    let (votes, reviews) = ballots(db, cfg, &peers)?;
-    if votes.is_empty() {
+    let current = ballots(db, cfg, &peers)?;
+    let reviews = &current.reviews;
+    if current.votes.is_empty() {
         return Ok(None);
     }
     let rows = inventory(db, &cfg.destination)?;
@@ -543,7 +586,7 @@ pub(crate) fn offer(
         return Ok(None);
     }
     let mut eligible = BTreeSet::new();
-    for v in &votes {
+    for v in &current.votes {
         let n = v.epoch;
         if policy.allows(n, now())
             && (matches!(v.family, Family::Signed(_)) || policy.allow_retired_comparisons)
@@ -561,7 +604,7 @@ pub(crate) fn offer(
         }
     }
     let parents = retained::parents(db, cfg, policy)?;
-    for v in &votes {
+    for v in &current.votes {
         let n = v.epoch;
         if !eligible.contains(&n) {
             continue;
@@ -570,7 +613,7 @@ pub(crate) fn offer(
         let Some(image) = donor.qualified(n, policy, &parents, &db.dir, &rows)? else {
             continue;
         };
-        let agreement = consensus::agree(&votes, n);
+        let agreement = current.agreement(n);
         let mut selected = BTreeMap::from([(n, sha(serde_json::to_vec(donor)?))]);
         if let Some(a) = &agreement {
             // Give all agreeing tickets one opportunity to adopt the receipt.
@@ -612,7 +655,7 @@ pub(crate) fn offer(
     }
     // An enrolled source can finish before a delayed peer's next turn.
     // Its exact worker and this ticket's private adoption record must agree.
-    for v in &votes {
+    for v in &current.votes {
         let n = v.epoch;
         let review = &reviews[&n];
         let Some(m) = review.state["shared_from"].as_u64() else {
@@ -624,7 +667,10 @@ pub(crate) fn offer(
         if !policy.allows(m, now()) || m == n || !eligible.contains(&n) {
             continue;
         }
-        let Some(matched) = retained::find(db, cfg, policy, &votes, n, review, &rows)? else {
+        let Some(votes) = current.sharing(n) else {
+            continue;
+        };
+        let Some(matched) = retained::find(db, cfg, policy, votes, n, review, &rows)? else {
             continue;
         };
         let hash = sha(serde_json::to_vec(review)?);

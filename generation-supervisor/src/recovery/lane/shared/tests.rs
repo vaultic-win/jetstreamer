@@ -169,6 +169,15 @@ fn changed_or_unavailable_votes_are_never_counted() -> Result<()> {
     s.review.as_mut().unwrap().state["status"] = json!("planned");
     s.generation = Some(db.generation);
     assert!(check(&s)?.is_none());
+    assert_eq!(family_vote(&db, n, &id, &s)?.as_ref(), Some(&yes));
+    for old in [db.generation - 1, db.generation + 1] {
+        s.generation = Some(old);
+        assert!(family_vote(&db, n, &id, &s)?.is_none());
+    }
+    s.generation = Some(db.generation);
+    s.merge_context = Some(sha("superseded incident"));
+    assert!(family_vote(&db, n, &id, &s)?.is_none());
+    s.merge_context = Some(yes.context.clone());
     s.generation = None;
     s.status = INTERVENTION.into();
     assert!(check(&s)?.is_none());
@@ -190,6 +199,40 @@ fn changed_or_unavailable_votes_are_never_counted() -> Result<()> {
         1
     );
     assert!(check(&s).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_a_matching_in_flight_objection_can_prevent_sharing() -> Result<()> {
+    let mut group = Ballots::default();
+    for n in [274, 280, 290, 295] {
+        let (_root, db, _, id) = signed_fixture(n)?;
+        position(&db.conn, &diagnostic(&db, n, &id)?.unwrap())?;
+        let mut s = cast_checked(&db, n, &id, n == 295)?;
+        if n >= 290 {
+            s.generation = Some(db.generation);
+        }
+        let v = family_vote(&db, n, &id, &s)?.unwrap();
+        if n >= 290 {
+            group.in_flight.push(v);
+        } else {
+            group.votes.push(v);
+        }
+    }
+    assert!(group.agreement(274).is_none());
+    assert!(group.agreement(280).is_none());
+    let mut other = group.in_flight.pop().unwrap();
+    let pair = group.agreement(274).unwrap();
+    assert_eq!(pair.members, [274, 280]);
+    assert!(group.agreement(290).is_none());
+    other.worker = sha("other worker");
+    group.in_flight.push(other);
+    assert_eq!(group.agreement(280).as_ref(), Some(&pair));
+    group.in_flight[1].worker = group.votes[0].worker.clone();
+    group.in_flight[1].family = Family::Signed(sha("other program"));
+    assert_eq!(group.agreement(280), Some(pair));
+    group.votes.pop();
+    assert!(group.agreement(274).is_none());
     Ok(())
 }
 
@@ -375,7 +418,7 @@ fn release_scenario(only_epochs: Option<Vec<u64>>, individual: bool) -> Result<(
         &json!({"status":"merged, awaiting release"}),
     )?;
     if individual {
-        let (votes, _) = ballots(&db, &cfg, &peers)?;
+        let votes = ballots(&db, &cfg, &peers)?.votes;
         assert_eq!(votes.len(), 4);
         assert_eq!(
             votes
@@ -408,6 +451,30 @@ fn release_scenario(only_epochs: Option<Vec<u64>>, individual: bool) -> Result<(
         assert!(offer(&db, &cfg, &disabled)?.is_none());
     } else {
         assert!(offer(&db, &cfg, &policy)?.is_none());
+        // An earlier ticket started its own merge in this same poll. Its
+        // original vote still disagrees with the already merged candidate.
+        let busy = &peers[3].1;
+        let mut checking = cast_checked(&db, 295, busy, true)?;
+        checking.generation = Some(db.generation);
+        checking.status = "checking merge".into();
+        checking.review.as_mut().unwrap().start_checks();
+        put(c, &key(busy), &checking)?;
+        let receiver = &peers[2].1;
+        let mut planned: Session = get(c, &key(receiver))?.unwrap();
+        assert!(!reuse(
+            &db,
+            &cfg,
+            Some(&policy),
+            &peers,
+            290,
+            receiver,
+            &mut planned
+        )?);
+        let solo = offer(&db, &cfg, &policy)?.context("independent donor")?;
+        assert_eq!(solo.source, 274);
+        assert!(solo.agreement.is_none());
+        assert_eq!(solo.reviews.len(), 1);
+        cast_checked(&db, 295, busy, false)?;
         for (n, id) in &peers[1..] {
             let mut receiver: Session = get(c, &key(id))?.unwrap();
             assert!(reuse(
@@ -604,9 +671,21 @@ fn release_scenario(only_epochs: Option<Vec<u64>>, individual: bool) -> Result<(
     let peer_only = vec![(290, peer.clone())];
     let dissent = add_signed_case(&db, 294)?;
     position(c, &diagnostic(&db, 294, &dissent.1)?.unwrap())?;
-    cast_checked(&db, 294, &dissent.1, true)?;
+    let mut objection = cast_checked(&db, 294, &dissent.1, true)?;
     let mut with_dissent = peer_only.clone();
     with_dissent.push((294, dissent.1.clone()));
+    assert!(!reuse(
+        &db,
+        &installed,
+        Some(&policy),
+        &with_dissent,
+        290,
+        peer,
+        &mut ballot
+    )?);
+    objection.generation = Some(db.generation);
+    objection.status = "checking merge".into();
+    put(c, &key(&dissent.1), &objection)?;
     assert!(!reuse(
         &db,
         &installed,

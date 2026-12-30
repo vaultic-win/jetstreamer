@@ -142,7 +142,7 @@ fn local(db: &State, cfg: &engine::Config) -> Result<Vec<Member>> {
         let Some(s) = get::<Session>(c, &key(&id))? else {
             continue;
         };
-        let Some(vote) = checked(db, n, &id, &s)? else {
+        let Some(vote) = family_vote(db, n, &id, &s)? else {
             continue;
         };
         if !matches!(vote.family, Family::Signed(_)) {
@@ -202,7 +202,8 @@ fn prepare(
         let first = &members[0];
         for m in &members {
             let s = get::<Session>(&db.conn, &key(&m.id))?.context("missing ballot")?;
-            if cfg.replay.worker_repairs.contains_key(&m.vote.epoch)
+            if s.generation.is_some()
+                || cfg.replay.worker_repairs.contains_key(&m.vote.epoch)
                 || s.compared.as_ref() == Some(&m.vote.context)
                 || s.due > now()
                 || s.provider_resume > now()
