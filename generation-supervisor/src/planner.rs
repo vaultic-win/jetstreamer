@@ -1204,6 +1204,19 @@ fn task<'a>(
     } else {
         None
     };
+    // A supervised uploader hashes the source again after the public reader
+    // exits. The guardian makes a separate pass after marker publication.
+    // Successful delivery_measurement timings already include these reads.
+    let managed = !proof_only
+        && !e.imported
+        && e.phase != External
+        && (!live || e.operation.is_some())
+        && !e.owner.as_ref().is_some_and(|o| o.remote);
+    let checksum = if managed {
+        jet as f64 / l.verify_bps
+    } else {
+        0.
+    };
     let sequence = [
         (Preflight, 30.),
         (Acquire, cold as f64 / l.transfer_bps),
@@ -1215,8 +1228,8 @@ fn task<'a>(
         (LocalChecks, jet as f64 / l.verify_bps * 3.),
         (Upload, jet as f64 / l.transfer_bps),
         (Readback, jet as f64 / l.transfer_bps),
-        (Playback, jet as f64 / l.verify_bps),
-        (Commit, 60.),
+        (Playback, jet as f64 / l.verify_bps + checksum),
+        (Commit, 60. + checksum),
     ];
     let start = sequence.iter().position(|s| s.0 == current).unwrap_or(0);
     let comparable = obs
@@ -1258,7 +1271,8 @@ fn task<'a>(
             if let Some(&s) = o.seconds.get(&phase).filter(|v| **v > 0) {
                 let duration = if phase == Acquire && o.snapshot > 0 && sizes.snapshot.is_some() {
                     (s as f64 * cold as f64 / o.snapshot as f64).max(1.)
-                } else if matches!(phase, LocalChecks | Upload | Readback | Playback)
+                } else if (matches!(phase, LocalChecks | Upload | Readback | Playback)
+                    || (managed && phase == Commit))
                     && o.jet > 0
                     && sizes.jet.is_some()
                 {
@@ -1422,6 +1436,11 @@ fn task<'a>(
             };
             if let Some(seconds) = measured {
                 base = seconds as f64;
+                // CPU progress covers only the public reader. Once the uploader
+                // itself is hashing, use its remaining bytes instead.
+                if phase == Playback && e.final_check(at).is_none() {
+                    base += checksum;
+                }
                 center(&mut times, base);
                 progress_note = if phase == Readback && plan_only {
                     "Waiting for a fresh ordered hash checkpoint. Time reserved for planning only"
@@ -1430,7 +1449,7 @@ fn task<'a>(
                 } else if e.final_check(at).is_some() {
                     "Archive recheck ETA follows bytes read"
                 } else if phase == Playback {
-                    "Public reader ETA uses the same archive's local CPU work. Final checks still require receipts"
+                    "Playback ETA includes the public reader and source recheck. Commit includes a separate checksum"
                 } else {
                     "Local playback ETA uses the slowest reader's pace. Read-ahead can precede verification"
                 };
@@ -3230,7 +3249,11 @@ mod tests {
         let live = make(e)?;
         let f = &live.epochs[0];
         assert!(!f.plan_only);
-        assert_eq!(f.phase_eta, AT + 900);
+        // Reader time, uploader source hash, then the guardian's independent pass.
+        assert_eq!(e.public_playback(AT).unwrap().remaining(AT), Some(900));
+        assert_eq!(f.phase_eta, AT + 900 + 4000);
+        assert_eq!(f.eta, f.phase_eta + 4000 + 60);
+        assert_eq!(cold.epochs[0].phase_eta, AT + 8000 - 900);
         assert_eq!(f.reserve, cold.epochs[0].reserve);
         assert_eq!(f.observed_pct(e), None);
         assert_eq!(
@@ -3239,6 +3262,84 @@ mod tests {
         );
         e.sample.at -= 46;
         assert!(make(e)?.epochs[0].plan_only);
+        Ok(())
+    }
+
+    #[test]
+    fn public_hash_cursor_replaces_only_its_own_pass() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::Playback;
+        e.archive_bytes = 200 * GB;
+        e.since = AT - 900;
+        active(e, l.ram_per_lane);
+        e.sample.delivery_pace = Some(crate::engine::public_playback::example(
+            e.operation.unwrap(),
+            AT,
+        ));
+        let make = |e: &Epoch| -> Result<Forecast> {
+            Ok(
+                forecast(&c, std::slice::from_ref(e), &l, &h, &[], false, AT)?
+                    .epochs
+                    .remove(0),
+            )
+        };
+        e.sample.final_check = Some(crate::engine::final_check::example(e, AT));
+        let uploader = make(e)?;
+        assert_eq!(uploader.phase_eta, AT + 50);
+        assert_eq!(uploader.eta, AT + 50 + 4000 + 60);
+        // An unmatched pace cannot borrow the earlier reader's CPU clock
+        // or spend any of the future guardian's allowance.
+        let mut stalled = serde_json::to_value(&e.sample.final_check)?;
+        stalled["advanced"] = false.into();
+        e.sample.final_check = Some(serde_json::from_value(stalled)?);
+        let waiting = make(e)?;
+        assert!(waiting.plan_only);
+        assert_eq!(waiting.eta - waiting.phase_eta, 4000 + 60);
+        e.phase = Phase::Commit;
+        e.sample.final_check = Some(crate::engine::final_check::example(e, AT));
+        let guardian = make(e)?;
+        assert_eq!(guardian.phase_eta, AT + 50);
+        assert_eq!(guardian.eta, guardian.phase_eta);
+        assert!(!e.delivery_complete());
+        Ok(())
+    }
+
+    #[test]
+    fn public_history_already_includes_both_hashes() -> Result<()> {
+        let (c, mut rows, l, h) = fixture(1);
+        let e = &mut rows[0];
+        e.phase = Phase::Playback;
+        e.archive_bytes = 200 * GB;
+        e.since = AT;
+        active(e, l.ram_per_lane);
+        let history: Vec<_> = (1..=10)
+            .map(|n| {
+                let mut o = obs(n);
+                o.profile = e.profile.clone();
+                o.seconds.insert(Phase::Playback, 3000);
+                o.seconds.insert(Phase::Commit, 1500);
+                o
+            })
+            .collect();
+        let make = |e: &Epoch| -> Result<Forecast> {
+            Ok(
+                forecast(&c, std::slice::from_ref(e), &l, &h, &history, false, AT)?
+                    .epochs
+                    .remove(0),
+            )
+        };
+        let trained = make(e)?;
+        // Comparable runs used 100 GB. Scale their whole stages once.
+        assert_eq!(trained.phase_eta, AT + 6000);
+        assert_eq!(trained.eta, AT + 9000);
+        e.sample.delivery_pace = Some(crate::engine::public_playback::example(
+            e.operation.unwrap(),
+            AT,
+        ));
+        let live = make(e)?;
+        assert_eq!(live.phase_eta, AT + 900 + 4000);
+        assert_eq!(live.eta, live.phase_eta + 3000);
         Ok(())
     }
 
@@ -5136,6 +5237,8 @@ mod tests {
                 Phase::Commit
             ]
         );
+        // Imported delivery has no supervised uploader or guardian claim.
+        assert_eq!(end(row, Phase::Commit) - end(row, Phase::Playback), 60);
         assert!(row.assumption.contains("duration exceeded"));
         assert!(row.plan_only);
         let later = forecast(&c, &rows, &l, &h, &[], true, AT + 60)?;
