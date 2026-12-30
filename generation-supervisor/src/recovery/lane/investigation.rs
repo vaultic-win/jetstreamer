@@ -173,8 +173,20 @@ impl Session {
         if self.review.is_some()
             || self.capacity_only
             || self.provider_resume > at
-            || self.failures != 0
+            || self.failures >= 16
             || self.offload_until > at
+        {
+            return false;
+        }
+        // A failed primary turn must serve its ordinary delay. An earlier
+        // blocked decision still needs independent evidence. Keep the failure
+        // charged through collection, including any retry after a restart.
+        if self.failures != 0
+            && (self.due > at
+                || !matches!(
+                    self.status.as_str(),
+                    "retrying (MessagingLoop)" | COLLECTING | REVIEW | RETRYING | BLOCKED
+                ))
         {
             return false;
         }
@@ -187,8 +199,10 @@ impl Session {
         {
             return true;
         }
-        matches!(self.status.as_str(), "continuing" | WAITING_FOR_EVIDENCE)
-            && self.blocked_review()
+        matches!(
+            self.status.as_str(),
+            "continuing" | WAITING_FOR_EVIDENCE | "retrying (MessagingLoop)"
+        ) && self.blocked_review()
             && self
                 .investigation
                 .as_ref()

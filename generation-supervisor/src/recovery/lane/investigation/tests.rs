@@ -431,3 +431,105 @@ fn primary_must_still_have_the_exact_review_and_receipt_when_it_answers() -> Res
     }
     Ok(())
 }
+
+#[test]
+fn due_messaging_loop_can_assign_evidence_without_resetting_failures() -> Result<()> {
+    let case = Case::new()?;
+    let c = &case.db.conn;
+    let k = key(&case.ticket);
+    let mut s = get::<Session>(c, &k)?.unwrap();
+    let replay = diagnostic(&case.db, case.epoch.epoch, &case.ticket)?.unwrap();
+    s.last_answer = sha("prior blocked decision");
+    s.failed(
+        Failure::MessagingLoop,
+        Some(&json!({"diagnostic_replay":replay,"retry_basis":null})),
+    );
+    assert!(s.due > now());
+    assert_eq!(s.failures, 1);
+    assert!(!s.evidence_due(s.due - 1));
+    put(c, &k, &s)?;
+    case.no_start(&mut Queue::default(), 1)?;
+    s.due = 0;
+    put(c, &k, &s)?;
+    let (mut q, _) = case.launch()?;
+    case.no_start(&mut q, 0)?;
+    let s = get::<Session>(c, &k)?.unwrap();
+    assert_eq!(s.failures, 1);
+    assert!(s.investigation.as_ref().unwrap().follow_up);
+    assert_eq!(case.reports()?, 1);
+    let mut q = Queue::default();
+    q.poll_with(&case.db, case.runtime(), 1, |_, _, p, _, _| {
+        assert_eq!(
+            p["request"]["evidence_findings"].as_array().unwrap().len(),
+            1
+        );
+        assert!(p["request"]["evidence_task"].is_null());
+        Ok(thread::spawn(|| Err(Failure::Cancelled)))
+    })?;
+    assert_eq!(q.len(), 1);
+    q.join();
+    case.unchanged()
+}
+
+#[test]
+fn retrying_evidence_retains_the_messaging_error_and_its_own_delay() -> Result<()> {
+    let case = Case::new()?;
+    let c = &case.db.conn;
+    let k = key(&case.ticket);
+    let mut s = get::<Session>(c, &k)?.unwrap();
+    s.unavailable(Failure::MessagingLoop);
+    s.due = 0;
+    put(c, &k, &s)?;
+    let mut q = Queue::default();
+    q.poll_with(&case.db, case.runtime(), 1, |_, _, p, _, _| {
+        assert_eq!(p["request"]["evidence_task"]["kind"], "trace_history");
+        Ok(thread::spawn(|| Err(Failure::Transient)))
+    })?;
+    while !q.jobs[&case.ticket].handle.is_finished() {
+        thread::yield_now();
+    }
+    case.no_start(&mut q, 0)?;
+    let mut retry = get::<Session>(c, &k)?.unwrap();
+    assert_eq!(retry.failures, 1);
+    assert_eq!(retry.investigation.as_ref().unwrap().starts, 1);
+    assert!(retry.due > now() && !retry.evidence_due(now()));
+    case.no_start(&mut q, 1)?;
+    retry.due = 0;
+    put(c, &k, &retry)?;
+    let (mut q, _) = case.launch()?;
+    case.no_start(&mut q, 0)?;
+    assert_eq!(case.reports()?, 1);
+    case.unchanged()
+}
+
+#[test]
+fn an_unrelated_failure_or_cooldown_cannot_start_a_specialist() -> Result<()> {
+    let case = Case::new()?;
+    let mut s = get::<Session>(&case.db.conn, &key(&case.ticket))?.unwrap();
+    s.unavailable(Failure::MessagingLoop);
+    let at = s.due;
+    s.provider_resume = at + 1;
+    assert!(!s.evidence_due(at));
+    s.provider_resume = 0;
+    s.offload_until = at + 1;
+    assert!(!s.evidence_due(at));
+    s.offload_until = 0;
+    assert!(s.evidence_due(at));
+    s.failures = 16;
+    assert!(!s.evidence_due(at));
+    s.failures = 1;
+    for status in [
+        "retrying (Output)",
+        "resuming provider",
+        INTERVENTION,
+        "working",
+        WAITING_ON_DIAGNOSTIC,
+    ] {
+        s.status = status.into();
+        assert!(!s.evidence_due(at));
+    }
+    s.status = "retrying (MessagingLoop)".into();
+    s.pace = None;
+    assert!(!s.evidence_due(at));
+    Ok(())
+}

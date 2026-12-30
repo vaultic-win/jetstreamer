@@ -129,6 +129,10 @@ impl Session {
             if serde_json::to_vec(r)?.len() > 127 * 1024 {
                 r.as_object_mut().unwrap().remove("second_opinion");
             } else {
+                // Specialist follow-ups count as blocked reviews but cannot
+                // reserve an opinion. Start the post-opinion count here so
+                // the next blocked answer emits the escalation exactly once.
+                track.blocked = BLOCKS;
                 track.reserved.push(pin);
             }
         }
@@ -240,6 +244,30 @@ mod tests {
             s.count_block("ticket", Some(REV), &launch, true, &reply)?;
             s.next("continuing");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn delayed_opinion_escalates_once_after_three_specialist_follow_ups() -> Result<()> {
+        let mut s = Session::default();
+        let mut r = request();
+        assert_eq!(reserve(&mut s, &r)?, r);
+        s.count_block("ticket", Some(REV), &r, true, &blocked())?;
+        // Immediate primary reviews do not reserve a second opinion.
+        for kind in ["trace_history", "source_comparison", "release_check"] {
+            r["evidence_findings"] = json!([{"kind":kind}]);
+            s.count_block("ticket", Some(REV), &r, true, &blocked())?;
+            s.next("continuing");
+            assert!(s.escalation_event().is_none());
+        }
+        let poll = reserve(&mut s, &r)?;
+        assert!(poll["second_opinion"].is_object());
+        let mut next: Session = serde_json::from_value(json!(s))?;
+        assert_eq!(reserve(&mut next, &r)?, r);
+        next.count_block("ticket", Some(REV), &r, true, &blocked())?;
+        assert_eq!(next.escalation_event(), Some("inspect_evidence"));
+        next.count_block("ticket", Some(REV), &r, true, &blocked())?;
+        assert!(next.escalation_event().is_none());
         Ok(())
     }
 

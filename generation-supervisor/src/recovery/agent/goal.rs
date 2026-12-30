@@ -214,7 +214,9 @@ struct GoalProgress {
     // One investigation can span multiple automatic turns.
     saw_async: bool,
     running_diagnostic: bool,
-    final_answer: bool,
+    closed_diagnostic: bool,
+    final_answer: Option<String>,
+    previous_final: Option<String>,
     unclosed_finals: u8,
 }
 impl GoalProgress {
@@ -273,11 +275,13 @@ impl GoalProgress {
                     if text.len() > 65536 || !safe(text) {
                         return Err(Failure::Output);
                     }
-                    if self.running_diagnostic
+                    if (self.running_diagnostic || self.closed_diagnostic)
                         && p["threadId"] == json!(id)
                         && p["item"]["phase"] == "final_answer"
                     {
-                        self.final_answer = true;
+                        // For a closed diagnostic, distinguish new findings
+                        // from identical automatic answers on the same goal.
+                        self.final_answer = Some(sha(text));
                     }
                     if p["threadId"] == json!(id)
                         && p["item"]["phase"] == "commentary"
@@ -292,14 +296,16 @@ impl GoalProgress {
             },
             Some("turn/completed") => {
                 provider::completed(&p["turn"], self.turn.take().as_deref())?;
-                self.unclosed_finals = if std::mem::take(&mut self.final_answer)
-                    && p["threadId"] == json!(id)
-                    && self.terminal.is_none()
-                {
-                    self.unclosed_finals.saturating_add(1)
-                } else {
-                    0
+                let answer = self
+                    .final_answer
+                    .take()
+                    .filter(|_| p["threadId"] == json!(id) && self.terminal.is_none());
+                self.unclosed_finals = match &answer {
+                    None => 0,
+                    Some(_) if self.closed_diagnostic && self.previous_final != answer => 1,
+                    Some(_) => self.unclosed_finals.saturating_add(1),
                 };
+                self.previous_final = answer;
                 return Ok(self.terminal.take());
             }
             _ => {}
@@ -557,10 +563,11 @@ impl<'a> Server<'a> {
     ) -> Call<String> {
         // On resume the app server automatically continues an active goal.
         // Subscribe before querying it so an early turn/started is retained.
+        let diagnostic = evidence["evidence"]["request"]["diagnostic_replay"]["state"].as_str();
         let mut phase = GoalProgress {
             activity,
-            running_diagnostic: evidence["evidence"]["request"]["diagnostic_replay"]["state"]
-                == "running",
+            running_diagnostic: diagnostic == Some("running"),
+            closed_diagnostic: matches!(diagnostic, Some("completed" | "failed")),
             ..Default::default()
         };
         self.send(json!({"id":7,"method":"thread/goal/get","params":{"threadId":id}}))?;
@@ -1407,20 +1414,48 @@ mod tests {
             ]);
         }
         silent.extend([start.clone(), recheck.clone(), blocked.clone()]);
-        let mut looping = server(silent, &cancel, home.path())?;
-        assert!(matches!(
-            looping.pursue(
-                id,
-                &mut "g".to_owned(),
-                json!({"evidence":{"request":{"diagnostic_replay":{"state":"running"}}}}),
-                &mut vec![],
-                Activity::default(),
-                |_| unreachable!("active goal must not inject more input")
-            ),
-            Err(Failure::MessagingLoop)
-        ));
-        assert!(looping.events.try_recv().is_err());
-        assert!(!looping.confirmed(id, "g", "blocked"));
+        for state in ["running", "completed", "failed"] {
+            let mut looping = server(silent.clone(), &cancel, home.path())?;
+            assert!(matches!(
+                looping.pursue(
+                    id,
+                    &mut "g".to_owned(),
+                    json!({"evidence":{"request":{"diagnostic_replay":{"state":state}}}}),
+                    &mut vec![],
+                    Activity::default(),
+                    |_| unreachable!("active goal must not inject more input")
+                ),
+                Err(Failure::MessagingLoop)
+            ));
+            assert!(looping.events.try_recv().is_err());
+            assert!(!looping.confirmed(id, "g", "blocked"));
+        }
+        // A new finding breaks a repetition on a closed diagnostic. The
+        // live goal should still be able to complete its fifth turn.
+        silent.truncate(silent.len() - 2);
+        silent[8]["params"]["item"]["text"] = json!("new finding");
+        let mut verified = blocked.clone();
+        verified["id"] = json!(6);
+        silent.extend([
+            json!({"method":"thread/goal/updated","params":{"threadId":id,"turnId":"t",
+                "goal":{"threadId":id,"status":"blocked"}}}),
+            json!({"method":"turn/completed","params":{"threadId":id,"turn":{"id":"t","status":"completed"}}}),
+            verified,
+        ]);
+        let mut advancing = server(silent, &cancel, home.path())?;
+        assert_eq!(
+            advancing
+                .pursue(
+                    id,
+                    &mut "g".to_owned(),
+                    json!({"evidence":{"request":{"diagnostic_replay":{"state":"completed"}}}}),
+                    &mut vec![],
+                    Activity::default(),
+                    |_| unreachable!()
+                )
+                .unwrap(),
+            "blocked"
+        );
         for (key, value) in [
             ("threadId", json!(Uuid::new_v4())),
             ("objective", json!("another goal")),

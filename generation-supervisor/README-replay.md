@@ -400,6 +400,8 @@ A second asynchronous messaging call during one investigation blocks that goal a
 
 An invalid input request can fail before the controller sees a message. During a running diagnostic, if four consecutive turns return final answers without closing the goal, the controller checks the goal on the next automatic turn and parks the agent until the diagnostic changes. The replay keeps running. Commentary, elapsed time and replay duration do not trigger this check.
 
+After a diagnostic completes or fails, four consecutive identical final answers without closing the goal trigger the same identity check and the ordinary messaging retry delay. A different final answer resets the count. If a previous decision on that ticket still needs evidence, the coordinator can assign the next independent check when the delay expires. Collection preserves the original failure count and the specialist's retry budget. The primary agent must still evaluate the finding before requesting a retry.
+
 ### What survives a repair round
 
 Managed Codex processes run with a Linux Landlock filesystem policy (ABI 3 or newer). They can execute the enrolled CLI, read the public files needed for DNS, TLS and time, and access their own epoch home. The advisor gets only its disposable subdirectory. Startup fails closed if the policy cannot be installed. The app server exposes goal updates directly to the model so the agent can report a blocked or completed investigation without launching a separate code mode process. The provider needs network access. Landlock alone does not isolate networking or every metadata operation. Manual operator sessions use the session lock and a read-only CLI.
