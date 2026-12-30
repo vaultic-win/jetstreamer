@@ -528,7 +528,9 @@ For v1.8.11, the first proposal opens a 30-second window. Later proposals in the
 
 A comparison has 120 seconds including parsing, with at most 90 seconds for the advisor. The controller must confirm unanimous replies from distinct fresh threads and recheck the original evidence, voters and release. It records all votes in one transaction. Dissent, abstention, timeout, a changed group or an interrupted comparison leaves each ticket with its original proposal. The controller allows one comparison per evidence context. Check the `lane_comparison_started`, `lane_comparison_agreed`, `lane_comparison_finished` and `lane_comparison_interrupted` events.
 
-The first runnable review performs the mandatory checks and push. An agreeing ticket that has yet to start checks can wait within the original validation window, then adopt the confirmed merge after the controller checks the exact edit, test receipt and all three sampled R2 pairs again. Look for `lane_patch_vote`, `lane_consensus` and `lane_shared_merge`. Adoption grants no push or retry. An adopted review cannot supply a merge to another ticket.
+The controller collects finished votes before assigning the first check, including votes received on the first poll after the deadline. When several agreeing tickets are ready together, a ticket covered by the current build policy goes first within that group. Unrelated tickets keep their places.
+
+The first runnable review performs the mandatory checks and push. If confirmation fails, agreeing tickets can wait for the original writer to reconcile the push within its validation window. Only tickets that have yet to start checks can adopt the confirmed merge. The controller checks the exact edit, test receipt and all three sampled R2 pairs again. Tickets covered by an active build policy also require a qualified build under that policy. Look for `lane_patch_vote`, `lane_consensus` and `lane_shared_merge`. Adoption grants no push or retry. An adopted review cannot supply a merge to another ticket.
 
 #### Preapprove a v1.8.11 worker repair
 

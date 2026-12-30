@@ -44,6 +44,8 @@ impl Active {
 // One window per proposal. A new arrival joins the existing deadline
 // without resetting it or occupying any worker. Only a controller vote
 // from this worker and failure family can shorten the default window.
+// A turn finishing on the first poll past the deadline can still join
+// before the scheduler assigns a check in that same poll.
 pub(in crate::recovery::lane) fn due(
     c: &Connection,
     n: u64,
@@ -60,13 +62,15 @@ pub(in crate::recovery::lane) fn due(
          JOIN evidence u ON u.epoch=? AND u.kind=v.kind AND u.sha=?
          WHERE t.epoch!=u.epoch AND t.result IS NULL
            AND json_extract(s.v,'$.status')='preparing merge'
-           AND json_extract(s.v,'$.due')>=?
+           AND json_extract(s.v,'$.generation') IS NULL
+           AND json_extract(s.v,'$.review.state.status')='planned'
+           AND json_extract(s.v,'$.review.checks_started') IS NULL
+           AND json_type(u.data,'$.family')='text'
            AND json_extract(v.data,'$.family')=json_extract(u.data,'$.family')
            AND json_extract(v.data,'$.worker')=json_extract(u.data,'$.worker')";
-    let first: Option<i64> = c.query_row(sql, params![BALLOT, n, ballot.receipt, at], |row| {
-        row.get(0)
-    })?;
-    Ok(first.unwrap_or(at + 30).min(at + 30))
+    let first: Option<i64> =
+        c.query_row(sql, params![BALLOT, n, ballot.receipt], |row| row.get(0))?;
+    Ok(first.unwrap_or(at + 30).clamp(at, at + 30))
 }
 
 fn seen(c: &Connection, thread: Uuid) -> Result<bool> {
@@ -98,12 +102,13 @@ pub(in crate::recovery) fn recover(db: &State) -> Result<()> {
             Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let at = now();
     for (n, k) in stale {
         let mut s = get::<Session>(c, &k)?.context("missing comparison session")?;
         if s.generation.is_some_and(|g| g < db.generation) {
             s.next("preparing merge");
             s.activity = None;
-            s.due = now().max(s.provider_resume).max(s.offload_until);
+            s.due = at.max(s.provider_resume).max(s.offload_until);
             put(c, &k, &s)?;
             event(c, Some(n), "lane_comparison_interrupted", &s.compared)?;
         }
@@ -301,7 +306,10 @@ impl Round {
             "SELECT EXISTS(SELECT 1 FROM events WHERE seq>? AND kind IN ('control','release_bound'))",
             [self.after], |r| r.get(0),
         )?;
-        let mut current = now() <= self.until
+        // Release the group at one instant so the next poll cannot see
+        // only a prefix of the voters as due.
+        let at = now();
+        let mut current = at <= self.until
             && revision == self.revision
             && !changed
             && cfg.ownership.sha256 == self.owner
@@ -314,12 +322,12 @@ impl Round {
                 && s.compared.as_ref() == Some(&m.vote.context)
             {
                 current &= serde_json::to_vec(&s.review)? == serde_json::to_vec(&m.review)?
-                    && s.provider_resume <= now()
-                    && s.offload_until <= now()
+                    && s.provider_resume <= at
+                    && s.offload_until <= at
                     && s.failures == 0;
                 s.next("preparing merge");
                 s.activity = None;
-                s.due = now();
+                s.due = at.max(s.provider_resume).max(s.offload_until);
                 put(c, &key(&m.id), &s)?;
             } else {
                 current = false

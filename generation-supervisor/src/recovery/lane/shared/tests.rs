@@ -393,7 +393,15 @@ fn release_scenario(only_epochs: Option<Vec<u64>>, individual: bool) -> Result<(
         }
         for (n, id) in &peers[1..] {
             let mut receiver: Session = get(c, &key(id))?.unwrap();
-            assert!(!reuse(&db, &cfg, &peers, *n, id, &mut receiver)?);
+            assert!(!reuse(
+                &db,
+                &cfg,
+                Some(&policy),
+                &peers,
+                *n,
+                id,
+                &mut receiver
+            )?);
         }
         let mut disabled = policy.clone();
         disabled.allow_retired_comparisons = false;
@@ -402,7 +410,15 @@ fn release_scenario(only_epochs: Option<Vec<u64>>, individual: bool) -> Result<(
         assert!(offer(&db, &cfg, &policy)?.is_none());
         for (n, id) in &peers[1..] {
             let mut receiver: Session = get(c, &key(id))?.unwrap();
-            assert!(reuse(&db, &cfg, &peers, *n, id, &mut receiver)?);
+            assert!(reuse(
+                &db,
+                &cfg,
+                Some(&policy),
+                &peers,
+                *n,
+                id,
+                &mut receiver
+            )?);
             assert_eq!(receiver.review.unwrap().state["shared_from"], 274);
         }
     }
@@ -594,13 +610,22 @@ fn release_scenario(only_epochs: Option<Vec<u64>>, individual: bool) -> Result<(
     assert!(!reuse(
         &db,
         &installed,
+        Some(&policy),
         &with_dissent,
         290,
         peer,
         &mut ballot
     )?);
     c.execute("UPDATE tickets SET result='{}' WHERE epoch=294", [])?;
-    assert!(reuse(&db, &installed, &peer_only, 290, peer, &mut ballot)?);
+    assert!(reuse(
+        &db,
+        &installed,
+        Some(&policy),
+        &peer_only,
+        290,
+        peer,
+        &mut ballot
+    )?);
     let current = offer(&db, &installed, &policy)?.context("fresh late agreement")?;
     assert_eq!(current.source, 274);
     assert_eq!(current.reviews.len(), 1);

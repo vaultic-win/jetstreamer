@@ -868,6 +868,9 @@ impl Queue {
         }
         // Collect every completed decision before assigning comparisons or
         // a first merge. A short window absorbs staggered proposal arrivals.
+        // A proposal that falls due during this scan must get a comparison
+        // opportunity on the next poll before its first checks can start.
+        let at = now();
         if let (Some((cfg, agent)), Some(cancel)) = (runtime, cancel) {
             shared::panel::tick(self, db, cfg, agent, cancel, capacity)?;
         }
@@ -931,10 +934,10 @@ impl Queue {
             };
             let due = if runtime.is_some()
                 && !waiting
-                && s.evidence_due(now())
+                && s.evidence_due(at)
                 && shared::available(db, *n, id)?
             {
-                due.min(now())
+                due.min(at)
             } else {
                 due
             };
@@ -943,6 +946,35 @@ impl Queue {
         // Keep coordination independent of dispatch priority.
         let peers = open.clone();
         open.sort_by_key(|(_, id)| sessions[id].3);
+        let mut policy = None;
+        if let Some((cfg, agent)) = runtime {
+            let ready: BTreeSet<_> = open
+                .iter()
+                .filter_map(|(n, id)| {
+                    let (s, _, waiting, due) = &sessions[id];
+                    (!waiting
+                        && *due <= at
+                        && s.generation.is_none()
+                        && s.vote.is_some()
+                        && cfg.assigned.contains(n)
+                        && !cfg.replay.worker_repairs.contains_key(n)
+                        && s.review
+                            .as_ref()
+                            .is_some_and(|r| r.state["status"] == "planned"))
+                    .then_some(*n)
+                })
+                .collect();
+            if !ready.is_empty() && (peers.len() > 1 || !cfg.replay.worker_repairs.is_empty()) {
+                policy = serde_json::from_slice::<engine::Release>(&cfg.ownership.read()?)?
+                    .worker_policy;
+                if let Some(grant) = &policy
+                    && grant.base_revision == agent.revision
+                    && ready.len() > 1
+                {
+                    db.transaction(|_| shared::prefer_builder(db, cfg, grant, &ready, &mut open))?;
+                }
+            }
+        }
         let mut busy: BTreeSet<_> = self.jobs.values().map(|j| j.epoch).collect();
         for (n, id) in &open {
             let n = *n;
@@ -950,7 +982,7 @@ impl Queue {
             if *waiting
                 || busy.contains(&n)
                 || s.generation == Some(db.generation)
-                || (s.generation.is_none() && *due > now())
+                || (s.generation.is_none() && *due > at)
                 || runtime.is_some_and(|(r, _)| !r.assigned.contains(&n))
             {
                 continue;
@@ -1016,7 +1048,7 @@ impl Queue {
                 && s.review.is_some()
                 && s.vote.is_some()
                 && !blocked(&db.conn)?
-                && shared::reuse(db, cfg, &peers, n, id, s)?
+                && shared::reuse(db, cfg, policy.as_ref(), &peers, n, id, s)?
             {
                 continue;
             }

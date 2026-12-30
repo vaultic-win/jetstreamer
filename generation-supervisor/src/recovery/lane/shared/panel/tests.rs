@@ -360,6 +360,112 @@ fn staggered_proposals_join_the_first_window_without_extending_it() -> Result<()
 }
 
 #[test]
+fn last_vote_collected_on_the_first_overdue_poll_still_joins_its_peers() -> Result<()> {
+    split(|db, cfg, ids| {
+        let c = &db.conn;
+        let at = now();
+        for (n, id) in [274, 280, 290, 295].into_iter().zip(ids) {
+            let mut s = get::<Session>(c, &key(id))?.unwrap();
+            s.status = "preparing merge".into();
+            s.due = if n == 295 {
+                due(c, n, s.vote.as_ref().unwrap(), at)?
+            } else {
+                at - 1
+            };
+            put(c, &key(id), &s)?;
+        }
+        let last = get::<Session>(c, &key(&ids[3]))?.unwrap();
+        assert_eq!(last.due, at);
+        let round = start(db, cfg)?;
+        assert_eq!(round.members.len(), 4);
+        Ok(())
+    })
+}
+
+#[test]
+fn a_sparse_grant_prioritizes_a_matching_builder_without_moving_unrelated_work() -> Result<()> {
+    split(|db, cfg, ids| {
+        let c = &db.conn;
+        let policy = engine::WorkerPolicy {
+            first: 280,
+            last: 295,
+            only_epochs: Some(vec![280, 295]),
+            allow_retired_comparisons: false,
+            base_revision: REV.into(),
+            valid_until: now() + 3600,
+            base_worker_sha256: cfg.replay.workers["solana-v1.8.11"].sha256.clone(),
+        };
+        let mut open: Vec<_> = [274, 280, 290, 295]
+            .into_iter()
+            .zip(ids.iter().cloned())
+            .collect();
+        open.insert(1, (277, "unrelated".into()));
+        let ready = BTreeSet::from([274, 280, 290, 295]);
+        let original = open.clone();
+        // Dissent prevents any adjustment, even between two matching peers.
+        prefer_builder(db, cfg, &policy, &ready, &mut open)?;
+        assert_eq!(open, original);
+        let round = start(db, cfg)?;
+        let answers = unanimous(&round.members[0].vote.candidate);
+        assert!(db.transaction(|_| round.finish(db, cfg, REV, &answers))?);
+        let mut deadlines = BTreeSet::new();
+        for id in ids.iter() {
+            deadlines.insert(get::<Session>(c, &key(id))?.unwrap().due);
+        }
+        assert_eq!(deadlines.len(), 1);
+        let mut expired = policy.clone();
+        expired.valid_until = now();
+        prefer_builder(db, cfg, &expired, &ready, &mut open)?;
+        assert_eq!(open, original);
+        prefer_builder(db, cfg, &policy, &ready, &mut open)?;
+        assert_eq!(
+            open.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [280, 277, 274, 290, 295]
+        );
+        // A previously merged, unlisted source cannot consume a listed
+        // peer's independent review, even on an otherwise identical edit.
+        let mut previous = policy.clone();
+        previous.first = 274;
+        previous.only_epochs = None;
+        for n in [201, 230, 298] {
+            let mut e = db.epoch(n)?;
+            e.inventory = "ready-pair".into();
+            e.phase = Phase::ReadyPair;
+            db.save(&mut e, "fixture")?;
+        }
+        let (donor, _) = agent::review::qualified_fixture(&previous)?;
+        let mut writer: Session = get(c, &key(&ids[0]))?.unwrap();
+        writer.review = Some(donor);
+        put(c, &key(&ids[0]), &writer)?;
+        let mut recipient: Session = get(c, &key(&ids[1]))?.unwrap();
+        assert!(!reuse(
+            db,
+            cfg,
+            Some(&policy),
+            &open,
+            280,
+            &ids[1],
+            &mut recipient
+        )?);
+        assert_eq!(
+            recipient.review.as_ref().unwrap().state["status"],
+            "planned"
+        );
+        assert!(reuse(
+            db,
+            cfg,
+            Some(&previous),
+            &open,
+            280,
+            &ids[1],
+            &mut recipient
+        )?);
+        assert_eq!(recipient.review.unwrap().state["shared_from"], 274);
+        Ok(())
+    })
+}
+
+#[test]
 fn a_split_vote_can_reconcile_one_uncertain_push_for_four_tickets() -> Result<()> {
     split(|db, cfg, ids| {
         let c = &db.conn;
@@ -390,7 +496,29 @@ fn a_split_vote_can_reconcile_one_uncertain_push_for_four_tickets() -> Result<()
         let merge = donor.state["merge"].as_str().unwrap().to_owned();
         let source = key(&ids[0]);
         let mut sender: Session = get(c, &source)?.unwrap();
-        let mut uncertain = donor.clone();
+        let mut live = serde_json::to_value(&donor)?;
+        for (age, has_intent) in [(1800, true), (-3600, true), (0, false)] {
+            let mut stale = live.clone();
+            stale["checks_started"] = json!(now() - age);
+            stale["state"] = json!({"status":"unavailable"});
+            if !has_intent {
+                stale["intent"] = V::Null;
+            }
+            sender.review = Some(serde_json::from_value(stale)?);
+            put(c, &source, &sender)?;
+            let mut peer: Session = get(c, &key(&ids[1]))?.unwrap();
+            assert!(!reuse(
+                db,
+                cfg,
+                Some(&policy),
+                &peers,
+                280,
+                &ids[1],
+                &mut peer
+            )?);
+        }
+        live["checks_started"] = json!(now());
+        let mut uncertain: Review = serde_json::from_value(live)?;
         for status in ["tested", "unavailable", "awaiting_access", "timeout"] {
             uncertain.state = json!({"status":status});
             sender.review = Some(uncertain.clone());
@@ -401,6 +529,19 @@ fn a_split_vote_can_reconcile_one_uncertain_push_for_four_tickets() -> Result<()
             );
             assert!(retained::parents(db, cfg, &policy)?.is_empty());
             assert!(offer(db, cfg, &policy)?.is_none());
+            // The peers can poll before the writer has reconciled its push.
+            // Starting a check now would permanently disqualify the recipient.
+            for (n, id) in &peers[1..] {
+                let mut s: Session = get(c, &key(id))?.unwrap();
+                let before = serde_json::to_value(&s.review)?;
+                assert!(
+                    reuse(db, cfg, Some(&policy), &peers, *n, id, &mut s)?,
+                    "{status}"
+                );
+                assert_eq!(s.status, "checking shared fix");
+                assert_eq!(serde_json::to_value(&s.review)?, before);
+                assert!(!s.review.as_ref().unwrap().within_budget());
+            }
         }
         sender.review = Some(donor);
         put(c, &source, &sender)?;
@@ -412,7 +553,7 @@ fn a_split_vote_can_reconcile_one_uncertain_push_for_four_tickets() -> Result<()
         )?;
         for (n, id) in &peers[1..] {
             let mut s: Session = get(c, &key(id))?.unwrap();
-            assert!(reuse(db, cfg, &peers, *n, id, &mut s)?);
+            assert!(reuse(db, cfg, Some(&policy), &peers, *n, id, &mut s)?);
             let review = s.review.unwrap();
             assert_eq!(review.state["shared_from"], 274);
             assert!(review.commit_pin().is_none());

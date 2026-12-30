@@ -144,20 +144,40 @@ pub(super) fn cast(
 }
 
 pub(super) fn checked(db: &State, n: u64, id: &str, s: &Session) -> Result<Option<Vote>> {
-    verify_vote(db, n, id, s, false)
+    verify_vote(db, n, id, s, Purpose::Current)
+}
+
+enum Purpose {
+    Current,
+    Resume,
+    PendingWrite,
 }
 
 // A transient failure is not an extra vote or an enrollment. Reconstruct
 // eligibility for the original check, including after a controller restart.
 pub(super) fn check_assignment(db: &State, n: u64, id: &str, s: &Session) -> Result<bool> {
-    Ok(verify_vote(db, n, id, s, true)?.is_some())
+    Ok(verify_vote(db, n, id, s, Purpose::Resume)?.is_some())
 }
 
-fn verify_vote(db: &State, n: u64, id: &str, s: &Session, resuming: bool) -> Result<Option<Vote>> {
+fn verify_vote(
+    db: &State,
+    n: u64,
+    id: &str,
+    s: &Session,
+    purpose: Purpose,
+) -> Result<Option<Vote>> {
     let (Some(ballot), Some(review), Some(context)) = (&s.vote, &s.review, &s.merge_context) else {
         return Ok(None);
     };
     let status = review.state["status"].as_str();
+    let resuming = matches!(purpose, Purpose::Resume);
+    let pending = matches!(purpose, Purpose::PendingWrite)
+        && matches!(status, Some("unavailable" | "awaiting_access" | "timeout"))
+        && review.within_budget()
+        && review.commit_pin().is_some();
+    if matches!(purpose, Purpose::PendingWrite) && !pending {
+        return Ok(None);
+    }
     let transient = resuming
         && matches!(
             status,
@@ -173,7 +193,7 @@ fn verify_vote(db: &State, n: u64, id: &str, s: &Session, resuming: bool) -> Res
         .is_some_and(|g| !resuming || g >= db.generation)
         || s.status == INTERVENTION
         || !available(db, n, id)?
-        || !(transient || matches!(status, Some("planned" | "tested" | "merged")))
+        || !(pending || transient || matches!(status, Some("planned" | "tested" | "merged")))
     {
         return Ok(None);
     }
@@ -264,6 +284,40 @@ fn wait_for_write<'a>(
     })
 }
 
+// A successful push can lose its confirming fetch. Starting a second check
+// would spend a peer's eligibility to adopt the result. Reconstruct only a
+// bounded wait here. These votes never enter a merge, panel or release.
+fn reconciling(
+    db: &State,
+    cfg: &engine::Config,
+    peers: &[(u64, String)],
+    n: u64,
+    current: &[Vote],
+) -> Result<Option<u64>> {
+    let mut pending = Vec::new();
+    for (m, id) in peers {
+        if *m != n
+            && cfg.assigned.contains(m)
+            && !cfg.replay.worker_repairs.contains_key(m)
+            && let Some(s) = get::<Session>(&db.conn, &key(id))?
+            && let Some(v) = verify_vote(db, *m, id, &s, Purpose::PendingWrite)?
+        {
+            pending.push(v);
+        }
+    }
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    let count = pending.len();
+    pending.extend_from_slice(current);
+    Ok(consensus::agree(&pending, n).and_then(|a| {
+        pending[..count]
+            .iter()
+            .find(|v| a.members.contains(&v.epoch))
+            .map(|v| v.epoch)
+    }))
+}
+
 fn adopt(
     c: &Connection,
     n: u64,
@@ -291,9 +345,48 @@ fn adopt(
     Ok(true)
 }
 
+// If matching votes arrive together, run the first authorized builder
+// before an unlisted proposer can merge the same edit without a build.
+// Swap only two ready members of a unanimous family. All other positions
+// and every launch check remain unchanged.
+pub(super) fn prefer_builder(
+    db: &State,
+    cfg: &engine::Config,
+    policy: &engine::WorkerPolicy,
+    ready: &BTreeSet<u64>,
+    open: &mut [(u64, String)],
+) -> Result<()> {
+    let (votes, _) = ballots(db, cfg, open)?;
+    let at = now();
+    let mut visited = BTreeSet::new();
+    for v in &votes {
+        if v.worker != policy.base_worker_sha256
+            || !ready.contains(&v.epoch)
+            || !visited.insert(&v.family)
+        {
+            continue;
+        }
+        let Some(group) = consensus::agree(&votes, v.epoch) else {
+            continue;
+        };
+        let mut members = open
+            .iter()
+            .enumerate()
+            .filter(|(_, (n, _))| ready.contains(n) && group.members.binary_search(n).is_ok());
+        if let Some((first, (n, _))) = members.next()
+            && !policy.allows(*n, at)
+            && let Some((builder, _)) = members.find(|(_, (m, _))| policy.allows(*m, at))
+        {
+            open.swap(first, builder);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn reuse(
     db: &State,
     cfg: &engine::Config,
+    policy: Option<&engine::WorkerPolicy>,
     peers: &[(u64, String)],
     n: u64,
     id: &str,
@@ -322,14 +415,20 @@ pub(super) fn reuse(
         let Some(own) = reviews.get(&n) else {
             return Ok(false);
         };
+        if let Some(source) = reconciling(db, cfg, peers, n, &votes)? {
+            s.next("checking shared fix");
+            s.activity = Some(format!("Checking E{source} merge confirmation"));
+            s.due = now() + 5;
+            put(c, &key(id), s)?;
+            return Ok(true);
+        }
         let rows = inventory(db, &cfg.destination)?;
         if rows.len() < 3 {
             return Ok(false);
         }
         if !cfg.replay.worker_repairs.is_empty()
-            && let Some(policy) =
-                serde_json::from_slice::<engine::Release>(&cfg.ownership.read()?)?.worker_policy
-            && let Some(matched) = retained::find(db, cfg, &policy, &votes, n, own, &rows)?
+            && let Some(policy) = policy
+            && let Some(matched) = retained::find(db, cfg, policy, &votes, n, own, &rows)?
         {
             return adopt(c, n, id, s, matched);
         }
@@ -341,6 +440,19 @@ pub(super) fn reuse(
                 continue;
             }
             if let Some(covered) = own.shared_merge(n, &reviews[&m], m, &rows)? {
+                if let Some(grant) = policy.filter(|p| p.allows(n, now()))
+                    && reviews[&m]
+                        .qualified(
+                            m,
+                            grant,
+                            &retained::parents(db, cfg, grant)?,
+                            &db.dir,
+                            &rows,
+                        )?
+                        .is_none()
+                {
+                    continue;
+                }
                 return adopt(
                     c,
                     n,
