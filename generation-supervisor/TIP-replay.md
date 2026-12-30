@@ -182,6 +182,13 @@ waits for a completed epoch, CAR and slot index. The supervisor probes and
 downloads the pinned snapshot, runs verified Agave replay, checks the
 bootstrap and every root, and validates `agave-receipt.json`.
 
+During a long storage scan, the controller continues checking finalized
+mainnet and Old Faithful within the enrolled range. The `tip` report shows
+the current CAR and index observations. Planner sizes wait until the scan
+finishes. If the head moves beyond the enrolled range, discovery waits for
+the controller to reserve the new epochs between batches. Growth still
+requires a fresh inventory before admission. It never adds an assignment.
+
 Preserve `epoch-N.jet`, `epoch-N.jet.sha256`, the producer receipt and
 verification evidence. A rooted close produces `live-N.json`. The supervisor
 checks its plan, file identities, full digest and independent boundaries,

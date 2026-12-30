@@ -3774,9 +3774,8 @@ fn maintenance_gate(c: &Connection, key: &str, result: Result<bool>) -> Result<(
     Ok(())
 }
 
-// Return whether the controller is now between batches. A busy loop can
-// replace every completed batch in the same turn, so checking before join
-// would starve both the start and the commit of asynchronous tip discovery.
+// Join before calling discovery. A busy loop can replace every completed
+// batch in the same turn, leaving no other chance to extend the range.
 fn poll_storage(
     c: &Connection,
     batch: &mut Option<storage::scans::Batch>,
@@ -4146,6 +4145,9 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                 reports = ReportCadence::default();
             }
             gate(&current.conn, "tip", res.map(|_| ()))?;
+        } else if let Some(current) = tracked.as_mut() {
+            let refresh = tracker.during_storage(current);
+            maintenance_gate(&current.conn, "tip", refresh)?;
         }
         let db = tracked.as_ref().unwrap_or(db);
         if !options.once {

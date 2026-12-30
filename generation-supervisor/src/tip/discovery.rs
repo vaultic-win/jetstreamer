@@ -5,12 +5,20 @@ use reqwest::{StatusCode, blocking::Client, redirect::Policy};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, error::Error, fmt, io::Read, thread, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt,
+    io::Read,
+    thread,
+    time::Duration,
+};
 
 const MAINNET: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const RPC: &str = "https://api.mainnet-beta.solana.com";
 const OF: &str = "https://files.old-faithful.net";
 const KEY: &str = "tip_discovery_v1";
+const SIZE_QUEUE: &str = "tip_pending_car_sizes";
 const POLL: i64 = 60;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -405,7 +413,10 @@ fn probe(first: u64, mut state: Snapshot, waiting: Option<u64>) -> Result<Observ
     Ok(Observation { chain, sources })
 }
 
-fn commit(db: &mut State, data: Observation, at: i64) -> Result<bool> {
+// A paced storage scan can span many poll intervals. Its State has a fixed
+// range, and its epoch versions can be pinned by an in-flight transaction.
+// Only public discovery metadata may change while that scan is running.
+fn save_observation(db: &mut State, data: &Observation, at: i64, scanning: bool) -> Result<bool> {
     let mut snap = snapshot(&db.conn)?;
     ensure!(db.config.track_tip, "fixed campaign cannot follow tip");
     let mut cfg = db.config.clone();
@@ -425,6 +436,7 @@ fn commit(db: &mut State, data: Observation, at: i64) -> Result<bool> {
     } else {
         snap.rpc_failures = snap.rpc_failures.saturating_add(1);
     }
+    ensure!(!scanning || old == cfg.last, "tip growth during storage");
     snap.next_poll = at + POLL;
     db.transaction(|c| {
         ensure!(
@@ -444,21 +456,28 @@ fn commit(db: &mut State, data: Observation, at: i64) -> Result<bool> {
             put(c, "inventory_at", &0i64)?;
             event(c, None, "tip_extended", &(old, cfg.last))?;
         }
-        for (n, src) in data.sources {
+        let mut pending = BTreeSet::new();
+        for (&n, &src) in &data.sources {
             ensure!(
                 n >= cfg.first && n < cfg.last,
                 "out-of-range source observation"
             );
-            let mut e = db.epoch(n)?;
-            if e.operation.is_none()
-                && !e.delivery_complete()
-                && src.availability == Availability::Ready
-                && e.car_bytes == 0
-            {
-                e.car_bytes = src.bytes.context("missing source size")?;
-                record(c, &mut e, "tip_car")?;
+            let e = db.epoch(n)?;
+            if needs_size(&e) && src.ready_until().is_some_and(|until| at <= until) {
+                let bytes = src.bytes.context("missing source size")?;
+                if scanning {
+                    pending.insert(n);
+                } else {
+                    save_size(c, e, bytes)?;
+                }
             }
             snap.sources.insert(n, src);
+        }
+        if !scanning {
+            apply_sizes(db, c, &snap, at)?;
+        } else if !pending.is_empty() {
+            pending.extend(get::<BTreeSet<u64>>(c, SIZE_QUEUE)?.unwrap_or_default());
+            put(c, SIZE_QUEUE, &pending)?;
         }
         put(c, KEY, &snap)?;
         put(
@@ -471,6 +490,54 @@ fn commit(db: &mut State, data: Observation, at: i64) -> Result<bool> {
     })?;
     db.config = cfg;
     Ok(old != db.config.last)
+}
+
+fn needs_size(e: &Epoch) -> bool {
+    e.operation.is_none() && !e.delivery_complete() && e.car_bytes == 0
+}
+
+fn save_size(c: &Connection, mut e: Epoch, bytes: u64) -> Result<()> {
+    e.car_bytes = bytes;
+    record(c, &mut e, "tip_car")
+}
+
+// Re-read the current source and epoch together. A later miss, expiry,
+// assignment or completed delivery wins over an earlier size hint.
+fn apply_sizes(db: &State, c: &Connection, snap: &Snapshot, at: i64) -> Result<()> {
+    let Some(pending) = get::<BTreeSet<u64>>(c, SIZE_QUEUE)? else {
+        return Ok(());
+    };
+    for n in pending {
+        ensure!(
+            (db.config.first..db.config.last).contains(&n),
+            "out-of-range pending size"
+        );
+        if snap.available_at(n, at) {
+            let e = db.epoch(n)?;
+            if needs_size(&e) && e.owner.is_none() && !e.held && !e.imported {
+                save_size(c, e, snap.sources[&n].bytes.context("missing source size")?)?;
+            }
+        }
+    }
+    c.execute("DELETE FROM settings WHERE k=?", [SIZE_QUEUE])?;
+    Ok(())
+}
+
+fn flush_sizes(db: &State) -> Result<()> {
+    if !db
+        .conn
+        .prepare_cached("SELECT 1 FROM settings WHERE k=?")?
+        .exists([SIZE_QUEUE])?
+    {
+        return Ok(());
+    }
+    db.transaction(|c| {
+        ensure!(
+            get::<Campaign>(c, "campaign")?.as_ref() == Some(&db.config),
+            "campaign changed"
+        );
+        apply_sizes(db, c, &snapshot(c)?, now())
+    })
 }
 
 // A missing epoch can be waiting for the next extension before it has
@@ -499,8 +566,67 @@ fn next_input(db: &State) -> Result<Option<u64>> {
 #[derive(Default)]
 pub struct Tracker {
     job: Option<thread::JoinHandle<Result<Observation>>>,
+    deferred: Option<Observation>,
 }
 impl Tracker {
+    /// Returns true only for a completed refresh. No lease callback or
+    /// enrollment changes are allowed until the controller joins the batch.
+    pub(crate) fn during_storage(&mut self, db: &mut State) -> Result<bool> {
+        if !db.config.track_tip {
+            return Ok(false);
+        }
+        let Some(data) = self.poll(db, false)? else {
+            return Ok(false);
+        };
+        if data.chain.is_some_and(|h| h.epoch > db.config.last) {
+            self.deferred = Some(data);
+            return Ok(false);
+        }
+        self.save(db, data, true)?;
+        Ok(true)
+    }
+
+    // A brief collision with the storage writer must not cause a second
+    // network request. Recheck the original observation under the same fences.
+    fn save(&mut self, db: &mut State, data: Observation, scanning: bool) -> Result<bool> {
+        let result = save_observation(db, &data, now(), scanning);
+        if let Err(err) = &result
+            && matches!(
+                err.downcast_ref::<rusqlite::Error>()
+                    .and_then(rusqlite::Error::sqlite_error_code),
+                Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+            )
+        {
+            self.deferred = Some(data);
+        }
+        result
+    }
+
+    fn poll(&mut self, db: &State, once: bool) -> Result<Option<Observation>> {
+        if self.deferred.is_some() {
+            return Ok(self.deferred.take());
+        }
+        if self.job.is_none() {
+            let state = snapshot(&db.conn)?;
+            if state.next_poll > now() && state.next_poll <= now() + POLL {
+                return Ok(None);
+            }
+            let first = db.config.first;
+            let waiting = next_input(db)?;
+            self.job = Some(thread::spawn(move || probe(first, state, waiting)));
+        }
+        if !once && !self.job.as_ref().unwrap().is_finished() {
+            return Ok(None);
+        }
+        let data = self
+            .job
+            .take()
+            .unwrap()
+            .join()
+            .map_err(|_| anyhow::anyhow!("tip poll stopped"))??;
+        Ok(Some(data))
+    }
+
     pub fn tick(
         &mut self,
         db: &mut State,
@@ -510,30 +636,18 @@ impl Tracker {
         if !db.config.track_tip {
             return Ok(false);
         }
-        if self.job.is_none() {
-            let state = snapshot(&db.conn)?;
-            if state.next_poll > now() && state.next_poll <= now() + POLL {
-                return Ok(false);
+        let Some(data) = self.poll(db, once)? else {
+            if self.job.is_none() {
+                flush_sizes(db)?;
             }
-            let first = db.config.first;
-            let waiting = next_input(db)?;
-            self.job = Some(thread::spawn(move || probe(first, state, waiting)));
-        }
-        if !once && !self.job.as_ref().unwrap().is_finished() {
             return Ok(false);
-        }
-        let data = self
-            .job
-            .take()
-            .unwrap()
-            .join()
-            .map_err(|_| anyhow::anyhow!("tip poll stopped"))??;
+        };
         if let Some(h) = data.chain
             && h.epoch > db.config.last
         {
             reserve(db.config.last + 1, h.epoch)?;
         }
-        commit(db, data, now())
+        self.save(db, data, false)
     }
 }
 
@@ -541,6 +655,9 @@ impl Tracker {
 mod tests {
     use super::*;
     use crate::state::{Intake, Phase};
+    fn commit(db: &mut State, data: Observation, at: i64) -> Result<bool> {
+        save_observation(db, &data, at, false)
+    }
     fn campaign(tmp: &Path, open: bool) -> Result<Campaign> {
         let mut cfg = Campaign::new("test".into(), 1001, 1001, tmp.join("storage"))?;
         cfg.track_tip = open;
@@ -556,6 +673,215 @@ mod tests {
             }),
             sources: BTreeMap::new(),
         }
+    }
+
+    fn completed(observation: Observation) -> Tracker {
+        let task = thread::spawn(move || Ok(observation));
+        while !task.is_finished() {
+            thread::yield_now();
+        }
+        Tracker {
+            job: Some(task),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn long_scan_refreshes_known_sources_before_the_next_storage_turn() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("state");
+        let mut db = State::open(&path, Some(campaign(tmp.path(), true)?), true)?;
+        let at = now();
+        commit(&mut db, observed(1002, at - 24_000), at - 24_000)?;
+        put(&db.conn, "inventory_at", &at)?;
+        put(&db.conn, "report_pending", &true)?;
+        let scan = db.maintenance()?;
+        let before = scan.epoch(1001)?.version;
+        let mut snap = snapshot(&db.conn)?;
+        snap.observe(1001, at, Ok((Availability::Ready, Some(321))));
+        let mut data = observed(1002, at);
+        data.sources = snap.sources;
+        let mut tracker = completed(data);
+        assert!(tracker.during_storage(&mut db)?);
+        assert!(backfill_available(&db, 1001)?);
+        assert_eq!(snapshot(&db.conn)?.chain.unwrap().sampled, at);
+        assert_eq!(scan.epoch(1001)?.version, before);
+        assert_eq!(scan.epoch(1001)?.car_bytes, 0);
+        assert_eq!(get::<i64>(&db.conn, "inventory_at")?, Some(at));
+        assert_eq!(get::<bool>(&db.conn, "report_pending")?, Some(true));
+        assert!(db.paused()?);
+        drop(scan);
+        drop(db);
+        let mut db = State::open(&path, None, true)?;
+        let mut tracker = Tracker::default();
+        for _ in 0..2 {
+            assert!(!tracker.tick(&mut db, false, |_, _| unreachable!())?);
+            assert!(tracker.job.is_none());
+            assert_eq!(db.epoch(1001)?.car_bytes, 321);
+            assert_eq!(db.epoch(1001)?.version, before + 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn long_scan_defers_the_whole_extension_until_leases_are_reserved() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut db = State::open(
+            &tmp.path().join("state"),
+            Some(campaign(tmp.path(), true)?),
+            true,
+        )?;
+        let at = now();
+        put(&db.conn, "inventory_at", &at)?;
+        let scan = db.maintenance()?;
+        let mut tracker = completed(observed(1003, at));
+        for _ in 0..2 {
+            assert!(!tracker.during_storage(&mut db)?);
+            assert_eq!(scan.epochs()?.len(), 1);
+            assert_eq!(get::<i64>(&db.conn, "inventory_at")?, Some(at));
+            assert!(snapshot(&db.conn)?.chain.is_none());
+        }
+        drop(scan);
+        let mut calls = Vec::new();
+        assert!(tracker.tick(&mut db, false, |a, b| {
+            calls.push((a, b));
+            Ok(())
+        })?);
+        assert_eq!(calls, [(1002, 1003)]);
+        assert_eq!(db.epochs()?.len(), 3);
+        assert_eq!(get::<i64>(&db.conn, "inventory_at")?, Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn long_scan_rechecks_each_size_against_latest_evidence_and_ownership() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut db = State::open(
+            &tmp.path().join("state"),
+            Some(campaign(tmp.path(), true)?),
+            true,
+        )?;
+        let at = now();
+        commit(&mut db, observed(1009, at), at)?;
+        let mut snap = snapshot(&db.conn)?;
+        for batch in [1001..=1004, 1005..=1008] {
+            let mut data = observed(1009, at);
+            for n in batch {
+                let time = if n == 1001 { at - 24_000 } else { at };
+                snap.observe(n, time, Ok((Availability::Ready, Some(n))));
+                data.sources.insert(n, snap.sources[&n]);
+            }
+            assert!(completed(data).during_storage(&mut db)?);
+        }
+        let mut later = observed(1009, at);
+        snap.observe(1002, at, Ok((Availability::Missing, None)));
+        later.sources.insert(1002, snap.sources[&1002]);
+        assert!(completed(later).during_storage(&mut db)?);
+        for n in 1003..=1006 {
+            let mut e = db.epoch(n)?;
+            match n {
+                1003 => e.operation = Some(uuid::Uuid::new_v4()),
+                1004 => e.phase = Phase::Landed,
+                1005 => e.car_bytes = 42,
+                _ => e.held = true,
+            }
+            db.save(&mut e, "changed")?;
+        }
+        flush_sizes(&db)?;
+        assert!(get::<BTreeSet<u64>>(&db.conn, SIZE_QUEUE)?.is_none());
+        assert_eq!(
+            db.epochs()?.iter().map(|e| e.car_bytes).collect::<Vec<_>>(),
+            [0, 0, 0, 0, 42, 0, 1007, 1008, 0]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn long_scan_prefers_a_finished_probe_over_queued_lengths() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut db = State::open(
+            &tmp.path().join("state"),
+            Some(campaign(tmp.path(), true)?),
+            true,
+        )?;
+        let at = now();
+        commit(&mut db, observed(1004, at), at)?;
+        let mut snap = snapshot(&db.conn)?;
+        for n in 1001..=1003 {
+            snap.observe(n, at, Ok((Availability::Ready, Some(1))));
+        }
+        let mut earlier = observed(1004, at);
+        earlier.sources = snap.sources.clone();
+        assert!(completed(earlier).during_storage(&mut db)?);
+        snap.observe(1001, at, Ok((Availability::Missing, None)));
+        snap.observe(1002, at, Ok((Availability::Ready, Some(2))));
+        let mut latest = observed(1004, at);
+        latest.sources = snap.sources;
+        latest.sources.remove(&1003);
+        let mut tracker = completed(latest);
+        assert!(!tracker.tick(&mut db, false, |_, _| unreachable!())?);
+        assert_eq!(db.epoch(1001)?.car_bytes, 0);
+        assert_eq!(db.epoch(1002)?.car_bytes, 2);
+        assert_eq!(db.epoch(1003)?.car_bytes, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn long_scan_retries_a_busy_save_without_another_probe() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut db = State::open(
+            &tmp.path().join("state"),
+            Some(campaign(tmp.path(), true)?),
+            true,
+        )?;
+        db.conn.busy_timeout(Duration::ZERO)?;
+        let other = db.maintenance()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &other.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let at = now();
+        let mut tracker = completed(observed(1001, at));
+        assert!(tracker.during_storage(&mut db).is_err());
+        tx.rollback()?;
+        // Even if polling is not due, retry the same completed result.
+        let state = Snapshot {
+            next_poll: at + POLL,
+            ..Default::default()
+        };
+        put(&db.conn, KEY, &state)?;
+        assert!(tracker.during_storage(&mut db)?);
+        assert_eq!(snapshot(&db.conn)?.chain.unwrap().sampled, at);
+        assert!(tracker.job.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn long_scan_preserves_coverage_if_reservation_fails_or_the_writer_changes() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut db = State::open(
+            &tmp.path().join("state"),
+            Some(campaign(tmp.path(), true)?),
+            true,
+        )?;
+        let at = now();
+        let mut tracker = completed(observed(1002, at));
+        assert!(!tracker.during_storage(&mut db)?);
+        assert!(
+            tracker
+                .tick(&mut db, false, |_, _| anyhow::bail!("lease denied"))
+                .is_err()
+        );
+        assert!(save_observation(&mut db, &observed(1002, at), at, true).is_err());
+        assert_eq!(db.epochs()?.len(), 1);
+        put(&db.conn, "generation", &(db.generation + 1))?;
+        assert!(
+            completed(observed(1001, at))
+                .during_storage(&mut db)
+                .is_err()
+        );
+        assert_eq!(snapshot(&db.conn)?, Snapshot::default());
+        Ok(())
     }
     #[test]
     fn only_consistent_finalized_mainnet_schedules() -> Result<()> {
@@ -830,7 +1156,10 @@ mod tests {
             Some(campaign(tmp.path(), false)?),
             true,
         )?;
-        assert!(!Tracker::default().tick(&mut db, true, |_, _| unreachable!())?);
+        let mut tracker = Tracker::default();
+        assert!(!tracker.during_storage(&mut db)?);
+        assert!(tracker.job.is_none());
+        assert!(!tracker.tick(&mut db, true, |_, _| unreachable!())?);
         assert!(commit(&mut db, observed(1100, now()), now()).is_err());
         assert_eq!(db.epochs()?.len(), 1);
         assert!(crate::tip::report(&db).is_err());
