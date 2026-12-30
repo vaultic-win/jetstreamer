@@ -60,6 +60,7 @@ use uuid::Uuid;
 
 mod archive;
 mod held_jets;
+mod summaries;
 pub use held_jets::{JetImportStep, compact_held, import_held_inputs, import_held_jets};
 mod lanes;
 pub(crate) mod local;
@@ -150,7 +151,7 @@ pub enum Phase {
 }
 use Phase::*;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StorageSummary {
     pub id: Uuid,
     pub node: String,
@@ -416,30 +417,50 @@ fn object_count(db: &Connection, set: Uuid) -> Result<u64> {
 
 pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
     check_node(node)?;
-    let mut query = db.prepare(
-        "SELECT data,changed,blocker FROM storage_artifacts WHERE node=? ORDER BY changed,id",
-    )?;
+    // Sort the small projections instead of spilling multi-megabyte manifests
+    // into SQLite's temporary sort. Keep the original SQL (changed, id) order.
+    let mut query =
+        db.prepare("SELECT data,changed,blocker,id FROM storage_artifacts WHERE node=?")?;
     let mut rows = query.query([node])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        let a: Artifact = serde_json::from_str(&row.get::<_, String>(0)?)?;
-        let reason = match row.get::<_, Option<String>>(2)? {
-            Some(blocker) => blocker,
-            None if a.kind == Kind::Archive
-                && matches!(a.phase, Retained | Cleared)
-                && a.blocker(false).is_none()
-                && db.table_exists(None, "epochs")? =>
-            {
-                "awaiting fresh per-epoch R2 inventory".into()
-            }
-            None => a.reason(),
+        let data = row.get_ref(0)?.as_str()?;
+        let mut item = summaries::read(db, node, data)?;
+        let changed: i64 = row.get(1)?;
+        let id: String = row.get(3)?;
+        if let Some(blocker) = row.get(2)? {
+            item.reason = blocker;
+        }
+        out.push(((changed, id), item));
+    }
+    out.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let at = now();
+    Ok(out
+        .into_iter()
+        .map(|((changed, _), mut item)| {
+            item.age_secs = at.saturating_sub(changed).max(0) as u64;
+            item
+        })
+        .collect())
+}
+
+impl StorageSummary {
+    fn from_artifact(db: &Connection, node: &str, a: Artifact) -> Result<Self> {
+        let reason = if a.kind == Kind::Archive
+            && matches!(a.phase, Retained | Cleared)
+            && a.blocker(false).is_none()
+            && db.table_exists(None, "epochs")?
+        {
+            "awaiting fresh per-epoch R2 inventory".into()
+        } else {
+            a.reason()
         };
         let scratch_set = a.set.as_ref().map(|s| s.id()).transpose()?;
         let scratch_objects = scratch_set
             .filter(|_| matches!(a.phase, RemoteOnly | Restoring | Uploading | Verifying))
             .map(|set| object_count(db, set))
             .transpose()?;
-        out.push(StorageSummary {
+        Ok(Self {
             id: a.id,
             node: node.into(),
             epoch: a.epoch,
@@ -448,8 +469,8 @@ pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
             creator: a.creator,
             bytes: a.manifest.allocated(),
             reason,
-            age_secs: now().saturating_sub(row.get(1)?).max(0) as u64,
-            consumers: a.consumers.iter().cloned().collect(),
+            age_secs: 0,
+            consumers: a.consumers.into_iter().collect(),
             measured_free: a.after,
             scratch_set,
             controller_restore: a
@@ -460,9 +481,8 @@ pub fn explain(db: &Connection, node: &str) -> Result<Vec<StorageSummary>> {
                 .flatten()
                 .is_some(),
             scratch_objects,
-        });
+        })
     }
-    Ok(out)
 }
 
 /// Inventory only. A fresh filesystem, reference and deadline check is
@@ -474,8 +494,14 @@ pub(crate) fn cold_candidates(
 ) -> Result<BTreeMap<Uuid, u64>> {
     let mut q = db.prepare("SELECT data FROM storage_artifacts WHERE node=?")?;
     let mut result = BTreeMap::new();
-    for row in q.query_map([node], |r| r.get::<_, String>(0))? {
-        let a: Artifact = serde_json::from_str(&row?)?;
+    let mut rows = q.query([node])?;
+    while let Some(row) = rows.next()? {
+        let data = row.get_ref(0)?.as_str()?;
+        // Only snapshots, portable inputs and yielded artifacts can qualify.
+        if summaries::known_local_cache(node, data) {
+            continue;
+        }
+        let a: Artifact = serde_json::from_str(data)?;
         if let Some(e) = epochs.iter().find(|e| e.epoch == a.epoch)
             && (a.cold(e) || a.portable_idle(e) || manage::repair::candidate(&a, e))
         {

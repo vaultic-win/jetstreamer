@@ -1296,3 +1296,126 @@ impl Store<'_> {
         manage::release_cleared(self, &self.sweep()?)
     }
 }
+
+fn large_cache(s: &Store<'_>) -> Result<Artifact> {
+    let id = closed(s, Kind::Cache)?;
+    let mut a = s.load(id)?;
+    let file = a
+        .manifest
+        .0
+        .iter()
+        .find(|v| v.size > 0 && !v.directory)
+        .unwrap()
+        .clone();
+    a.manifest.0.resize(4096, file);
+    Ok(a)
+}
+
+fn replace_data(db: &Connection, a: &Artifact) -> Result<String> {
+    let data = serde_json::to_string(a)?;
+    assert!(data.len() > 1024 * 1024);
+    assert_eq!(
+        db.execute(
+            "UPDATE storage_artifacts SET data=? WHERE id=?",
+            params![data, a.id.to_string()]
+        )?,
+        1
+    );
+    Ok(data)
+}
+
+#[test]
+fn large_summary_rechecks_data_blocker_clock_and_node() -> Result<()> {
+    let h = Host::new()?;
+    let s = h.open(1)?;
+    let mut a = large_cache(&s)?;
+    let first = replace_data(&h.db, &a)?;
+    let base = explain(&h.db, &s.node)?.remove(0);
+    assert_eq!(base.bytes, a.manifest.allocated());
+    assert!(summaries::known_local_cache(&s.node, &first));
+    assert!(!summaries::known_local_cache("other-node", &first));
+    h.db.execute(
+        "UPDATE storage_artifacts SET changed=?, blocker='busy'",
+        [now() - 900],
+    )?;
+    let changed = explain(&h.db, &s.node)?.remove(0);
+    assert!(changed.age_secs >= 900);
+    assert_eq!(changed.reason, "busy");
+    h.db.execute("UPDATE storage_artifacts SET blocker=NULL", [])?;
+    assert_eq!(explain(&h.db, &s.node)?[0].reason, base.reason);
+    // Keep the same row, version and timestamp. Only the bytes changed.
+    a.manifest.0.pop();
+    a.consumers.insert("live".into());
+    let second = replace_data(&h.db, &a)?;
+    assert!(!summaries::known_local_cache(&s.node, &second));
+    let current = explain(&h.db, &s.node)?.remove(0);
+    assert!(current.bytes < base.bytes);
+    assert_eq!(current.consumers, ["live"]);
+    h.db.execute("UPDATE storage_artifacts SET data=data || 'x'", [])?;
+    assert!(explain(&h.db, &s.node).is_err());
+    assert!(cold_candidates(&h.db, &s.node, &[]).is_err());
+    assert!(s.load(a.id).is_err());
+    Ok(())
+}
+
+#[test]
+fn local_cache_never_hides_a_new_cold_candidate() -> Result<()> {
+    let h = Host::new()?;
+    let s = h.open(1)?;
+    let mut a = large_cache(&s)?;
+    a.epoch_dir = a.dir.clone();
+    let mut e = crate::state::Epoch::new(a.epoch, now());
+    let check = |a: &Artifact, e: &crate::state::Epoch, eligible: bool| -> Result<()> {
+        let raw = replace_data(&h.db, a)?;
+        let before = cold_candidates(&h.db, &s.node, std::slice::from_ref(e))?;
+        assert_eq!(before.contains_key(&a.id), eligible);
+        explain(&h.db, &s.node)?;
+        assert_eq!(summaries::known_local_cache(&s.node, &raw), !eligible);
+        assert_eq!(
+            cold_candidates(&h.db, &s.node, std::slice::from_ref(e))?,
+            before
+        );
+        Ok(())
+    };
+    check(&a, &e, false)?;
+    a.proofs.insert(Gate::Yielded, sha(b"yield"));
+    check(&a, &e, true)?;
+    a.proofs.remove(&Gate::Yielded);
+    e.imported = true;
+    e.phase = crate::state::Phase::ReadyPair;
+    a.lane = Some(serde_json::from_value(serde_json::json!({
+        "input":{"epoch":a.epoch,"kind":a.kind,"directory":h.tmp.path(),
+            "manifest_sha256":sha(b"manifest"),"handoff":{"path":h.tmp.path(),"sha256":sha(b"handoff")}},
+        "parent":a.epoch_dir, "restart":sha(b"restart")
+    }))?);
+    check(&a, &e, true)?;
+    a.lane = None;
+    a.kind = Kind::Snapshot;
+    a.creator = format!("e{}-a{}", e.epoch, e.attempt);
+    e.imported = false;
+    e.phase = crate::state::Phase::Warmup;
+    e.artifacts.push(a.id);
+    check(&a, &e, true)
+}
+
+#[test]
+fn storage_inventory_preserves_changed_then_id_order() -> Result<()> {
+    let h = Host::new()?;
+    let s = h.open(1)?;
+    let mut ids = [
+        closed(&s, Kind::Cache)?,
+        closed(&s, Kind::Snapshot)?,
+        closed(&s, Kind::Archive)?,
+    ];
+    ids.sort();
+    h.db.execute(
+        "UPDATE storage_artifacts SET changed=CASE WHEN id=? THEN 100 ELSE 101 END",
+        [ids[2].to_string()],
+    )?;
+    let got = explain(&h.db, &s.node)?
+        .into_iter()
+        .map(|r| r.id)
+        .collect::<Vec<_>>();
+    assert_eq!(got, [ids[2], ids[0], ids[1]]);
+    Ok(())
+}
