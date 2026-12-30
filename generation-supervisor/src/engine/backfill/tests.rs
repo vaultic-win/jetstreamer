@@ -318,6 +318,65 @@ fn delivery_after_extension_keeps_both_inputs_until_landing_or_pressure() -> Res
 }
 
 #[test]
+fn tip_growth_during_delivery_only_defers_scans_for_a_complete_old_range() -> Result<()> {
+    let (_t, mut db) = stopped_state()?;
+    let (_, _, cfg, _) = configs()?;
+    let (previous, _) = retire(&db)?;
+    let cut = [previous, pair(NEXT)?];
+    let dest = &cut[0].destination;
+    put(&db.conn, "inventory", &cut)?;
+    put(&db.conn, "inventory_dest", &dest.account)?;
+    let cycle = evidence(
+        &db.conn,
+        0,
+        "inventory_cycle",
+        &json!({"at":now(),"owners":[],"entries":cut}),
+    )?;
+    event(&db.conn, None, "accepted_observation", &cycle)?;
+    put(&db.conn, "inventory_at", &0i64)?;
+    // Discovery appended two intervals before the next reporting cycle.
+    db.config.last = NEXT + 3;
+    let defer = || retired_before(&db, &cfg.assigned, NEXT);
+    assert!(!defer()?);
+    event(&db.conn, None, "tip_extended", &(NEXT, NEXT + 1))?;
+    assert!(!defer()?);
+    event(&db.conn, None, "tip_extended", &(NEXT + 1, NEXT + 3))?;
+    assert!(defer()?);
+    assert!(!complete_inventory(&db, &cut, dest));
+    assert!(retired_prefix(&db, dest, NEXT).is_err());
+    assert!(!snapshot_ok(&db, &cfg)?);
+    put(&db.conn, "inventory_at", &now())?;
+    assert!(!defer()?);
+    put(&db.conn, "inventory_at", &0i64)?;
+    for bad in [
+        vec![cut[0].clone()],
+        vec![cut[0].clone(), pair(NEXT + 1)?],
+        vec![
+            cut[0].clone(),
+            cut[1].clone(),
+            pair(NEXT + 1)?,
+            pair(NEXT + 2)?,
+        ],
+    ] {
+        put(&db.conn, "inventory", &bad)?;
+        assert!(!defer()?);
+    }
+    let mut foreign = cut.clone();
+    foreign[1].destination.account = "2".repeat(32);
+    put(&db.conn, "inventory", &foreign)?;
+    assert!(!defer()?);
+    let mut edited = cut.clone();
+    edited[1].status = cut[0].pair.checksum.clone();
+    put(&db.conn, "inventory", &edited)?;
+    assert!(!defer()?);
+    put(&db.conn, "inventory", &cut)?;
+    assert!(defer()?);
+    db.conn.execute("UPDATE landings SET proof='{}'", [])?;
+    assert!(!defer()?);
+    Ok(())
+}
+
+#[test]
 fn predecessor_needs_compaction_bound_to_actual_pair_and_retirement() -> Result<()> {
     let (_t, db) = stopped_state()?;
     let (obs, body) = retire(&db)?;

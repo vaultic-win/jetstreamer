@@ -204,6 +204,8 @@ Earlier epochs remain assigned after the extension. When every earlier
 landing is compact, its files are retired and its pair still matches the
 inventory, the coordinator can defer expensive input scans for the last
 epoch through delivery. It still checks free space and competing owners.
+If tip discovery adds unassigned epochs, the last complete inventory
+can still guide scan timing while admission waits for a fresh inventory.
 Disk pressure, landing or an existing removal intent allows normal cleanup.
 
 Choose the review that matches the producer. V1 reuses an executable

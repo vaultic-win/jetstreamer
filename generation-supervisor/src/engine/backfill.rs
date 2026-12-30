@@ -263,6 +263,51 @@ fn complete_inventory(db: &State, cut: &[r2::Observation], destination: &r2::Des
         && cut.iter().all(|row| &row.destination == destination)
 }
 
+// Discovery appends unassigned epochs and invalidates the reporting clock.
+// The last accepted cut still covers every assignment. Reuse it for scan
+// scheduling only, never for admission or an extension review.
+fn covers_assignments(db: &State, cut: &[r2::Observation], n: u64) -> Result<bool> {
+    let (Some(first), Some(last)) = (cut.first(), cut.last()) else {
+        return Ok(false);
+    };
+    if complete_inventory(db, cut, &first.destination) {
+        return Ok(true);
+    }
+    let end = last.pair.epoch;
+    if !(n..db.config.last).contains(&end)
+        || !cut.iter().map(|row| row.pair.epoch).eq(FIRST..=end)
+        || cut.iter().any(|row| row.destination != first.destination)
+        || get::<i64>(&db.conn, "inventory_at")? != Some(0)
+        || get::<String>(&db.conn, "inventory_dest")?.as_ref() != Some(&first.destination.account)
+    {
+        return Ok(false);
+    }
+    let mut stmt = db.conn.prepare(
+        "SELECT kind,data FROM events WHERE epoch IS NULL
+         AND kind IN ('accepted_observation','tip_extended') ORDER BY seq DESC",
+    )?;
+    let mut events = stmt.query([])?;
+    let mut through = db.config.last;
+    while let Some(event) = events.next()? {
+        let data: String = event.get(1)?;
+        if event.get::<_, String>(0)? == "accepted_observation" {
+            if through != end {
+                return Ok(false);
+            }
+            let pin: String = serde_json::from_str(&data)?;
+            let entries = serde_json::to_value(cut)?;
+            return Ok(diagnostic::receipt(&db.conn, 0, "inventory_cycle", &pin)
+                .is_ok_and(|cycle| cycle["entries"] == entries));
+        }
+        let (old, new): (u64, u64) = serde_json::from_str(&data)?;
+        if new != through || !(end..new).contains(&old) {
+            return Ok(false);
+        }
+        through = old;
+    }
+    Ok(false)
+}
+
 // An extension keeps earlier epochs assigned. Discount them for scan
 // scheduling only when each pair still matches a retired local landing.
 pub(super) fn retired_before(db: &State, assigned: &BTreeSet<u64>, n: u64) -> Result<bool> {
@@ -277,9 +322,7 @@ pub(super) fn retired_before(db: &State, assigned: &BTreeSet<u64>, n: u64) -> Re
     let Some(cut) = get::<Vec<r2::Observation>>(&db.conn, "inventory")? else {
         return Ok(false);
     };
-    Ok(cut
-        .first()
-        .is_some_and(|row| complete_inventory(db, &cut, &row.destination))
+    Ok(covers_assignments(db, &cut, n)?
         && cut[..(n - FIRST) as usize]
             .iter()
             .all(|row| completed(db, row).is_ok()))
