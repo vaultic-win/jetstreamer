@@ -546,7 +546,9 @@ The first runnable review performs the mandatory checks and push. An agreeing ti
 }
 ```
 
-Every epoch in the inclusive range must already be assigned and exclusive, use `solana-v1.8.11` and have no transfer or private tail. Pin the original production worker. Set the expiry to a future Unix timestamp in seconds no later than the ownership expiry. Refresh the config's ownership digest and use the ordinary `check` and `bind` procedure. Wait for `release_bound` before adding worker entries.
+By default the grant covers every epoch from `first` through `last`. To approve only specific epochs, add `"only_epochs": [274, 277, 280]` inside the example policy. The list must be strictly increasing, start at `first` and end at `last`. Null and empty lists are invalid. Omitted epochs stay excluded even if the controller acquires them later. Changing the selection requires fresh qualification.
+
+Every selected epoch must already be assigned and exclusive, use `solana-v1.8.11` and have no transfer or private tail. Pin the original production worker. Set the expiry to a future Unix timestamp in seconds no later than the ownership expiry. Refresh the config's ownership digest and use the ordinary `check` and `bind` procedure. Wait for `release_bound` before adding worker entries.
 
 Set `base_revision` to the repair source `--revision`. The first build requires that exact branch tip. A later build can use a previously enrolled merge at the tip under the same policy if the target file still matches the original. The controller waits for the earlier binding to take effect before using that merge. Overlapping edits require fresh qualification.
 

@@ -23,6 +23,7 @@ fn split(test: impl FnOnce(&State, &mut engine::Config, &[String]) -> Result<()>
     }
     let policy = engine::WorkerPolicy {
         first: 274,
+        only_epochs: None,
         last: 295,
         base_revision: REV.into(),
         valid_until: now() + 3600,
@@ -367,6 +368,7 @@ fn a_split_vote_can_reconcile_one_uncertain_push_for_four_tickets() -> Result<()
         finished(db, &round, Some(&answers))?;
         let policy = engine::WorkerPolicy {
             first: 274,
+            only_epochs: None,
             last: 295,
             base_revision: REV.into(),
             base_worker_sha256: round.members[0].vote.worker.clone(),

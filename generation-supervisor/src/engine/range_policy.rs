@@ -7,12 +7,34 @@ use super::*;
 pub struct WorkerPolicy {
     pub first: u64,
     pub last: u64,
+    // Omission preserves the original inclusive-range grant and its digest.
+    // A supplied null must never turn an explicit selection into that grant.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "selected_epochs"
+    )]
+    pub only_epochs: Option<Vec<u64>>,
     pub base_revision: String,
     pub base_worker_sha256: String,
     pub valid_until: i64,
 }
 
+fn selected_epochs<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<u64>>, D::Error> {
+    Vec::<u64>::deserialize(d).map(Some)
+}
+
 impl WorkerPolicy {
+    fn selected(&self, n: u64) -> bool {
+        (self.first..=self.last).contains(&n)
+            && self
+                .only_epochs
+                .as_ref()
+                .is_none_or(|epochs| epochs.binary_search(&n).is_ok())
+    }
+
     pub(crate) fn validate(&self, cfg: &Config, owner: &Release) -> Result<()> {
         ensure!(
             self.first <= self.last
@@ -24,11 +46,18 @@ impl WorkerPolicy {
                 && repair::digest(&self.base_worker_sha256, 64)
                 && self.base_worker_sha256.bytes().any(|c| c != b'0')
                 && owner.trace_sender.is_some()
-                && (self.first..=self.last).all(|n| cfg.assigned.contains(&n)
-                    && owner.exclusive.contains(&n)
-                    && replay::runtime(n).is_ok_and(|r| r == "solana-v1.8.11")
-                    && !cfg.replay.private_tails.contains_key(&n)
-                    && !owner.transfers.contains_key(&n))
+                && self.only_epochs.as_ref().is_none_or(|epochs| {
+                    epochs.first() == Some(&self.first)
+                        && epochs.last() == Some(&self.last)
+                        && epochs.windows(2).all(|pair| pair[0] < pair[1])
+                })
+                && (self.first..=self.last)
+                    .filter(|&n| self.selected(n))
+                    .all(|n| cfg.assigned.contains(&n)
+                        && owner.exclusive.contains(&n)
+                        && replay::runtime(n).is_ok_and(|r| r == "solana-v1.8.11")
+                        && !cfg.replay.private_tails.contains_key(&n)
+                        && !owner.transfers.contains_key(&n))
                 && cfg
                     .replay
                     .workers
@@ -40,7 +69,7 @@ impl WorkerPolicy {
     }
 
     pub(crate) fn allows(&self, n: u64, at: i64) -> bool {
-        (self.first..=self.last).contains(&n) && at < self.valid_until
+        self.selected(n) && at < self.valid_until
     }
 
     pub(crate) fn digest(&self) -> Result<String> {

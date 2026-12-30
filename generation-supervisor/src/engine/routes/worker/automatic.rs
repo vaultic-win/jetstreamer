@@ -269,6 +269,7 @@ mod tests {
         assert!(serde_json::to_value(&owner)?.get("worker_policy").is_none());
         let p = WorkerPolicy {
             first: 290,
+            only_epochs: None,
             last: 291,
             base_revision: "1".repeat(40),
             base_worker_sha256: fix.base_worker_sha256.clone(),
@@ -302,6 +303,59 @@ mod tests {
                 _ => changed.base_revision = "A".repeat(40),
             }
             assert!(changed.validate(&current, &active).is_err(), "case {i}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_epochs_preserve_holes_and_require_each_owners_permission() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut cfg, mut owner, fix) = fixture(dir.path())?;
+        let selected = [274, 282, 294, 300];
+        cfg.assigned = selected.into_iter().chain([290]).collect();
+        owner.exclusive = cfg.assigned.clone();
+        let mut wire = json!({
+            "first":274,"last":300,"base_revision":"1".repeat(40),
+            "base_worker_sha256":fix.base_worker_sha256,"valid_until":owner.valid_until
+        });
+        let dense: WorkerPolicy = serde_json::from_value(wire.clone())?;
+        assert_eq!(serde_json::to_value(&dense)?, wire);
+        assert!(dense.validate(&cfg, &owner).is_err());
+        wire["only_epochs"] = json!(selected);
+        let p: WorkerPolicy = serde_json::from_value(wire.clone())?;
+        p.validate(&cfg, &owner)?;
+        assert_ne!(dense.digest()?, p.digest()?);
+        assert_eq!(serde_json::to_value(&p)?, wire);
+        for n in 201..=301 {
+            assert_eq!(p.allows(n, now()), selected.contains(&n));
+            assert!(!p.allows(n, p.valid_until));
+        }
+        for n in selected {
+            let mut one = owner.clone();
+            one.exclusive.remove(&n);
+            assert!(p.validate(&cfg, &one).is_err());
+            let mut changed = cfg.clone();
+            changed.assigned.remove(&n);
+            assert!(p.validate(&changed, &owner).is_err());
+            one = owner.clone();
+            one.transfers.insert(n, cfg.rules.clone());
+            assert!(p.validate(&cfg, &one).is_err());
+        }
+        for bad in [
+            Value::Null,
+            json!([]),
+            json!([274, 274, 300]),
+            json!([274, 297, 300]),
+            json!([274, 294, 282, 300]),
+            json!([282, 300]),
+            json!([274, 294]),
+            json!([274, 282, 301]),
+            json!([274, "282", 300]),
+        ] {
+            wire["only_epochs"] = bad;
+            if let Ok(changed) = serde_json::from_value::<WorkerPolicy>(wire.clone()) {
+                assert!(changed.validate(&cfg, &owner).is_err(), "{wire}");
+            }
         }
         Ok(())
     }

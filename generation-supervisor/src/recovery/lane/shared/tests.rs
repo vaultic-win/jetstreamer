@@ -273,6 +273,15 @@ fn family_keeps_chain_failure_separate_from_success_and_requires_the_same_site()
 
 #[test]
 fn four_peers_adopt_one_tested_build_and_keep_separate_tickets() -> Result<()> {
+    four_peers(None)
+}
+
+#[test]
+fn four_nonconsecutive_peers_share_only_within_the_approved_list() -> Result<()> {
+    four_peers(Some(vec![274, 280, 290, 295]))
+}
+
+fn four_peers(only_epochs: Option<Vec<u64>>) -> Result<()> {
     use crate::engine::diagnostic::cleanup::worker_tests::add_signed_case;
     let dir = tempfile::tempdir()?;
     let db = State::open(
@@ -292,6 +301,7 @@ fn four_peers_adopt_one_tested_build_and_keep_separate_tickets() -> Result<()> {
     }
     let policy = engine::WorkerPolicy {
         first: 274,
+        only_epochs,
         last: 295,
         base_revision: "1".repeat(40),
         valid_until: now() + 3600,
@@ -304,9 +314,16 @@ fn four_peers_adopt_one_tested_build_and_keep_separate_tickets() -> Result<()> {
     let mut template = crate::replay::tests::single_epoch(dir.path(), 290);
     template.workers.get_mut("solana-v1.8.11").unwrap().sha256 = policy.base_worker_sha256.clone();
     let pin = json!({"path":dir.path().join("pin"),"sha256":sha("unused")});
+    // E294 is assigned but excluded from the sparse grant. Its independent
+    // dissent must still be respected when evaluating a later agreement.
+    let assigned = if policy.only_epochs.is_some() {
+        vec![274, 280, 290, 294, 295]
+    } else {
+        (274..=295).collect()
+    };
     let cfg: engine::Config = serde_json::from_value(json!({
         "destination":rows[0].destination,"rules":pin,"uploader":pin,"ownership":pin,
-        "assigned":(274..=295).collect::<Vec<_>>(),"replay":template
+        "assigned":assigned,"replay":template
     }))?;
     for n in [201, 230, 298] {
         let mut e = db.epoch(n)?;
@@ -368,6 +385,13 @@ fn four_peers_adopt_one_tested_build_and_keep_separate_tickets() -> Result<()> {
     }))?;
     let draft = || engine::automatic_candidates(&db, &cfg, &active, &policy, &proposal);
     let (next, release) = draft()?;
+    let mut narrower = policy.clone();
+    narrower.only_epochs = Some(vec![274, 290, 295]);
+    let mut narrowed = active.clone();
+    narrowed.worker_policy = Some(narrower.clone());
+    narrower.validate(&cfg, &narrowed)?;
+    assert!(engine::automatic_candidates(&db, &cfg, &narrowed, &narrower, &proposal).is_err());
+    assert!(offer(&db, &cfg, &narrower)?.is_none());
     let fixes = &next.replay.worker_repairs;
     assert_eq!(fixes.len(), 4);
     assert_eq!(

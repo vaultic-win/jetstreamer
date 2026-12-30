@@ -408,6 +408,7 @@ pub(in crate::recovery) mod tests {
     fn later_worker_needs_the_exact_previously_adopted_parent() -> Result<()> {
         let policy = crate::engine::WorkerPolicy {
             first: 274,
+            only_epochs: None,
             last: 295,
             base_revision: "1".repeat(40),
             base_worker_sha256: sha("original"),
@@ -441,6 +442,7 @@ pub(in crate::recovery) mod tests {
         let mut build = BuildPolicy {
             policy: crate::engine::WorkerPolicy {
                 first: 274,
+                only_epochs: None,
                 last: 295,
                 base_revision: a.base.clone(),
                 base_worker_sha256: sha("original"),
