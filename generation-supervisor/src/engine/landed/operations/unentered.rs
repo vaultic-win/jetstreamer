@@ -1,6 +1,6 @@
-//! An interrupted dispatch can leave the order but no guardian. Only
-//! poll_one's automatic retry before entry is eligible. A guardian that
-//! entered delivery can own a multipart intent even after another job lands.
+//! Pre-entry retries require poll_one's automatic reconciliation. An entered
+//! predecessor can own a multipart intent after another delivery lands. It
+//! needs a separate review and a complete, pre-upload manifest.
 use super::*;
 
 pub(super) fn layout(m: &Manifest) -> Result<()> {
@@ -57,17 +57,21 @@ pub(super) fn verify(archive: &Archive, order: &Order, fresh: bool) -> Result<()
     Ok(())
 }
 
+// The exact pre-entry result has no guardian fields. A different terminal
+// document can never claim this path just by copying the error string.
+fn lost_at(raw: &str) -> Option<i64> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    let at = value["observed"].as_i64()?;
+    (raw == json!({"error":LOST_JOB,"observed":at}).to_string()).then_some(at)
+}
+
 // The reconciliation event clears the operation ID. Join it to the dispatched
 // ID via consecutive epoch versions, not timestamps or an epoch-wide counter.
 fn reconciled(c: &Connection, prior: &Order, current: &Order, raw: &str) -> Result<()> {
     let n = prior.plan.epoch;
-    let value: Value = serde_json::from_str(raw)?;
-    let at = value["observed"]
-        .as_i64()
-        .context("missing dispatch result time")?;
+    let at = lost_at(raw).context("missing pre-entry dispatch result")?;
     ensure!(
-        (prior.issued..=current.issued).contains(&at)
-            && raw == serde_json::to_string(&json!({"error":LOST_JOB,"observed":at}))?,
+        (prior.issued..=current.issued).contains(&at),
         "prior delivery requires reconciliation"
     );
     let matches: i64 = c.query_row(
@@ -94,7 +98,7 @@ fn reconciled(c: &Connection, prior: &Order, current: &Order, raw: &str) -> Resu
     Ok(())
 }
 
-// Only the previously archived winner and its pre-entry predecessors
+// Only the previously archived winner and its checked predecessors
 // participate. Never initiate another sweep of unrelated operations here.
 pub(in crate::engine::landed) fn recover_deliveries(
     db: &State,
@@ -131,7 +135,12 @@ pub(in crate::engine::landed) fn recover_deliveries(
         "missing successful delivery retirement"
     );
     clean.remove("ops", &id.to_string(), key, Target::Guardian(&order, &raw))?;
-    clean.earlier_deliveries(id, proof, &reader_files(proof, n)?)
+    clean.earlier_deliveries(
+        id,
+        proof,
+        &reader_files(proof, n)?,
+        DeliveryPass::RetirePrior,
+    )
 }
 
 impl Cleanup<'_> {
@@ -140,6 +149,7 @@ impl Cleanup<'_> {
         current: Uuid,
         proof: &Value,
         pins: &[r2::Bound],
+        pass: DeliveryPass,
     ) -> Result<()> {
         let c = &self.db.conn;
         let n = self.n;
@@ -160,7 +170,11 @@ impl Cleanup<'_> {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if rows.is_empty() {
+        // Only a reviewed failure before any upload can leave an entered
+        // journal. Never mix that case with automatic pre-entry retries.
+        let entered = rows.iter().any(|(_, _, _, _, raw)| lost_at(raw).is_none());
+        let preflight = pass != DeliveryPass::RetirePrior;
+        if rows.is_empty() || (preflight && !entered) {
             return Ok(());
         }
         let winner = effect(self.db, current)?;
@@ -173,7 +187,16 @@ impl Cleanup<'_> {
         else {
             bail!("missing successful delivery order");
         };
-        let saved = r2::saved_documents(c, proof, n)?;
+        // Before output removal the six documents are still on disk.
+        // reader_files covers the reports' sibling directory, and enrolled()
+        // has checked the receipt path. The later passes require the bundle.
+        let saved = if pass == DeliveryPass::BeforeOutput {
+            r2::checked_saved(c, proof, n, Some(&winner.plan.archive_path()))?;
+            let receipt: r2::Bound = serde_json::from_value(proof["receipt"].clone())?;
+            BTreeMap::from([(receipt.path, receipt.sha256)])
+        } else {
+            r2::saved_documents(c, proof, n)?
+        };
         ensure!(
             epoch.phase == Phase::Landed
                 && !epoch.held
@@ -196,12 +219,23 @@ impl Cleanup<'_> {
                 && get::<Uuid>(c, &format!("delivery:{n}"))? == Some(current),
             "unbound delivery successor"
         );
-        let count = get::<u64>(c, &format!("interrupted:{n}:{}", winner.attempt))?
-            .context("missing interrupted delivery count")?;
-        ensure!(
-            (rows.len() as u64..=3).contains(&count),
-            "invalid interrupted delivery count"
-        );
+        if entered {
+            ensure!(
+                rows.len() == 1
+                    && !*verify
+                    && plan.staged_etag.is_none()
+                    && plan.replace_archive.is_none()
+                    && winner.trace_sender.is_none(),
+                "ambiguous or staged delivery successor"
+            );
+        } else {
+            let count = get::<u64>(c, &format!("interrupted:{n}:{}", winner.attempt))?
+                .context("missing interrupted delivery count")?;
+            ensure!(
+                (rows.len() as u64..=3).contains(&count),
+                "invalid interrupted delivery count"
+            );
+        }
         let mut checked = Vec::new();
         for (id, generation, issued, spec, raw) in rows {
             let prior: Order = serde_json::from_str(&spec)?;
@@ -238,6 +272,19 @@ impl Cleanup<'_> {
                     && !saved.keys().any(|path| path.starts_with(&prior.dir)),
                 "foreign prior delivery"
             );
+            if entered {
+                let review = entered::Review::load(c, &prior, &raw, &winner)?;
+                if preflight {
+                    return self.preflight_reviewed_delivery(&prior, &raw, &review);
+                }
+                let key = format!("operation_retired:{id}");
+                return self.remove(
+                    "ops",
+                    &id,
+                    key,
+                    Target::ReviewedDelivery(&prior, &raw, &review),
+                );
+            }
             reconciled(c, &prior, &winner, &raw)?;
             checked.push((prior, raw));
         }

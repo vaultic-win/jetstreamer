@@ -1,19 +1,29 @@
 //! Retire closed local guardians and reconciled pre-entry dispatches.
 //! Only the landed delivery can replace its receipt with the verified bundle.
 mod delivery;
+mod entered;
 mod interrupted;
 mod unentered;
 use super::*;
 use crate::engine::interruption;
 use crate::storage::local::{self, Manifest};
+pub(super) use entered::preflight_delivery;
 use std::io::Read;
 pub(super) use unentered::recover_deliveries;
 
 type Census<'a> = dyn Fn(&Path, &Manifest, bool) -> Result<()> + 'a;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeliveryPass {
+    BeforeOutput,
+    BeforeWinner,
+    RetirePrior,
+}
+
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Guardian(&'a Order, &'a str),
+    ReviewedDelivery(&'a Order, &'a str, &'a entered::Review),
     Interrupted(&'a Order, &'a str),
     Unentered(&'a Order),
     EmptyAttempt,
@@ -44,6 +54,9 @@ struct Archive {
     // Preserve the original bytes, including progress, diagnostic evidence
     // and the batch copied out of the replay cache before its removal.
     files: BTreeMap<String, String>,
+    // Keep ordinary and historical archive encodings unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delivery_review: Option<String>,
 }
 
 fn missing(path: &Path) -> bool {
@@ -73,6 +86,7 @@ impl Archive {
     fn layout(m: &Manifest, target: Target<'_>) -> Result<()> {
         let order = match target {
             Target::Guardian(order, _) => Some(order),
+            Target::ReviewedDelivery(..) => return entered::layout(m),
             Target::Interrupted(_, _) => return Self::interruption_layout(m),
             Target::Unentered(_) => return unentered::layout(m),
             Target::EmptyAttempt => None,
@@ -127,6 +141,10 @@ impl Archive {
             parent: (m.dev(), m.ino()),
             manifest,
             files,
+            delivery_review: match target {
+                Target::ReviewedDelivery(_, _, review) => Some(review.digest.clone()),
+                _ => None,
+            },
         })
     }
 
@@ -216,6 +234,17 @@ impl Archive {
     }
 
     fn verify(&self, c: &Connection, order: &Order, raw: &str, fresh: bool) -> Result<()> {
+        self.verify_guardian(c, order, raw, fresh, None)
+    }
+
+    fn verify_guardian(
+        &self,
+        c: &Connection,
+        order: &Order,
+        raw: &str,
+        fresh: bool,
+        review: Option<&entered::Review>,
+    ) -> Result<()> {
         let n = order.plan.epoch;
         let id = order.id;
         let r: ResultFile = serde_json::from_str(raw)?;
@@ -294,7 +323,9 @@ impl Archive {
             );
         }
 
-        if matches!(order.action, Action::Deliver { .. }) {
+        if let Some(review) = review {
+            review.verify(self, order, &r)?;
+        } else if matches!(order.action, Action::Deliver { .. }) {
             delivery::verify(self, c, order, &r, fresh)?;
         }
         if n >= 1000
@@ -603,7 +634,12 @@ impl Cleanup<'_> {
         };
         let mut documents = interrupted::documents(&archive.manifest);
         ensure!(
-            archive.path == path
+            archive.delivery_review.as_ref()
+                == match target {
+                    Target::ReviewedDelivery(_, _, review) => Some(&review.digest),
+                    _ => None,
+                }
+                && archive.path == path
                 && archive.parent == (m.dev(), m.ino())
                 && documents.clone().count() == archive.files.len()
                 && documents.all(|f| archive
@@ -614,6 +650,16 @@ impl Cleanup<'_> {
         );
         match target {
             Target::Unentered(order) => unentered::verify(&archive, order, prior.is_none())?,
+            Target::ReviewedDelivery(order, raw, review) => {
+                ensure!(
+                    self.n == order.plan.epoch
+                        && parent == "ops"
+                        && name == order.id.to_string()
+                        && key == format!("operation_retired:{name}"),
+                    "wrong reviewed delivery retirement"
+                );
+                archive.verify_guardian(&db.conn, order, raw, prior.is_none(), Some(review))?;
+            }
             Target::Interrupted(order, raw) => {
                 ensure!(
                     self.n == 1000
@@ -680,6 +726,7 @@ impl Cleanup<'_> {
             |absent| {
                 (self.census)(&path, &archive.manifest, absent)?;
                 if let Target::Guardian(order, _)
+                | Target::ReviewedDelivery(order, _, _)
                 | Target::Interrupted(order, _)
                 | Target::Unentered(order) = target
                     && !absent
@@ -749,6 +796,13 @@ impl Cleanup<'_> {
         let current = super::delivery::enrolled(&db.conn, n, &db.dir, &proof)?;
         let receipt: r2::Bound = serde_json::from_value(proof["receipt"].clone())?;
         let pins = reader_files(&proof, n)?;
+        // An entered predecessor must still be intact until its successor's
+        // retirement commits. On restart the predecessor may then be partial.
+        if let Some(id) = current
+            && get::<String>(&db.conn, &format!("operation_retired:{id}"))?.is_none()
+        {
+            self.earlier_deliveries(id, &proof, &pins, DeliveryPass::BeforeWinner)?;
+        }
         let mut stmt = db.conn.prepare(
             "SELECT id,kind,generation,started,spec,result FROM effects
              WHERE epoch=? AND (kind!='local_checks' OR id=?) ORDER BY rowid",
@@ -847,7 +901,7 @@ impl Cleanup<'_> {
         // Require the successful guardian's original or journalled evidence
         // before considering an earlier dispatch of the same delivery.
         if let Some(id) = current {
-            self.earlier_deliveries(id, &proof, &pins)?;
+            self.earlier_deliveries(id, &proof, &pins, DeliveryPass::RetirePrior)?;
         }
         for attempt in attempts {
             self.remove(
@@ -914,9 +968,9 @@ mod tests {
     use std::cell::Cell;
     use tempfile::TempDir;
 
-    const N: u64 = 296;
+    pub(super) const N: u64 = 296;
 
-    fn make_operation(
+    pub(super) fn make_operation(
         db: &State,
         id: Uuid,
         plan: ReplayPlan,
@@ -1280,7 +1334,7 @@ mod tests {
         Ok(())
     }
 
-    fn sweep(db: &State) -> Result<()> {
+    pub(super) fn sweep(db: &State) -> Result<()> {
         Cleanup {
             db,
             n: N,
@@ -1510,7 +1564,7 @@ mod tests {
         delivered_after(verify, |_, _| Ok(()))
     }
 
-    fn delivered_after(
+    pub(super) fn delivered_after(
         verify: bool,
         before: impl FnOnce(&State, &Order) -> Result<()>,
     ) -> Result<(TempDir, State, Order, Value)> {

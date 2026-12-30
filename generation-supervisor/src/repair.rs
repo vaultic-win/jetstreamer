@@ -27,7 +27,10 @@ use uuid::Uuid;
 
 mod handback;
 pub(crate) use handback::proof::{proof_disposition, proof_incident, proof_restart};
-pub(crate) use handback::{diagnostic_source, dispatch_scope, operator_restart, spent_worker};
+pub(crate) use handback::{
+    diagnostic_source, dispatch_scope, operator_delivery, operator_restart, spent_delivery,
+    spent_worker,
+};
 mod incident;
 mod marker;
 mod replay_site;
@@ -35,7 +38,7 @@ pub(crate) use marker::{ReplayMark, replay_mark};
 pub(crate) use replay_site::execution_site;
 pub(crate) mod provider;
 #[cfg(test)]
-pub(crate) use handback::tests::approve_replay_for_test;
+pub(crate) use handback::tests::{approve_delivery_for_test, approve_replay_for_test};
 pub(crate) use handback::{
     RETRY, accept_retry, check_retry_dispatch, clear_retry_dispatch, pending_retry, replay_restart,
     request_retry, retry_basis,

@@ -30,6 +30,9 @@ pub use backfill::{
     approve_backfill_extension, inspect_backfill_extension, inspect_backfill_producer,
 };
 mod corroborate;
+mod defer;
+pub(crate) mod delivery_retry;
+pub use delivery_retry::{approve_delivery_retry, inspect_delivery_retry};
 pub(crate) mod diagnostic;
 mod e1000_images;
 pub(crate) mod final_check;
@@ -1230,6 +1233,7 @@ fn author(db: &State, cfg: &Config, e: &Epoch, plan: &ReplayPlan, id: Uuid) -> R
             let (part_size_mib, concurrency) = r2::multipart_layout(a.bytes)?;
             let client = r2::LiveR2::from_env(&cfg.destination)?;
             let status = client.inspect(n)?;
+            delivery_retry::before_dispatch(db, e, plan, &status)?;
             let row = status.pair.classify()?;
             use r2::InventoryState::*;
             // Do not forget a create intent if a second worker died before
@@ -3079,6 +3083,9 @@ fn retire(
             let agave = replay::modern_epoch(n) && e.profile != stream::PROFILE && !promoted;
             if agave {
                 let result = if release.exclusive.contains(&n) && cfg.assigned.contains(&n) {
+                    if cfg.assigned.len() == 1 && defer::cache(db, &cfg.limits, &entries, &e)? {
+                        continue;
+                    }
                     close_agave_cache(db, &s, &entries, &e, drain, release.valid_until)
                 } else {
                     Err(anyhow::anyhow!("Agave replay outside current assignment"))

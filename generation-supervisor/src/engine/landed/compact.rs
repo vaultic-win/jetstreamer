@@ -358,6 +358,9 @@ pub(super) fn run(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Resul
             "DELETE FROM settings WHERE k='storage_choice' AND json_extract(v,'$.epoch')=?",
             [n],
         )?;
+        if let Some(hash) = get::<String>(c, &format!("delivery-review:{n}"))? {
+            crate::engine::delivery_retry::proof(c, n, &hash)?;
+        }
         storage::forget_landed(c, &db.config.node, n)?;
         settings::prune(c, n)?;
         expire_cuts(c)?;

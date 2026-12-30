@@ -770,6 +770,24 @@ enum Cmd {
         #[arg(value_parser=["pause","resume","drain","replan","recheck"])]
         action: String,
     },
+    /// Inspect a retained local archive after an entered pre-upload failure.
+    InspectDeliveryRetry {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+        #[arg(long)]
+        epoch: u64,
+        #[arg(long)]
+        ticket: String,
+    },
+    /// Commit a single reviewed pre-upload retry. Requires a paused, offline writer.
+    ApproveDeliveryRetry {
+        #[arg(long)]
+        review: PathBuf,
+        #[arg(long,value_parser=parse_review)]
+        sha256: String,
+    },
     /// Accept a separately qualified and reviewed code repair.
     Approve {
         #[arg(long)]
@@ -993,6 +1011,30 @@ fn main() -> Result<()> {
             println!("Personal login and object generation confirmed for epoch {epoch}.");
             Ok(())
         }
+        Cmd::InspectDeliveryRetry {
+            config,
+            sha256,
+            epoch,
+            ticket,
+        } => {
+            let db = State::open(&dir, None, false)?;
+            print(&engine::inspect_delivery_retry(
+                &db,
+                &generation_supervisor::r2::Bound {
+                    path: config,
+                    sha256,
+                },
+                epoch,
+                &ticket,
+            )?)
+        }
+        Cmd::ApproveDeliveryRetry { review, sha256 } => engine::approve_delivery_retry(
+            &dir,
+            &generation_supervisor::r2::Bound {
+                path: review,
+                sha256,
+            },
+        ),
         Cmd::RecordDrain {
             epoch,
             handoff,

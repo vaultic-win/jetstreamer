@@ -302,7 +302,17 @@ fn check_pending(c: &Connection, e: &Epoch, receipt: &str, scope: &str) -> Resul
     }
     // The reviewed sBPF and Vote corrections also protect each older
     // assignment, including after a restart with a pending dispatch.
+    if t.failed_phase == Phase::LocalChecks
+        && let Some(pin) = &g.operator_review
+    {
+        let old = engine::delivery_retry::proof(c, e.epoch, pin)?;
+        ensure!(
+            old.attempt == e.attempt && g.generation > old.generation,
+            "wrong reviewed delivery attempt"
+        );
+    }
     if t.epoch == 1000
+        && g.restart_stage
         && matches!(t.attempt, 3 | 4)
         && let Some(pin) = &g.operator_review
     {
@@ -658,6 +668,18 @@ fn checked_grant(
     epoch: u64,
     ticket: &str,
 ) -> Result<Option<Grant>> {
+    qualified(db, cfg, epoch, ticket, None)
+}
+
+// A human can attest a repaired external dependency only on the dedicated
+// paused path. Agent handbacks still need an enrolled correction.
+fn qualified(
+    db: &State,
+    cfg: &engine::Config,
+    epoch: u64,
+    ticket: &str,
+    external: Option<Uuid>,
+) -> Result<Option<Grant>> {
     let c = &db.conn;
     if get::<i64>(c, "generation")? != Some(db.generation) || !cfg.assigned.contains(&epoch) {
         return Ok(None);
@@ -695,7 +717,25 @@ fn checked_grant(
     {
         return Ok(None);
     }
-    let Some((proof, reason)) = correction(&case, &p, &cfg.uploader.sha256, &cfg.limits)? else {
+    let remedy = if let Some(id) = external {
+        ensure!(
+            db.paused()?
+                && case.order.id == id
+                && case.ticket.class == "unknown"
+                && case.ticket.failed_phase == Phase::LocalChecks
+                && case.exhausted()?.is_none()
+                && matches!(&case.order.action, Action::Deliver{publisher,verify:false,plan}
+                if publisher==&cfg.uploader && plan.staged_etag.is_none() && plan.replace_archive.is_none()),
+            "wrong pre-upload failure"
+        );
+        Some((
+            json!(["delivery", "reader-access", id]),
+            "Operator verified restored reader access before any upload",
+        ))
+    } else {
+        correction(&case, &p, &cfg.uploader.sha256, &cfg.limits)?
+    };
+    let Some((proof, reason)) = remedy else {
         return Ok(None);
     };
     let release = sha(serde_json::to_vec(cfg)?);
@@ -853,7 +893,54 @@ pub(crate) fn operator_restart(
     review: &str,
 ) -> Result<Outcome> {
     let g = checked_grant(db, cfg, epoch, ticket)?.context("missing qualified correction")?;
+    ensure!(g.restart_stage, "restore requires replay restart");
     commit_review(db, cfg, epoch, ticket, review, g)
+}
+
+pub(crate) fn operator_delivery(
+    db: &State,
+    cfg: &engine::Config,
+    epoch: u64,
+    ticket: &str,
+    operation: Uuid,
+    review: &str,
+) -> Result<Outcome> {
+    let grant =
+        qualified(db, cfg, epoch, ticket, Some(operation))?.context("ineligible delivery retry")?;
+    let doc = evidence(&db.conn, epoch, "restore_review", review)?;
+    ensure!(
+        doc["schema"] == "generation-supervisor-delivery-retry-v1"
+            && doc["subject"]["operation"] == json!(operation)
+            && doc["subject"]["epoch"] == epoch
+            && doc["ticket"] == ticket,
+        "foreign delivery review"
+    );
+    commit_review(db, cfg, epoch, ticket, review, grant)
+}
+
+pub(crate) fn spent_delivery(
+    c: &Connection,
+    n: u64,
+    ticket: &str,
+    review: &str,
+    failure: &str,
+    generation: i64,
+    id: Uuid,
+) -> Result<bool> {
+    let t = lookup(c, ticket)?;
+    let q = queue(c, ticket)?;
+    let g = q.handback.context("missing delivery handback")?;
+    let receipt = get::<String>(c, &g.marker(n))?.context("missing delivery grant")?;
+    let proof = evidence(c, n, "lane_retry", &receipt)?;
+    let out = g.outcome(&t);
+    Ok(t.failed_phase==Phase::LocalChecks && t.epoch==n && t.evidence==failure &&
+        g.matches_phase(&t) && g.generation==generation && g.operator_review.as_deref()==Some(review)
+        && g.fingerprint==sha(serde_json::to_vec(&(n,json!(["delivery","reader-access",id])))?)
+        && q.ready.as_ref()==Some(&out)
+        && proof==json!({"ticket":ticket,"attempt":t.attempt,"epoch":n,"failure":failure,"grant":g,"generation":generation})
+        && c.query_row::<bool,_,_>("SELECT EXISTS(SELECT 1 FROM events WHERE epoch=?1 AND kind='lane_retry_verified' AND data=?2)
+           AND EXISTS(SELECT 1 FROM tickets WHERE epoch=?1 AND id=?3 AND result=?4)",
+           params![n,serde_json::to_string(&receipt)?,ticket,serde_json::to_string(&out)?],|r|r.get(0))?)
 }
 
 fn operator_subject(t: &Ticket, doc: &Value) -> bool {
@@ -935,22 +1022,33 @@ fn commit_review(
     let mut q = queue(c, ticket)?;
     let t = lookup(c, ticket)?;
     let doc = evidence(c, epoch, "restore_review", review)?;
+    let delivery = doc["schema"] == "generation-supervisor-delivery-retry-v1";
+    if delivery {
+        ensure!(
+            t.failed_phase == Phase::LocalChecks
+                && !g.restart_stage
+                && doc["subject"]["attempt"] == t.attempt
+                && doc["subject"]["failure"] == t.evidence
+                && doc["reader_access_restored"] == true,
+            "unmatched delivery handback"
+        );
+    } else {
+        ensure!(
+            t.failed_phase == Phase::Warmup && g.restart_stage && operator_subject(&t, &doc),
+            "not a reviewed restore failure"
+        );
+    }
     ensure!(
         t.epoch == epoch
-            && t.failed_phase == Phase::Warmup
             && q.running.is_none()
             && q.ready.is_none()
             && q.handback.is_none()
-            && doc["ticket"] == ticket
-            && operator_subject(&t, &doc),
-        "not an unclaimed reviewed restore failure"
+            && doc["ticket"] == ticket,
+        "not an unclaimed reviewed failure"
     );
     ensure!(
-        g.generation == db.generation
-            && g.operator_review.is_none()
-            && g.restart_stage
-            && g.matches_phase(&t),
-        "requires replay restart"
+        g.generation == db.generation && g.operator_review.is_none() && g.matches_phase(&t),
+        "wrong retry phase"
     );
     g.operator_review = Some(review.into());
     let out = g.outcome(&t);
@@ -1040,6 +1138,29 @@ pub(super) mod tests {
                 plan.worker.sha256.clone(),
             )]),
         })
+    }
+
+    // Supply only the external correction and release. Exercise the real
+    // operator disposition, queue, one-use markers and receipt transaction.
+    pub(crate) fn approve_delivery_for_test(
+        db: &State,
+        cfg: &engine::Config,
+        order: &crate::executor::Order,
+        ticket: &str,
+        review: &str,
+        revision: &str,
+    ) -> Result<Outcome> {
+        let n = order.plan.epoch;
+        let t = lookup(&db.conn, ticket)?;
+        let grant = Grant::new(
+            db.generation,
+            &t,
+            &sha(serde_json::to_vec(cfg)?),
+            dispatch_scope(cfg, &cfg.plan(n)?, revision, None)?,
+            &json!(["delivery", "reader-access", order.id]),
+            "Operator verified restored reader access before any upload",
+        )?;
+        commit_review(db, cfg, n, ticket, review, grant)
     }
 
     // Stage and consume a synthetic correction in the same transaction as

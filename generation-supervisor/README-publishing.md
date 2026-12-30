@@ -275,3 +275,46 @@ Tests exercise local evidence and a disposable conditional store. They do
 not establish provider behavior, credential isolation, live throughput or
 safe cross-host handoff. The [design and acceptance matrix](../docs/generation-supervisor-r2.md)
 describe the additional deployment qualification.
+
+### Retry a failed reader checkout on the original archive
+
+A coordinator with automated repairs disabled can recover once from lost
+reader access before upload. Keep the same campaign, boot, release, reader,
+uploader, replay attempt, three storage assignments and original archive.
+The failed sync must have a verified physical drain, a local-check exit of 1,
+only its original start records, no upload intent and its own retained STATUS.
+A fresh authenticated check must find both destination objects absent and
+that exact STATUS version. Investigate the failure and prove the original
+reader can reach and verify the intended source before approving anything.
+A diagnosis alone cannot authorize publication.
+
+Pause through the existing controller and wait for all owners to drain and
+the inventory and status observations to agree. Stop the writer cleanly.
+Use the original operator, private evidence paths and the same campaign
+environment. Keep secrets out of the review and the terminal.
+
+```sh
+generation-supervisor --state "$STATE" inspect-delivery-retry \
+  --epoch "$EPOCH" --ticket "$TICKET" --config "$CONFIG" --sha256 "$CONFIG_SHA"
+generation-supervisor --state "$STATE" approve-delivery-retry \
+  --review "$REVIEW" --sha256 "$REVIEW_SHA"
+```
+
+Retain the inspection's schema, ticket and entire subject in the review.
+Set `reader_access_restored` to true only after checking the evidence. Include
+`remedy` with its absolute `path` and `sha256`, plus integer Unix seconds
+`issued` and `valid_until` spanning at most 1,800 seconds. Hash the final file
+independently. Keep the remedy available through dispatch. A writer open
+can advance generation even on refusal. Reconcile the ticket, journal,
+controller and inventory before deciding whether another inspection applies.
+
+After approval, restart the same service paused. Check its generation,
+ownership, binding and pending grant before resuming. The next sync gets a
+new operation and reruns local checks, conditional upload, authenticated
+readback and plugin playback. Only the ordinary canonical marker and landing
+count as delivery. Preserve both operations for cleanup after landing.
+
+For a single assigned Agave epoch with room for delivery, defer closing the
+writing replay cache while delivery or its repair is pending. This keeps a
+long cache scan from occupying the maintenance loop during publication.
+Disk pressure, removal recovery and landed cleanup keep their existing checks.

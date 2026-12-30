@@ -366,6 +366,7 @@ fn retire_bound(
     };
     permit.fence()?;
     if !removed {
+        operations::preflight_delivery(db, &permit)?;
         if e.profile == stream::PROFILE || get::<Value>(c, &format!("live_archive:{n}"))?.is_some()
         {
             super::live_retire::retire(&permit)?;

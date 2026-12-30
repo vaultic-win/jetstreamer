@@ -31,6 +31,7 @@ pub(super) fn prune(c: &Connection, n: u64) -> Result<()> {
         format!("diagnostic_adopted:{n}"),
         format!("gate:diagnostic_archive:{n}"),
         format!("delivery:{n}"),
+        format!("delivery-review:{n}"),
         format!("metadata:{n}"),
         format!("prior_delivery:{n}"),
         format!("status_generation_base_{n}"),
