@@ -171,6 +171,50 @@ fn deferred_audits_bound_extra_turns_and_keep_request_backoff() -> Result<()> {
 }
 
 #[test]
+fn pending_guardian_withdraws_resident_credit_but_preserves_the_drain_identity() -> Result<()> {
+    let (_tmp, db, mut e, p) = campaign()?;
+    e.transition(Phase::Preflight, "test")?;
+    e.transition(Phase::Acquire, "test")?;
+    let (_, r) = intent(&db, &mut e, &p, Action::Replay)?;
+    e.transition(Phase::Generate, "test")?;
+    let owner = r.owner;
+    e.owner = Some(owner.clone());
+    let at = now();
+    e.sample.at = at;
+    e.sample.tx = Some(230);
+    let usage = crate::memory::Usage {
+        current: 90,
+        anon: 50,
+        file: 35,
+        working: 55,
+        peak_working: 70,
+    };
+    e.sample.record_memory(Some(usage), None);
+    let model = crate::memory::Model::default().with_history(&BTreeMap::from([(e.epoch, 60)]));
+    let price = |e: &Epoch| model.running(e, 100, &owner.host, &owner.boot, at);
+    assert_eq!(price(&e), (70, 50));
+    pending_scope(&db, &mut e)?;
+    let mut saved = db.epoch(e.epoch)?;
+    assert_eq!(price(&saved), (100, 0));
+    assert_eq!(saved.owner.as_ref(), Some(&owner));
+    assert_eq!(saved.operation, e.operation);
+    assert_eq!(saved.sample.tx, Some(230));
+    assert_eq!(saved.sample.prior_peak_working, Some(70));
+    pending_scope(&db, &mut saved)?;
+    assert_eq!(saved.version, e.version);
+    let mut next = Sample::default();
+    next.record_memory(
+        Some(crate::memory::Usage {
+            peak_working: 55,
+            ..usage
+        }),
+        Some(&saved.sample),
+    );
+    assert_eq!(next.memory, Some(usage));
+    Ok(())
+}
+
+#[test]
 fn slow_report_returns_to_worker_poll_without_repeating_completed_work() -> Result<()> {
     let (_tmp, db, mut e, p) = campaign()?;
     let (_, r) = intent(&db, &mut e, &p, Action::Probe(login()))?;

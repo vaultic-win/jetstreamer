@@ -2602,6 +2602,21 @@ pub(crate) const LOST_JOB: &str =
     "Interrupted job without a trusted terminal receipt. Inspect the attempt before retry.";
 const REVALIDATE_SEAL: &str = "Revalidate original sealed output";
 
+fn pending_scope(db: &State, e: &mut Epoch) -> Result<()> {
+    // A lost guardian can still be needed for the eventual drain proof.
+    // Preserve its original identity and progress until the order closes.
+    let memory = e.sample.invalidate_memory();
+    if LocalPlayback::invalidate(&mut e.sample)
+        | e.sample.delivery_pace.take().is_some()
+        | e.sample.final_check.take().is_some()
+    {
+        db.save(e, "delivery_reader_unavailable")?;
+    } else if memory {
+        db.save(e, "scope_memory_unavailable")?;
+    }
+    Ok(())
+}
+
 fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
     let mut dirty = false;
     let order = effect(db, id)?;
@@ -2626,14 +2641,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 db.save(e, "diagnostic_drain_pending")?;
             }
         }
-        Check::Starting | Check::DrainPending => {
-            if LocalPlayback::invalidate(&mut e.sample)
-                | e.sample.delivery_pace.take().is_some()
-                | e.sample.final_check.take().is_some()
-            {
-                db.save(e, "delivery_reader_unavailable")?;
-            }
-        }
+        Check::Starting | Check::DrainPending => pending_scope(db, e)?,
         Check::Running(o, p) => {
             let o = *o;
             if db.config.track_tip
@@ -2658,7 +2666,8 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                 || (!diagnostic && p.as_ref().is_some_and(|x| x.phase != e.phase));
             if changed
                 || (p.is_none()
-                    && (e.sample.delivery_pace.is_some()
+                    && (e.sample.memory.is_some()
+                        || e.sample.delivery_pace.is_some()
                         || e.sample.final_check.is_some()
                         || matches!(e.sample.local_playback, Some(LocalPlayback::Reading(_)))))
                 || p.as_ref().is_some_and(|x| {
@@ -2672,9 +2681,17 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
             {
                 // Read from the authenticated per-order cgroup. This works
                 // across controller upgrades without modifying worker receipts.
-                let memory = p
-                    .as_ref()
-                    .and_then(|_| crate::memory::Usage::read(&executor::groupdir(&o.cgroup).ok()?));
+                let memory = p.as_ref().and_then(|progress| {
+                    // A final progress file may arrive after the producer
+                    // exits. The remaining guardian cannot price a replay.
+                    let producer = matches!(
+                        order.action,
+                        Action::Replay | Action::DiagnosticReplay { .. }
+                    ) && progress.sample.local_scan.is_none();
+                    crate::memory::Usage::read(&executor::groupdir(&o.cgroup).ok()?, || {
+                        !producer || progress.live_child(&o).unwrap_or(false)
+                    })
+                });
                 // Sample outside the write transaction. Only this controller
                 // observes readers, so old guardians need no new permissions.
                 let (playback, reader) = p
@@ -2794,11 +2811,14 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                         if let Some(old) = &prior_readback {
                             e.track_readback(old, now());
                         }
-                    } else if !diagnostic {
-                        LocalPlayback::invalidate(&mut e.sample);
-                        e.sample.delivery_pace = None;
-                        e.sample.final_check = None;
-                        e.reason = format!("{} · guardian matched", e.phase.name());
+                    } else {
+                        e.sample.invalidate_memory();
+                        if !diagnostic {
+                            LocalPlayback::invalidate(&mut e.sample);
+                            e.sample.delivery_pace = None;
+                            e.sample.final_check = None;
+                            e.reason = format!("{} · guardian matched", e.phase.name());
+                        }
                     }
                     record(c, e, "progress")
                 })?;

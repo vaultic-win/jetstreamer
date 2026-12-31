@@ -45,18 +45,31 @@ impl Usage {
         })
     }
 
-    pub(crate) fn read(group: &Path) -> Option<Self> {
+    pub(crate) fn read(group: &Path, mut still_valid: impl FnMut() -> bool) -> Option<Self> {
+        if !still_valid() {
+            return None;
+        }
         let stat = fs::read_to_string(group.join("memory.stat")).ok()?;
         let current = fs::read_to_string(group.join("memory.current"))
             .ok()?
             .trim()
             .parse()
             .ok()?;
-        Self::parse(current, &stat)
+        Self::parse(current, &stat).filter(|_| still_valid())
     }
 }
 
 impl Sample {
+    /// A guardian can disappear while the last reading is still fresh.
+    /// Keep its peak for the same stage, but withdraw all resident credit.
+    pub(crate) fn invalidate_memory(&mut self) -> bool {
+        let Some(last) = self.memory.take() else {
+            return false;
+        };
+        self.prior_peak_working = Some(last.peak_working);
+        true
+    }
+
     /// The caller supplies a predecessor only for the same scope and stage.
     /// Never use an old reading for current usage, including after restart.
     pub(crate) fn record_memory(&mut self, reading: Option<Usage>, previous: Option<&Self>) {
@@ -316,6 +329,24 @@ mod tests {
         assert_eq!(next.prior_peak_working, None);
         next.record_memory(Some(usage(65)), None);
         assert_eq!(next.memory.unwrap().peak_working, 65);
+    }
+
+    #[test]
+    fn producer_must_cover_both_ends_of_a_memory_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(
+            dir.join("memory.stat"),
+            "anon 50\nfile 90\nshmem 0\nfile_dirty 0\nfile_writeback 0\nunevictable 0\n",
+        )
+        .unwrap();
+        fs::write(dir.join("memory.current"), "150\n").unwrap();
+        assert_eq!(Usage::read(dir, || true).unwrap().working, 60);
+        for checks in [vec![false], vec![true, false]] {
+            let mut checks = checks.into_iter();
+            assert_eq!(Usage::read(dir, || checks.next().unwrap()), None);
+            assert_eq!(checks.next(), None);
+        }
     }
 
     #[test]
