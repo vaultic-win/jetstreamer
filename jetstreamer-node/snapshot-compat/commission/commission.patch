@@ -1,0 +1,553 @@
+--- a/agave-feature-set/src/lib.rs
++++ b/agave-feature-set/src/lib.rs
+@@ -175,6 +175,8 @@
+                 .is_active(&bls_pubkey_management_in_vote_account::id()),
+             create_account_allow_prefund: self.is_active(&create_account_allow_prefund::id()),
+             delay_commission_updates: self.is_active(&delay_commission_updates::id()),
++            commission_rate_in_basis_points: self
++                .is_active(&commission_rate_in_basis_points::id()),
+             vote_state_v4: self.is_active(&vote_state_v4::id()),
+             poseidon_enforce_padding: self.is_active(&poseidon_enforce_padding::id()),
+             fix_alt_bn128_pairing_length_check: self
+@@ -1185,6 +1187,10 @@
+     solana_pubkey::declare_id!("76dHtohc2s5dR3ahJyBxs7eJJVipFkaPdih9CLgTTb4B");
+ }
+
++pub mod commission_rate_in_basis_points {
++    solana_pubkey::declare_id!("Eg7tXEwMZzS98xaZ1YHUbdRHsaYZiCsSaR6sKgxreoaj");
++}
++
+ pub mod vote_state_v4 {
+     solana_pubkey::declare_id!("Gx4XFcrVMt4HUvPzTpTSVkdDVgcDSjKhDN1RqRS6KDuZ");
+
+@@ -2169,6 +2175,10 @@
+         ),
+         (limit_instruction_accounts::id(), "SIMD-0406: Limit instruction accounts"),
+         (delay_commission_updates::id(), "SIMD-0249: Delay Commission Updates"),
++        (
++            commission_rate_in_basis_points::id(),
++            "SIMD-0291: Commission Rate in Basis Points",
++        ),
+         (vote_state_v4::id(), "SIMD-0185: Vote State v4"),
+         (
+             switch_to_chacha8_turbine::id(),
+--- a/solana-runtime/src/bank/partitioned_epoch_rewards/calculation.rs
++++ b/solana-runtime/src/bank/partitioned_epoch_rewards/calculation.rs
+@@ -12,7 +12,7 @@
+         },
+         inflation_rewards::{
+             points::{calculate_points, PointValue},
+-            redeem_rewards_with_commission,
++            redeem_rewards_with_commission, CommissionRate,
+         },
+         stake_account::StakeAccount,
+         stake_utils,
+@@ -47,6 +47,7 @@
+     distribution: &'a VoteAccounts,
+     snapshot: Option<&'a VoteAccounts>,
+     rewarded: Option<&'a VoteAccounts>,
++    commission_rate_in_basis_points: bool,
+ }
+
+ #[derive(Default)]
+@@ -466,7 +467,7 @@
+
+         // A newly created vote account may be absent from either historical
+         // snapshot. Fall back per key, including when the entire cache is absent.
+-        let commission = cached_vote_accounts
++        let commission_state = cached_vote_accounts
+             .snapshot
+             .and_then(|accounts| accounts.get(&vote_pubkey))
+             .or_else(|| {
+@@ -475,20 +476,27 @@
+                     .and_then(|accounts| accounts.get(&vote_pubkey))
+             })
+             .unwrap_or(vote_account)
+-            .vote_state_view()
+-            .commission();
++            .vote_state_view();
++        let rate = if cached_vote_accounts.commission_rate_in_basis_points {
++            CommissionRate::BasisPoints(commission_state.inflation_rewards_commission())
++        } else {
++            CommissionRate::Percent(commission_state.commission())
++        };
+
+         match redeem_rewards_with_commission(
+             rewarded_epoch,
+             stake_state,
+             vote_state,
+-            commission,
++            rate,
+             point_value,
+             stake_history,
+             reward_calc_tracer,
+             new_rate_activation_epoch,
+         ) {
+             Ok((stake_reward, vote_rewards, stake)) => {
++                // The 3.1 reward records only expose whole percentages. Convert
++                // after paying both sides at the original precision.
++                let commission = rate.percent();
+                 let stake_reward = PartitionedStakeReward {
+                     stake_pubkey,
+                     stake,
+@@ -548,6 +556,11 @@
+             distribution: cached_vote_accounts,
+             snapshot: historical_votes(rewarded_epoch),
+             rewarded: historical_votes(self.epoch()),
++            // SIMD-0291 is evaluated on the distribution Bank, even for the
++            // first payment after activation and on snapshot recalculation.
++            commission_rate_in_basis_points: self
++                .feature_set
++                .is_active(&feature_set::commission_rate_in_basis_points::id()),
+         };
+
+         let mut measure_redeem_rewards = Measure::start("redeem-rewards");
+--- a/solana-runtime/src/inflation_rewards/mod.rs
++++ b/solana-runtime/src/inflation_rewards/mod.rs
+@@ -17,6 +17,28 @@
+
+ pub mod points;
+
++#[derive(Clone, Copy)]
++pub(crate) enum CommissionRate {
++    Percent(u8),
++    BasisPoints(u16),
++}
++
++impl CommissionRate {
++    fn basis_points(self) -> u16 {
++        match self {
++            Self::Percent(rate) => u16::from(rate) * 100,
++            Self::BasisPoints(rate) => rate,
++        }
++    }
++
++    pub(crate) fn percent(self) -> u8 {
++        match self {
++            Self::Percent(rate) => rate,
++            Self::BasisPoints(rate) => u8::try_from(rate / 100).unwrap_or(u8::MAX),
++        }
++    }
++}
++
+ #[derive(Debug, PartialEq, Eq)]
+ struct CalculatedStakeRewards {
+     staker_rewards: u64,
+@@ -42,7 +64,7 @@
+         rewarded_epoch,
+         stake_state,
+         vote_state,
+-        vote_state.commission(),
++        CommissionRate::Percent(vote_state.commission()),
+         point_value,
+         stake_history,
+         inflation_point_calc_tracer,
+@@ -56,7 +78,7 @@
+     rewarded_epoch: Epoch,
+     stake_state: &StakeStateV2,
+     vote_state: &VoteStateView,
+-    commission: u8,
++    commission: CommissionRate,
+     point_value: &PointValue,
+     stake_history: &StakeHistory,
+     inflation_point_calc_tracer: Option<impl Fn(&InflationPointCalculationEvent)>,
+@@ -74,7 +96,12 @@
+             inflation_point_calc_tracer(&InflationPointCalculationEvent::RentExemptReserve(
+                 meta.rent_exempt_reserve,
+             ));
+-            inflation_point_calc_tracer(&InflationPointCalculationEvent::Commission(commission));
++            inflation_point_calc_tracer(&match commission {
++                CommissionRate::Percent(rate) => InflationPointCalculationEvent::Commission(rate),
++                CommissionRate::BasisPoints(rate) => {
++                    InflationPointCalculationEvent::CommissionBps(rate)
++                }
++            });
+         }
+
+         let mut stake = *stake;
+@@ -82,7 +109,7 @@
+             rewarded_epoch,
+             &mut stake,
+             point_value,
+-            commission,
++            commission.basis_points(),
+             vote_state,
+             stake_history,
+             inflation_point_calc_tracer,
+@@ -101,7 +128,7 @@
+     rewarded_epoch: Epoch,
+     stake: &mut Stake,
+     point_value: &PointValue,
+-    commission: u8,
++    commission_bps: u16,
+     vote_state: &VoteStateView,
+     stake_history: &StakeHistory,
+     inflation_point_calc_tracer: Option<impl Fn(&InflationPointCalculationEvent)>,
+@@ -117,7 +144,7 @@
+         rewarded_epoch,
+         stake,
+         point_value,
+-        commission,
++        commission_bps,
+         vote_state,
+         stake_history,
+         inflation_point_calc_tracer.as_ref(),
+@@ -150,7 +177,7 @@
+     rewarded_epoch: Epoch,
+     stake: &Stake,
+     point_value: &PointValue,
+-    commission: u8,
++    commission_bps: u16,
+     vote_state: &VoteStateView,
+     stake_history: &StakeHistory,
+     inflation_point_calc_tracer: Option<impl Fn(&InflationPointCalculationEvent)>,
+@@ -221,7 +248,7 @@
+         }
+         return None;
+     }
+-    let (voter_rewards, staker_rewards, is_split) = commission_split(commission, rewards);
++    let (voter_rewards, staker_rewards, is_split) = commission_split(commission_bps, rewards);
+     if let Some(inflation_point_calc_tracer) = inflation_point_calc_tracer.as_ref() {
+         inflation_point_calc_tracer(&InflationPointCalculationEvent::SplitRewards(
+             rewards,
+@@ -248,37 +275,19 @@
+     })
+ }
+
+-/// returns commission split as (voter_portion, staker_portion, was_split) tuple
+-///
+-///  if commission calculation is 100% one way or other,
+-///   indicate with false for was_split
+-///
+-/// DEVELOPER NOTE:  This function used to be a method on VoteState, but was moved here
+-fn commission_split(commission: u8, on: u64) -> (u64, u64, bool) {
+-    match commission.min(100) {
++/// Return the voter and staker lamports and whether both should be paid.
++/// Vote accounts accept the entire u16 range. Cap only the payout rate.
++#[cfg_attr(feature = "dev-context-only-utils", qualifier_attr::qualifiers(pub))]
++fn commission_split(commission_bps: u16, on: u64) -> (u64, u64, bool) {
++    const MAX_BPS: u16 = 10_000;
++    match commission_bps.min(MAX_BPS) {
+         0 => (0, on, false),
+-        100 => (on, 0, false),
++        MAX_BPS => (on, 0, false),
+         split => {
+-            let on = u128::from(on);
+-            // Calculate mine and theirs independently and symmetrically instead of
+-            // using the remainder of the other to treat them strictly equally.
+-            // This is also to cancel the rewarding if either of the parties
+-            // should receive only fractional lamports, resulting in not being rewarded at all.
+-            // Thus, note that we intentionally discard any residual fractional lamports.
+-            let mine = on
+-                .checked_mul(u128::from(split))
+-                .expect("multiplication of a u64 and u8 should not overflow")
+-                / 100u128;
+-            let theirs = on
+-                .checked_mul(u128::from(
+-                    100u8
+-                        .checked_sub(split)
+-                        .expect("commission cannot be greater than 100"),
+-                ))
+-                .expect("multiplication of a u64 and u8 should not overflow")
+-                / 100u128;
+-
+-            (mine as u64, theirs as u64, true)
++            // Floor each side separately. A u64 times a u16 fits in u128
++            // and neither share can exceed the original reward.
++            let share = |bps: u16| (u128::from(on) * u128::from(bps) / u128::from(MAX_BPS)) as u64;
++            (share(split), share(MAX_BPS - split), true)
+         }
+     }
+ }
+@@ -325,7 +334,7 @@
+                     rewards: 1_000_000_000,
+                     points: 1
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -347,7 +356,7 @@
+                     rewards: 1,
+                     points: 1
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -379,7 +388,7 @@
+                     rewards: 1_000_000_000,
+                     points: 1
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -405,7 +414,7 @@
+                     rewards: 2,
+                     points: 2 // all his
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -428,7 +437,7 @@
+                     rewards: 1,
+                     points: 1
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -454,7 +463,7 @@
+                     rewards: 2,
+                     points: 2
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -478,7 +487,7 @@
+                     rewards: 2,
+                     points: 2
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -504,7 +513,7 @@
+                     rewards: 4,
+                     points: 4
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -524,7 +533,7 @@
+                     rewards: 4,
+                     points: 4
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -541,7 +550,7 @@
+                     rewards: 4,
+                     points: 4
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -565,7 +574,7 @@
+                     rewards: 0,
+                     points: 4
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -589,7 +598,7 @@
+                     rewards: 0,
+                     points: 4
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -664,7 +673,7 @@
+                     rewards: 1,
+                     points: 1
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state.clone()),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -689,7 +698,7 @@
+                     rewards: 1,
+                     points: 1
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -711,7 +720,7 @@
+             0,
+             &stake,
+             &PointValue { rewards, points: 1 },
+-            vote_state.commission(),
++            vote_state.inflation_rewards_commission_bps,
+             &VoteStateView::from(vote_state.clone()),
+             &StakeHistory::default(),
+             null_tracer(),
+@@ -742,7 +751,7 @@
+                     rewards: 1_000_000_000,
+                     points: 1
+                 },
+-                vote_state.commission(),
++                vote_state.inflation_rewards_commission_bps,
+                 &VoteStateView::from(vote_state),
+                 &StakeHistory::default(),
+                 null_tracer(),
+@@ -756,16 +765,16 @@
+         let mut commission = 0;
+         assert_eq!(commission_split(commission, 1), (0, 1, false));
+
+-        commission = u8::MAX;
++        commission = u16::MAX;
+         assert_eq!(commission_split(commission, 1), (1, 0, false));
+
+-        commission = 99;
++        commission = 9_900;
+         assert_eq!(commission_split(commission, 10), (9, 0, true));
+
+-        commission = 1;
++        commission = 100;
+         assert_eq!(commission_split(commission, 10), (0, 9, true));
+
+-        commission = 50;
++        commission = 5_000;
+         let (voter_portion, staker_portion, was_split) = commission_split(commission, 10);
+
+         assert_eq!((voter_portion, staker_portion, was_split), (5, 5, true));
+--- a/solana-runtime/src/inflation_rewards/points.rs
++++ b/solana-runtime/src/inflation_rewards/points.rs
+@@ -37,6 +37,7 @@
+     RentExemptReserve(u64),
+     Delegation(Delegation, Pubkey),
+     Commission(u8),
++    CommissionBps(u16),
+     CreditsObserved(u64, Option<u64>),
+     Skipped(SkippedReason),
+ }
+--- a/solana-svm-feature-set/src/lib.rs
++++ b/solana-svm-feature-set/src/lib.rs
+@@ -52,6 +52,7 @@
+     pub bls_pubkey_management_in_vote_account: bool,
+     pub create_account_allow_prefund: bool,
+     pub delay_commission_updates: bool,
++    pub commission_rate_in_basis_points: bool,
+     pub vote_state_v4: bool,
+     pub poseidon_enforce_padding: bool,
+     pub fix_alt_bn128_pairing_length_check: bool,
+@@ -103,6 +104,7 @@
+             bls_pubkey_management_in_vote_account: true,
+             create_account_allow_prefund: true,
+             delay_commission_updates: true,
++            commission_rate_in_basis_points: true,
+             vote_state_v4: true,
+             poseidon_enforce_padding: true,
+             fix_alt_bn128_pairing_length_check: true,
+--- a/solana-vote-program/src/vote_processor.rs
++++ b/solana-vote-program/src/vote_processor.rs
+@@ -85,6 +85,16 @@
+ /// Additional cost of checking the SIMD-0387 proof of possession.
+ pub const BLS_PROOF_OF_POSSESSION_VERIFICATION_COMPUTE_UNITS: u64 = 34_500;
+
++// Vote interface 5 assigns tags 16 and 17 to separately gated instructions.
++// Keep the pinned interface 4 codec for tags 0 through 15.
++const UPDATE_COMMISSION_BPS: u32 = 18;
++
++#[derive(serde::Deserialize)]
++enum CommissionKind {
++    InflationRewards,
++    BlockRevenue,
++}
++
+ declare_process_instruction!(Entrypoint, DEFAULT_COMPUTE_UNITS, |invoke_context| {
+     let transaction_context = &invoke_context.transaction_context;
+     let instruction_context = transaction_context.get_current_instruction_context()?;
+@@ -105,6 +115,26 @@
+     };
+
+     let signers = instruction_context.get_signers()?;
++    if data.starts_with(&UPDATE_COMMISSION_BPS.to_le_bytes()) {
++        // The fixed-int bincode format encodes both enum tags as u32.
++        // Use the same bounded decoder and trailing-byte rules as below.
++        let (_, commission_bps, kind): (u32, u16, CommissionKind) =
++            limited_deserialize(data, solana_packet::PACKET_DATA_SIZE as u64)?;
++        let features = invoke_context.get_feature_set();
++        if !features.vote_state_v4
++            || !features.delay_commission_updates
++            || !features.commission_rate_in_basis_points
++            // SIMD-0123 is inactive throughout this historical interval.
++            || matches!(kind, CommissionKind::BlockRevenue)
++        {
++            return Err(InstructionError::InvalidInstructionData);
++        }
++        return vote_state::update_inflation_rewards_commission_bps(
++            &mut me,
++            commission_bps,
++            &signers,
++        );
++    }
+     match limited_deserialize(data, solana_packet::PACKET_DATA_SIZE as u64)? {
+         VoteInstruction::InitializeAccount(vote_init) => {
+             let rent =
+--- a/solana-vote-program/src/vote_state/handler.rs
++++ b/solana-vote-program/src/vote_state/handler.rs
+@@ -494,7 +494,8 @@
+     }
+
+     fn commission(&self) -> u8 {
+-        (self.inflation_rewards_commission_bps / 100) as u8
++        // SIMD-0291 allows values beyond the legacy percentage range.
++        (self.inflation_rewards_commission_bps / 100).min(u16::from(u8::MAX)) as u8
+     }
+
+     #[allow(clippy::arithmetic_side_effects)]
+@@ -852,6 +853,17 @@
+ }
+
+ impl VoteStateHandler {
++    pub(super) fn set_inflation_rewards_commission_bps(
++        &mut self,
++        commission_bps: u16,
++    ) -> Result<(), InstructionError> {
++        let TargetVoteState::V4(v4) = &mut self.target_state else {
++            return Err(InstructionError::InvalidInstructionData);
++        };
++        v4.inflation_rewards_commission_bps = commission_bps;
++        Ok(())
++    }
++
+     pub(super) fn has_bls_pubkey(&self) -> bool {
+         match &self.target_state {
+             TargetVoteState::V3(_) => false,
+--- a/solana-vote-program/src/vote_state/mod.rs
++++ b/solana-vote-program/src/vote_state/mod.rs
+@@ -896,6 +896,20 @@
+     vote_state.set_vote_account_state(vote_account)
+ }
+
++/// SIMD-0291 permits any u16 at any slot. Reward calculation applies the cap
++/// and the SIMD-0249 delay independently of this account update.
++pub(super) fn update_inflation_rewards_commission_bps<S: std::hash::BuildHasher>(
++    vote_account: &mut BorrowedInstructionAccount,
++    commission_bps: u16,
++    signers: &HashSet<Pubkey, S>,
++) -> Result<(), InstructionError> {
++    let mut vote_state =
++        get_vote_state_handler_checked(vote_account, PreserveBehaviorInHandlerHelper::V4)?;
++    verify_authorized_signer(vote_state.authorized_withdrawer(), signers)?;
++    vote_state.set_inflation_rewards_commission_bps(commission_bps)?;
++    vote_state.set_vote_account_state(vote_account)
++}
++
+ /// Given the current slot and epoch schedule, determine if a commission change
+ /// is allowed
+ pub fn is_commission_update_allowed(slot: Slot, epoch_schedule: &EpochSchedule) -> bool {

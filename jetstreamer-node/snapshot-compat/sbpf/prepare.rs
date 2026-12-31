@@ -201,14 +201,15 @@ fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [out, cache, vm, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002]]]".into(),
+            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003]]]".into(),
         );
     };
-    // The E1002 loader changes only the already pinned proof overlay.
+    // Both successors require the E1002 loader on the pinned proof overlay.
     let e1002 = rest.last().is_some_and(|flag| flag == "--e1002");
-    let rest = if e1002 {
+    let e1003 = rest.last().is_some_and(|flag| flag == "--e1003");
+    let rest = if e1002 || e1003 {
         if rest.len() != 5 {
-            return Err("--e1002 requires both --vote and --proof".into());
+            return Err("select one successor after both --vote and --proof".into());
         }
         &rest[..4]
     } else {
@@ -291,7 +292,7 @@ fn main() -> Result<()> {
     if let Some(sdk) = proof {
         proof::extend(dir, Path::new(cache), sdk, &mut config)?;
     }
-    if e1002 {
+    if e1002 || e1003 {
         run(
             Command::new("/usr/bin/git").current_dir(dir).args([
                 "apply",
@@ -300,13 +301,23 @@ fn main() -> Result<()> {
             ]),
             include_bytes!("../extend/loader.patch"),
         )?;
-        config.insert_str(
-            config
-                .find("[env]\n")
-                .ok_or("missing overlay environment")?
-                + "[env]\n".len(),
-            "JETSTREAMER_ROOTED_E1002 = \"1\"\n",
-        );
+        let selector = if e1003 {
+            run(
+                Command::new("/usr/bin/git").current_dir(dir).args([
+                    "apply",
+                    "--whitespace=error",
+                    "-",
+                ]),
+                include_bytes!("../commission/commission.patch"),
+            )?;
+            "JETSTREAMER_ROOTED_E1003 = \"1\"\n"
+        } else {
+            "JETSTREAMER_ROOTED_E1002 = \"1\"\n"
+        };
+        let env = config
+            .find("[env]\n")
+            .ok_or("missing overlay environment")?;
+        config.insert_str(env + "[env]\n".len(), selector);
     }
     // Publish the configuration last. Never reuse an incomplete build directory.
     fs::write(dir.join("overlay.toml"), config)?;

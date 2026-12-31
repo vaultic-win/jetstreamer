@@ -131,6 +131,15 @@ producer revision, slot 432832020 and accounts hash
 snapshot separately. Only replay can establish the SIMD-0431 activation
 and verify the restored Bank.
 
+### E1003 inflation commission
+
+Use `"kind":"car-rooted-e1003"` with epoch 1003, the exact
+[E1003 producer](../../jetstreamer-node/snapshot-compat/commission/README.md)
+revision and profile suffix `-e1003`. The snapshot slot is 433284232 and
+the accounts hash is `N63s7D2MsJPEc3s8uPwDGBLEjRBZ1yor9yZs3jDhBYb`.
+Verify the versioned archive independently and require the replayed Bank
+to activate SIMD-0291 at 433296000.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

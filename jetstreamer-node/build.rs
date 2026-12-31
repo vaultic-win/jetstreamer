@@ -389,6 +389,19 @@ fn main() {
         println!("cargo:rustc-cfg=rooted_proof");
     }
     println!("cargo:rustc-check-cfg=cfg(rooted_successor)");
+    println!("cargo:rustc-check-cfg=cfg(rooted_e1003)");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_ROOTED_E1003");
+    if let Some(mode) = env::var_os("JETSTREAMER_ROOTED_E1003") {
+        assert_eq!(mode, "1", "unexpected E1003 compatibility build mode");
+        assert!(env::var_os("JETSTREAMER_ROOTED_PROOF").is_some());
+        assert!(
+            env::var_os("JETSTREAMER_ROOTED_E1001").is_none()
+                && env::var_os("JETSTREAMER_ROOTED_E1002").is_none(),
+            "select only one historical producer"
+        );
+        println!("cargo:rustc-cfg=rooted_e1003");
+        println!("cargo:rustc-cfg=rooted_successor");
+    }
     println!("cargo:rustc-check-cfg=cfg(rooted_e1002)");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_ROOTED_E1002");
     if let Some(mode) = env::var_os("JETSTREAMER_ROOTED_E1002") {

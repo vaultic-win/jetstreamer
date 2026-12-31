@@ -383,6 +383,11 @@ fn rooted_successor_has_its_own_epoch_bootstrap_and_profile() {
             432_832_020,
             "8zoT6PUrvg9siJ6jqmS4nXLL4Nd5pYb9K5qLuDiwVmui",
         ),
+        (
+            1003,
+            433_284_232,
+            "N63s7D2MsJPEc3s8uPwDGBLEjRBZ1yor9yZs3jDhBYb",
+        ),
     ] {
         check_successor(epoch, slot, hash);
     }
@@ -412,15 +417,6 @@ fn check_successor(epoch: u64, slot: u64, hash: &str) {
     assert_eq!(actual, sha(&encode_archive_provenance(&expected).unwrap()));
     for (path, value) in [
         ("/epoch", json!(1000)),
-        ("/epoch", json!(if epoch == 1001 { 1002 } else { 1001 })),
-        (
-            "/origin/kind",
-            json!(if epoch == 1001 {
-                "car-rooted-e1002"
-            } else {
-                "car-rooted-e1001"
-            }),
-        ),
         ("/origin/slot", json!(slot + 1)),
         ("/origin/snapshot_hash", json!(ROOTED_HASH)),
         ("/origin/kind", json!("car-rooted-sbpf-vote-proof")),
@@ -433,6 +429,15 @@ fn check_successor(epoch: u64, slot: u64, hash: &str) {
         let mut wrong = a.clone();
         *wrong.pointer_mut(path).unwrap() = value;
         assert!(compute(&wrong).is_err(), "{path}");
+    }
+    for other in [1001, 1002, 1003].into_iter().filter(|n| *n != epoch) {
+        let mut wrong = a.clone();
+        wrong["epoch"] = json!(other);
+        assert!(compute(&wrong).is_err());
+        wrong["origin"]["kind"] = json!(format!("car-rooted-e{other}"));
+        assert!(compute(&wrong).is_err());
+        wrong["epoch"] = json!(epoch);
+        assert!(compute(&wrong).is_err());
     }
     for kind in ["car-rooted-build", "car"] {
         a["origin"]["kind"] = json!(kind);
