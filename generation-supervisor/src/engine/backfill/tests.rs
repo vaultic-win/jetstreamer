@@ -440,6 +440,8 @@ fn review(db: &State, cfg: &Config) -> Result<Review> {
         approve_one_epoch: true,
         extension: Extension {
             producer_qualification: None,
+            previous_review: None,
+            retained_replay: None,
             campaign: db.config.id,
             boot: boot()?,
             generation: db.generation,
@@ -854,5 +856,168 @@ fn a_v2_receipt_survives_compaction_and_cannot_be_downgraded() -> Result<()> {
     successor::check_prior(&db)?;
     put(&db.conn, &k, &sha("changed"))?;
     assert!(successor::check_prior(&db).is_err());
+    Ok(())
+}
+
+#[test]
+fn v3_is_the_exact_next_assignment_and_two_original_scopes() -> Result<()> {
+    use crate::executor::{DeviceLimit, SystemLimits};
+    let (_, _, mut old, mut active) = configs()?;
+    let n = NEXT + 1;
+    let lane = SystemLimits {
+        cpu_quota_percent: 200,
+        snapshot_io_pause_bp: Some(500),
+        devices: vec![DeviceLimit {
+            path: "/dev/test".into(),
+            major: 259,
+            minor: 0,
+            read_bps: 112 << 20,
+            write_bps: 80 << 20,
+        }],
+    };
+    old.limits.system_scope = Some(lane.clone());
+    active.source_revision = "b".repeat(40);
+    let mut proposed = active.clone();
+    proposed.source_revision = "c".repeat(40);
+    proposed.exclusive.insert(n);
+    let mut next = old.clone();
+    next.ownership = pin("owner3");
+    next.assigned.insert(n);
+    for (map, name) in [
+        (&mut next.replay.nodes, "producer3"),
+        (&mut next.replay.readers, "reader3"),
+    ] {
+        map.insert(n, serde_json::from_value(json!(pin(name)))?);
+    }
+    next.replay.manifest_for.insert(n, "/third".into());
+    next.replay
+        .manifests
+        .insert("/third".into(), format!("sha256:{}", sha("third")));
+    let check = |cfg: &Config| policy(&old, &active, cfg, &proposed, true);
+    assert_eq!(check(&next)?, n);
+    next.limits.max_lanes = 2;
+    assert!(check(&next).is_err());
+    let mut budget = lane;
+    budget.cpu_quota_percent *= 2;
+    budget.devices[0].read_bps *= 2;
+    budget.devices[0].write_bps *= 2;
+    next.limits.system_scope_budget = Some(budget);
+    assert_eq!(check(&next)?, n);
+    assert!(policy(&old, &active, &next, &proposed, false).is_err());
+    for change in [
+        |l: &mut Limits| l.max_lanes = 3,
+        |l: &mut Limits| l.ram_floor -= 1,
+        |l: &mut Limits| l.ram_per_lane += 1,
+        |l: &mut Limits| l.system_scope.as_mut().unwrap().cpu_quota_percent += 1,
+        |l: &mut Limits| l.system_scope_budget.as_mut().unwrap().snapshot_io_pause_bp = None,
+        |l: &mut Limits| l.system_scope_budget.as_mut().unwrap().cpu_quota_percent += 1,
+        |l: &mut Limits| l.system_scope_budget.as_mut().unwrap().devices[0].minor += 1,
+        |l: &mut Limits| l.system_scope_budget.as_mut().unwrap().devices[0].write_bps -= 1,
+        |l: &mut Limits| l.system_scope_budget.as_mut().unwrap().devices[0].read_bps += 1,
+    ] {
+        let mut bad = next.clone();
+        change(&mut bad.limits);
+        assert!(check(&bad).is_err());
+    }
+    next.replay.nodes.get_mut(&NEXT).unwrap().sha256 = sha("replace earlier image");
+    assert!(check(&next).is_err());
+    Ok(())
+}
+
+#[test]
+fn v3_needs_the_original_v2_decision_and_completed_binding() -> Result<()> {
+    let (_temp, db) = stopped_state()?;
+    let mut prior = review(&db, &configs()?.2)?;
+    prior.schema = successor::SCHEMA.into();
+    prior.extension.producer_qualification = Some(pin("producer"));
+    let before = prior.extension.replacement.clone();
+    let grant = save(&db.dir, "v2", &prior)?;
+    let check = || parallel::prior_review(&db, &before, db.generation + 2);
+    assert!(check().is_err());
+    db.transaction(|_| record_approval(&db, &grant, &prior))?;
+    assert!(check().is_err());
+    event(&db.conn, None, "backfill_extension_bound", &before.sha256)?;
+    let (id, doc) = check()?;
+    assert_eq!(doc.extension, prior.extension);
+    assert!(parallel::prior_review(&db, &before, db.generation).is_err());
+    assert!(parallel::prior_review(&db, &pin("wrong"), db.generation + 2).is_err());
+    prior.extension.epoch = NEXT + 1;
+    prior.extension.previous_review = Some(id);
+    assert!(!prior.schema_matches());
+    prior.schema = successor::SCHEMA_V3.into();
+    assert!(prior.schema_matches());
+    prior.extension.retained_replay = Some(sha("pinned"));
+    assert!(prior.schema_matches());
+    prior.extension.previous_review = None;
+    assert!(!prior.schema_matches());
+    event(&db.conn, None, "backfill_extension_bound", &before.sha256)?;
+    assert!(check().is_err());
+    Ok(())
+}
+
+#[test]
+fn parallel_publication_must_match_the_latest_receipt_even_between_cuts() -> Result<()> {
+    let mut earlier = pair(NEXT)?;
+    let vacant = pair(NEXT + 1)?;
+    let status = r2::Object {
+        etag: "e".repeat(32),
+        bytes: vec![1],
+        version: Some("current".into()),
+    };
+    let mut observed = earlier.clone();
+    observed.status = Some(status.clone());
+    earlier.status = Some(r2::Object {
+        bytes: vec![0],
+        ..status.clone()
+    });
+    let check = |a: &r2::Observation, b: &r2::Observation| {
+        parallel::same_publication(&earlier, &vacant, status.clone(), a, b)
+    };
+    check(&observed, &vacant)?;
+    assert!(check(&earlier, &vacant).is_err());
+    let mut replaced = observed.clone();
+    replaced.status.as_mut().unwrap().version = None;
+    assert!(check(&replaced, &vacant).is_err());
+    replaced.status = None;
+    assert!(check(&replaced, &vacant).is_err());
+    let mut taken = vacant.clone();
+    taken.status = Some(status.clone());
+    assert!(check(&observed, &taken).is_err());
+    taken = vacant.clone();
+    taken.destination.account = "2".repeat(32);
+    assert!(check(&observed, &taken).is_err());
+    Ok(())
+}
+
+#[test]
+fn parallel_prefix_needs_a_retired_e1000_and_vacant_e1002() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut cfg = Campaign::new(node()?, FIRST, NEXT + 1, tmp.path().join("epochs"))?;
+    cfg.track_tip = true;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let (done, _) = retire(&db)?;
+    let mut e = db.epoch(NEXT + 1)?;
+    e.inventory = "missing".into();
+    db.save(&mut e, "missing")?;
+    let dest = done.destination.clone();
+    let mut rows = vec![done, pair(NEXT)?, pair(NEXT + 1)?];
+    let pin = sha("live");
+    let inspect = |cut: &[r2::Observation]| -> Result<_> {
+        put(&db.conn, "inventory", &cut)?;
+        parallel::prefix(&db, &dest, NEXT + 1, Some(&pin))
+    };
+    let (_, digest, proof) = inspect(&rows)?;
+    assert!(proof.is_none());
+    assert_eq!(digest, completed(&db, &rows[0])?.0);
+    assert!(retired_prefix(&db, &dest, NEXT + 1).is_err());
+    assert!(inspect(&rows[..2]).is_err());
+    let marker = rows[0].pair.checksum.clone();
+    for i in [1, 2] {
+        rows[i].pair.checksum = marker.clone();
+        assert!(inspect(&rows).is_err());
+        rows[i].pair.checksum = None;
+    }
+    rows[0].pair.checksum = None;
+    assert!(inspect(&rows).is_err());
     Ok(())
 }

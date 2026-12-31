@@ -3,11 +3,19 @@
 use super::*;
 
 pub(super) const SCHEMA: &str = "generation-supervisor-backfill-extension-v2";
+pub(super) const SCHEMA_V3: &str = "generation-supervisor-backfill-extension-v3";
 const LOCK: &str = "c3f363c0fe23e06f77303c27964200492e515573ca886d659fb5d53cf46ceee3";
 const HASH: &str = "4Sq4YNvRmGiMAFwPFMazvapEDv6bh5xjhp4VRHaxRVZC";
 const SLOT: u64 = 432_431_795;
 const NEXT: u64 = FIRST + 1;
 const ROUTE: &str = "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1001";
+const E1002: u64 = NEXT + 1;
+const HASH_1002: &str = "8zoT6PUrvg9siJ6jqmS4nXLL4Nd5pYb9K5qLuDiwVmui";
+const SLOT_1002: u64 = 432_832_020;
+const ROUTE_1002: &str =
+    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1002";
+const MANIFEST_1002: &str =
+    "sha256:27f0ed074f4520f279e46977d76275104d7c8aa666e0635f077ad25763100b85";
 const RUSTC: &str = "rustc 1.98.0 (88d9e12ae 2026-08-18); commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea; host: x86_64-unknown-linux-gnu";
 
 fn digest(s: &str, n: usize) -> bool {
@@ -22,14 +30,14 @@ pub(super) fn replacement(
     node: &replay::Bound,
 ) -> Result<()> {
     ensure!(
-        n == NEXT
+        (n == NEXT || (n == E1002 && active.exclusive.last() == Some(&NEXT)))
             && digest(&active.source_revision, 40)
             && digest(&proposed.source_revision, 40)
             && active.source_revision != proposed.source_revision
             && digest(&node.sha256, 64)
             && prior.sha256 != node.sha256
             && prior.path != node.path,
-        "expected a distinct, independently qualified E1001 producer and revision"
+        "expected a distinct, independently qualified E{n} producer and revision"
     );
     Ok(())
 }
@@ -83,9 +91,18 @@ struct Qualification {
     provenance_input: r2::Bound,
     provenance_output: r2::Bound,
     transcript: r2::Bound,
+    #[serde(default, deserialize_with = "loader_pin")]
+    loader_transcript: Option<r2::Bound>,
     exit: i32,
     physically_drained: bool,
     production: bool,
+}
+
+// Only the V3 shape has this field. An explicit null is invalid in both.
+fn loader_pin<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<r2::Bound>, D::Error> {
+    r2::Bound::deserialize(d).map(Some)
 }
 
 const SELECTORS: [&str; 9] = [
@@ -101,8 +118,13 @@ const SELECTORS: [&str; 9] = [
 ];
 
 fn transcript(raw: &[u8]) -> Result<()> {
+    node_transcript(raw, NEXT)
+}
+
+fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
     let log = std::str::from_utf8(raw)?;
     for name in SELECTORS {
+        let name = name.replace("e1001", &format!("e{epoch}"));
         let line = format!("test live_rooted::{name} ... ok");
         ensure!(
             log.lines().filter(|l| *l == line).count() == 1,
@@ -124,6 +146,89 @@ fn transcript(raw: &[u8]) -> Result<()> {
             && !log.lines().any(|l| l.ends_with(" ... FAILED")),
         "expected a complete passing node unit test transcript"
     );
+    if epoch == E1002 {
+        complete_node_suite(log, results[0], results[1])?;
+    }
+    Ok(())
+}
+
+// A selector list alone cannot distinguish a filtered run from the full suite.
+// The ignored directory-loader child runs exactly once in its own process.
+fn complete_node_suite(log: &str, child: &str, outer: &str) -> Result<()> {
+    let total: usize = log
+        .trim_start()
+        .lines()
+        .next()
+        .and_then(|s| s.strip_prefix("running "))
+        .and_then(|s| s.strip_suffix(" tests"))
+        .context("missing node suite header")?
+        .parse()?;
+    let mut names = BTreeSet::new();
+    let mut ignored = 0;
+    for row in log.lines().filter_map(|l| l.strip_prefix("test ")) {
+        if let Some((name, status)) = row.split_once(" ... ") {
+            if status.starts_with("ignored") {
+                ignored += 1;
+            } else if name != "live_rooted::manifest::rooted_test::directory_loader_child" {
+                ensure!(names.insert(name), "repeated node test");
+            }
+        }
+    }
+    ensure!(
+        total == names.len() + ignored
+            && ignored > 0
+            && log.lines().filter(|s| *s == "running 1 test").count() == 1
+            && passing_result(child, 1, 0, total - 1)
+            && passing_result(outer, names.len(), ignored, 0),
+        "inconsistent node suite counts"
+    );
+    Ok(())
+}
+
+fn passing_result(line: &str, passed: usize, ignored: usize, filtered: usize) -> bool {
+    let prefix = format!(
+        "test result: ok. {passed} passed; 0 failed; {ignored} ignored; 0 measured; {filtered} filtered out; finished in "
+    );
+    line.strip_prefix(&prefix)
+        .and_then(|s| s.strip_suffix('s'))
+        .and_then(|s| s.parse::<f64>().ok())
+        .is_some_and(|elapsed| elapsed.is_finite() && elapsed >= 0.0)
+}
+
+const LOADER_TESTS: [&str; 6] = [
+    "bank_registry_and_execution_use_the_same_feature",
+    "minimum_counts_added_bytes_only_after_activation",
+    "final_extension_must_fill_the_entire_account_including_metadata",
+    "zero_and_overflow_keep_their_original_errors",
+    "owner_and_program_link_are_checked_before_the_minimum",
+    "minimum_precedes_clock_and_authority_checks",
+];
+
+fn loader_transcript(raw: &[u8]) -> Result<()> {
+    let mut lines = std::str::from_utf8(raw)?.lines().filter(|s| !s.is_empty());
+    let count = LOADER_TESTS.len();
+    let mut remaining = BTreeSet::from(LOADER_TESTS);
+    ensure!(
+        lines.next() == Some("running 6 tests"),
+        "expected loader suite"
+    );
+    for line in lines.by_ref().take(count) {
+        let test = line
+            .strip_prefix("test ")
+            .and_then(|s| s.strip_suffix(" ... ok"));
+        ensure!(
+            test.is_some_and(|name| remaining.remove(name)),
+            "unexpected loader test"
+        );
+    }
+    ensure!(
+        remaining.is_empty()
+            && lines
+                .next()
+                .is_some_and(|line| passing_result(line, count, 0, 0))
+            && lines.next().is_none(),
+        "expected a complete passing loader test transcript"
+    );
     Ok(())
 }
 
@@ -136,7 +241,8 @@ pub(super) fn verify(
 ) -> Result<()> {
     ensure!(
         enrollment(pin, previous, plan, proposed, edge)? == LOCK,
-        "unexpected E1001 overlay lock"
+        "unexpected E{} overlay lock",
+        plan.epoch
     );
     Ok(())
 }
@@ -148,37 +254,63 @@ fn enrollment(
     proposed: &Release,
     edge: &Value,
 ) -> Result<String> {
+    let n = plan.epoch;
+    let (slot, hash, size, generation, route) = match n {
+        NEXT => (SLOT, HASH, 108_358_906_929, "1784043085614708", ROUTE),
+        E1002 => {
+            ensure!(
+                plan.manifest_fingerprint == MANIFEST_1002,
+                "unexpected E1002 snapshot manifest"
+            );
+            (
+                SLOT_1002,
+                HASH_1002,
+                108_524_744_355,
+                "1784222594075132",
+                ROUTE_1002,
+            )
+        }
+        _ => bail!("unsupported producer qualification for E{n}"),
+    };
     ensure!(
-        previous.epoch == FIRST
-            && plan.epoch == NEXT
+        previous.epoch == n - 1
             && plan.node == plan.worker
             && plan.bootstrap_handoff.is_none()
             && previous.last_agave_root()? == plan.snapshot
-            && plan.snapshot.name == format!("{SLOT}/snapshot-{SLOT}-{HASH}.tar.zst")
-            && plan.snapshot.size == 108_358_906_929
-            && plan.snapshot.generation == "1784043085614708",
-        "E1001 needs the exact versioned terminal E1000 root"
+            && plan.snapshot.name == format!("{slot}/snapshot-{slot}-{hash}.tar.zst")
+            && plan.snapshot.size == size
+            && plan.snapshot.generation == generation,
+        "E{n} needs the exact versioned terminal E{} root",
+        n - 1
     );
-    let (Some(left), Some(right)) = landing_links::finalized(edge, NEXT)? else {
-        bail!("missing finalized E1001 boundaries")
+    let (Some(left), Some(right)) = landing_links::finalized(edge, n)? else {
+        bail!("missing finalized E{n} boundaries")
     };
+    let start = n * tip::SLOTS;
+    let end = start + tip::SLOTS;
     ensure!(
-        left["slot"] == 432_431_999
-            && left["child_slot"] == 432_432_000
-            && right["slot"] == 432_863_999
-            && right["child_slot"] == 432_864_000,
-        "unexpected E1001 boundaries"
+        left["slot"] == start - 1
+            && left["child_slot"] == start
+            && right["slot"] == end - 1
+            && right["child_slot"] == end,
+        "unexpected E{n} boundaries"
     );
     let q: Qualification = serde_json::from_slice(&pin.read()?)?;
     let revision = &proposed.source_revision;
     ensure!(
-        q.schema == "generation-supervisor-e1001-producer-v1"
-            && q.epoch == NEXT
+        q.schema == format!("generation-supervisor-e{n}-producer-v1")
+            && q.epoch == n
+            && q.loader_transcript.is_some() == (n == E1002)
             && q.source_revision == *revision
             && digest(revision, 40)
-            && q.generation_profile == format!("jetstreamer-node/0.9.0/{ROUTE}@{revision}")
+            && q.generation_profile == format!("jetstreamer-node/0.9.0/{route}@{revision}")
             && q.node_sha256 == plan.node.sha256
-            && q.reader_plan_sha256 == plan.reader.as_ref().context("missing E1001 reader")?.sha256
+            && q.reader_plan_sha256
+                == plan
+                    .reader
+                    .as_ref()
+                    .context("missing successor reader")?
+                    .sha256
             && q.manifest_fingerprint == plan.manifest_fingerprint
             && q.bootstrap == plan.snapshot
             && digest(&q.provenance_sha256, 64)
@@ -186,7 +318,7 @@ fn enrollment(
             && q.exit == 0
             && q.physically_drained
             && !q.production,
-        "E1001 producer qualification differs from the proposed release"
+        "E{n} producer qualification differs from the proposed release"
     );
     let mut seen = BTreeSet::from([
         sha(""),
@@ -200,7 +332,10 @@ fn enrollment(
         &q.transcript,
         &q.provenance_input,
         &q.provenance_output,
-    ] {
+    ]
+    .into_iter()
+    .chain(q.loader_transcript.as_ref())
+    {
         ensure!(
             seen.insert(part.sha256.clone()),
             "empty or repeated evidence"
@@ -208,19 +343,25 @@ fn enrollment(
     }
     q.overlay_lock.verify()?;
     plan.snapshot.accept_metadata(&q.metadata.read()?)?;
-    transcript(&q.transcript.read()?)?;
+    let node = q.transcript.read()?;
+    if let Some(loader) = q.loader_transcript {
+        node_transcript(&node, E1002)?;
+        loader_transcript(&loader.read()?)?;
+    } else {
+        transcript(&node)?;
+    }
     let raw = q.provenance_input.read()?;
     ensure!(
         raw.len() <= 8192
             && serde_json::from_slice::<Value>(&raw)?
                 == json!({
-                    "schema":"tip-provenance-v1","epoch":NEXT,"node_version":"0.9.0",
+                    "schema":"tip-provenance-v1","epoch":n,"node_version":"0.9.0",
                     "genesis_hash":"5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
                     "build_revision":revision,"build_rustc":RUSTC,"build_target":"x86_64-unknown-linux-gnu",
-                    "origin":{"kind":"car-rooted-e1001","slot":SLOT,"snapshot_hash":HASH}
+                    "origin":{"kind":format!("car-rooted-e{n}"),"slot":slot,"snapshot_hash":hash}
                 })
             && q.provenance_output.read()? == format!("{}\n", q.provenance_sha256).as_bytes(),
-        "wrong E1001 provenance recipe or output"
+        "wrong E{n} provenance recipe or output"
     );
     Ok(q.overlay_lock.sha256)
 }

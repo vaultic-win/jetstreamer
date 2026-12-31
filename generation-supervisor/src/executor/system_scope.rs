@@ -203,7 +203,7 @@ impl Order {
         }
     }
 
-    pub(super) fn verify_system_scope(&self, group: &str) -> Result<()> {
+    pub(crate) fn verify_system_scope(&self, group: &str) -> Result<()> {
         if let Some(limits) = &self.system_scope {
             ensure!(self.matches_group(group), "wrong system scope");
             let path = groupdir(group)?;

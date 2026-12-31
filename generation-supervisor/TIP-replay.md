@@ -220,7 +220,9 @@ already qualified for the next epoch. The sBPF, Vote and both Proof
 images used on E1000 attempts 4 through 7 accept only E1000. The
 supervisor rejects these images for later epochs, including when
 finishing an interrupted binding. Use [V2](#qualify-the-e1001-producer)
-to qualify a distinct E1001 image. It cannot carry forward into E1002.
+to qualify a distinct E1001 image. Use [V3](#qualify-the-e1002-producer)
+for E1002. Only V3 permits keeping the original E1001 replay active
+under the conditions below.
 
 1. Keep the current assignment in force through delivery, authenticated R2
    readback, public playback, marker confirmation and status retirement.
@@ -233,12 +235,12 @@ to qualify a distinct E1001 image. It cannot carry forward into E1002.
    retirement. The dispatcher checks the remaining lease at each step.
 3. Create a separate owner release that preserves all fields except for
    adding this epoch to `exclusive` and optionally extending `valid_until`.
-   For V2 only, also set `source_revision` to the new qualified commit.
+   For V2 or V3, also set `source_revision` to the new qualified commit.
    In a copy of the current config, bind this release, add the epoch to
    `assigned` and pin its new singleton report in `replay.manifests` and
    `replay.manifest_for[N]`. Set `replay.nodes[N]` explicitly to the
-   predecessor's effective executable for V1 or the separate E1001
-   executable for V2. Preserve all older inputs.
+   predecessor's effective executable for V1 or the separate, qualified
+   executable for V2 or V3. Preserve all older inputs.
 4. Independently qualify the new snapshot against the actual executable.
    The [E1000 compatibility change](E1000-restore.md) applies only to its
    pinned Bank. Each new retired-field layout needs independent
@@ -268,7 +270,7 @@ generation, runtime hashes, inventory, compact predecessor and independent
 reader link. Put the exact output object under `extension` in a private
 JSON file with schema `generation-supervisor-backfill-extension-v1` for
 an unchanged image or `generation-supervisor-backfill-extension-v2` for
-the qualified E1001 producer. Include `approve_one_epoch` set to true and integer UTC Unix seconds `issued_at`
+the qualified E1001 producer. For V3 use the schema below. Include `approve_one_epoch` set to true and integer UTC Unix seconds `issued_at`
 and `valid_until` no more than 1800 seconds apart. Independently pin the
 file SHA-256. The command rechecks the evidence under the writer and
 destination locks before committing the change.
@@ -336,3 +338,49 @@ Retain all files through binding recovery. Use the same stopped review
 and approval procedure above. A passing review leaves the campaign
 paused. The actual run still has to verify the downloaded bytes, restore
 the Bank, check the feature accounts and validate every committed result.
+
+### Qualify the E1002 producer
+
+Use the [E1002 overlay](../jetstreamer-node/snapshot-compat/extend/README.md)
+and `car-rooted-e1002` provenance. Check the previous terminal snapshot,
+fresh SDK metadata and both finalized links, 432863999 to 432864000 and
+433295999 to 433296000. Pin manifest
+`sha256:27f0ed074f4520f279e46977d76275104d7c8aa666e0635f077ad25763100b85`.
+Use the qualification fields above with schema
+`generation-supervisor-e1002-producer-v1`, epoch 1002, the new revision,
+profile ending in `-e1002@<revision>` and the new bindings. Add
+`loader_transcript` with the absolute path and SHA-256 of the six-test
+loader stdout. Pass both producer qualification flags to inspection.
+
+Use review schema `generation-supervisor-backfill-extension-v3`. Preserve
+the E1000 compact proof, the original E1001 approval, its evidence and
+the prior executable. The inspector checks `previous_review` against the
+persisted V2 decision and completed binding. Require an independent review
+of the new producer, assignment and capacity before approval.
+
+The normal procedure waits for E1001 retirement. To add E1002 during
+E1001 replay, apply the following exceptions to steps 1, 3 and 5.
+
+* Keep the first production replay of E1001 running. Require a matched
+  local guardian in warmup or generation and a published, authenticated
+  STATUS. E1000 must already be compact and E1002 vacant. All other
+  work and pending status writes must have settled. Pause and cleanly
+  stop only the follower. Confirm the guardian can survive the stop.
+* Set `limits.max_lanes` to 2. Starting from a single lane without an
+  aggregate budget, set `limits.system_scope_budget` to a copy of
+  `limits.system_scope` with twice the CPU quota and twice each device's
+  read and write rates. Preserve all per-lane limits. Check the combined
+  load against actual host capacity. The budget permits at most two
+  lanes and leaves normal admission checks in force.
+* Require the inspected `retained_replay` digest. It binds the original
+  issuer, replay order, guardian, snapshot, cache, output and STATUS.
+  Approval reads both remote epochs again under the campaign locks.
+  The previous STATUS must still match, and E1002 must still be empty.
+  An E1001 replay in progress carries no delivery credit.
+
+After a failed attempt before commit, inspect again before review.
+For an interrupted committed binding use the original review and
+`--finish-binding`. The guardian may have advanced or exited. The
+controller must reconcile its actual result on adoption. Verify the
+same campaign and owner, a newer matched inventory and host capacity
+before resuming. This review adds only E1002 and leaves live capture off.

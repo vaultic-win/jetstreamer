@@ -87,6 +87,25 @@ pub(in crate::engine) fn settled_for(
     pending: Option<&r2::Bound>,
     retry: Option<&str>,
 ) -> Result<()> {
+    settled_except(db, pending, retry, None)
+}
+
+// The E1002 review authenticates this one existing E1001 production
+// execution separately. Never exempt a retry grant or pending publication.
+pub(in crate::engine) fn with_predecessor(
+    db: &State,
+    pending: Option<&r2::Bound>,
+    op: Uuid,
+) -> Result<()> {
+    settled_except(db, pending, None, Some(op))
+}
+
+fn settled_except(
+    db: &State,
+    pending: Option<&r2::Bound>,
+    retry: Option<&str>,
+    retained: Option<Uuid>,
+) -> Result<()> {
     let c = &db.conn;
     ensure!(
         db.config.first == N
@@ -101,8 +120,8 @@ pub(in crate::engine) fn settled_for(
             && repair::active(db) == 0
             && corroborate::pending(c)?.is_none()
             && !c.query_row::<bool, _, _>(
-                "SELECT EXISTS(SELECT 1 FROM effects WHERE result IS NULL)",
-                [],
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE result IS NULL AND (?1 IS NULL OR epoch != 1001 OR id != ?1))",
+                [retained.map(|op|op.to_string())],
                 |r| r.get(0)
             )?,
         "expected the settled E1000 execute controller"
@@ -121,9 +140,11 @@ pub(in crate::engine) fn settled_for(
     }
     for e in db.epochs()? {
         ensure!(
-            e.owner.is_none()
-                && e.operation.is_none()
-                && !status_pending(c, e.epoch)?
+            (if e.epoch == 1001 && retained.is_some() {
+                e.owner.is_some() && e.operation == retained
+            } else {
+                e.owner.is_none() && e.operation.is_none()
+            }) && !status_pending(c, e.epoch)?
                 && !handoff::reserved(db, e.epoch)?
                 && repair::pending_retry(c, e.epoch)?.as_deref() == retry.filter(|_| e.epoch == N),
             "unsettled epoch {}",

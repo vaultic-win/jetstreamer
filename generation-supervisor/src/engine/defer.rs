@@ -2,6 +2,7 @@
 //! for hours. Keep both input consumers until delivery settles when there
 //! is room. The ordinary rotation still runs and measures disk pressure.
 use super::*;
+mod parallel;
 
 // Called for an assigned epoch with a replay cleanup receipt.
 pub(super) fn cache(
@@ -19,7 +20,7 @@ pub(super) fn cache(
             && r.phase == storage::Phase::Writing
             && r.creator == format!("e{}-a{}", e.epoch, e.attempt)
             && matches!(r.consumers.as_slice(), [owner] if owner == &r.creator)
-    }) && room(db, limits, assigned, e)?)
+    }) && (room(db, limits, assigned, e)? || parallel::delivery(db, limits, assigned, rows, e)?))
 }
 
 // A previous maintenance turn can already have closed the inputs. A new

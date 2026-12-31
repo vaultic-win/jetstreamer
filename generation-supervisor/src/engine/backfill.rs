@@ -3,6 +3,8 @@
 //! This command never starts a controller, allocates an attempt or publishes.
 use super::*;
 use crate::tip;
+mod parallel;
+mod retained;
 mod successor;
 
 const FIRST: u64 = 1000;
@@ -29,6 +31,10 @@ pub struct Extension {
     provenance_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     producer_qualification: Option<r2::Bound>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_review: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retained_replay: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,10 +49,23 @@ struct Review {
 
 impl Review {
     fn schema_matches(&self) -> bool {
-        match &self.extension.producer_qualification {
-            None => self.schema == SCHEMA,
-            Some(_) => self.schema == successor::SCHEMA && self.extension.epoch == FIRST + 1,
+        let x = &self.extension;
+        if self.schema == successor::SCHEMA_V3 {
+            return x.epoch == FIRST + 2
+                && x.producer_qualification.is_some()
+                && x.previous_review
+                    .as_ref()
+                    .is_some_and(|h| repair::digest(h, 64))
+                && x.retained_replay
+                    .as_ref()
+                    .is_none_or(|h| repair::digest(h, 64));
         }
+        x.retained_replay.is_none()
+            && x.previous_review.is_none()
+            && match &x.producer_qualification {
+                None => self.schema == SCHEMA,
+                Some(_) => self.schema == successor::SCHEMA && x.epoch == FIRST + 1,
+            }
     }
 
     fn check(&self, current: &Extension, at: i64) -> Result<()> {
@@ -128,6 +147,9 @@ fn policy(
     let mut allowed = old.clone();
     allowed.ownership.clone_from(&next.ownership);
     allowed.assigned.insert(n);
+    if qualified && n == FIRST + 2 {
+        parallel::budget(&mut allowed, next)?;
+    }
     let t = &mut allowed.replay;
     let add = &next.replay;
     let reader = add.readers.get(&n).context("missing explicit reader")?;
@@ -183,6 +205,15 @@ fn reader(plan: &ReplayPlan) -> Result<(Value, Value)> {
 }
 
 fn seam(done: &Value, prev: &Value, next: &Value, n: u64) -> Result<String> {
+    ensure!(
+        done["parent"] == landed::compact::edge(prev, "parent")?
+            && done["terminal"] == landed::compact::edge(prev, "terminal")?,
+        "independent reader edges disagree with completed backfill"
+    );
+    adjacent(prev, next, n)
+}
+
+fn adjacent(prev: &Value, next: &Value, n: u64) -> Result<String> {
     let (Some(_), Some(mut right)) = landing_links::finalized(prev, n - 1)? else {
         bail!("incomplete independent predecessor boundaries");
     };
@@ -197,15 +228,17 @@ fn seam(done: &Value, prev: &Value, next: &Value, n: u64) -> Result<String> {
     }
     ensure!(
         left == right
-            && done["parent"] == landed::compact::edge(prev, "parent")?
-            && done["terminal"] == landed::compact::edge(prev, "terminal")?
-            && done["terminal"] == landed::compact::edge(next, "parent")?,
-        "independent reader edges disagree with completed backfill"
+            && landed::compact::edge(prev, "terminal")? == landed::compact::edge(next, "parent")?,
+        "adjacent reader boundaries disagree"
     );
     Ok(sha(serde_json::to_vec(&left)?))
 }
 
 fn stopped(db: &State) -> Result<()> {
+    stopped_except(db, None)
+}
+
+fn stopped_except(db: &State, retained: Option<Uuid>) -> Result<()> {
     let c = &db.conn;
     ensure!(
         db.config.first == FIRST
@@ -216,14 +249,14 @@ fn stopped(db: &State) -> Result<()> {
             && !get::<bool>(c, "drain")?.unwrap_or(false)
             && !c.query_row::<bool, _, _>(
                 "SELECT EXISTS(SELECT 1 FROM tickets WHERE result IS NULL)
-              OR EXISTS(SELECT 1 FROM effects WHERE result IS NULL)",
-                [],
+              OR EXISTS(SELECT 1 FROM effects WHERE result IS NULL AND (?1 IS NULL OR epoch != 1001 OR id != ?1))",
+                [retained.map(|op|op.to_string())],
                 |r| r.get(0)
             )?
             && db
                 .epochs()?
                 .iter()
-                .all(|e| e.owner.is_none() && e.operation.is_none() && e.status.is_none()),
+                .all(|e| (retained.is_some() && e.epoch==FIRST+1 && e.operation==retained) || (e.owner.is_none() && e.operation.is_none() && e.status.is_none())),
         "cleanly stop a paused, settled historical follower first"
     );
     Ok(())
@@ -413,13 +446,14 @@ fn observe(
     producer: Option<&r2::Bound>,
     generation: i64,
 ) -> Result<Extension> {
-    stopped(db)?;
-    diagnostic::follow::settled_with_binding(db, None)?;
     let (old, active) = routes::ticket_config(db, original)?;
     let next: Config = serde_json::from_slice(&replacement.read()?)?;
     let proposed = next.validate(db)?;
     let n = policy(&old, &active, &next, &proposed, producer.is_some())?;
-    if n > FIRST + 1 {
+    let v3 = n == FIRST + 2 && producer.is_some();
+    let keep = v3 && next.limits.max_lanes == 2 && db.epoch(FIRST + 1)?.operation.is_some();
+    parallel::settled(db, None, keep)?;
+    if n > FIRST + 1 && !v3 {
         successor::check_prior(db)?;
     }
     let c = &db.conn;
@@ -443,7 +477,22 @@ fn observe(
                 >= i64::try_from(next.limits.runtime(Phase::Warmup))?.saturating_add(125),
         "missing current runtime approval, inventory, personal login, CAR coverage or lease"
     );
-    let (inventory_sha256, predecessor, done) = retired_prefix(db, &next.destination, n)?;
+    let previous_review = if v3 {
+        Some(parallel::previous(
+            db,
+            &old,
+            &active,
+            &approved_config,
+            generation,
+        )?)
+    } else {
+        None
+    };
+    let retained_replay = keep
+        .then(|| retained::pin(db, &old, generation, true))
+        .transpose()?;
+    let (inventory_sha256, predecessor, done) =
+        parallel::prefix(db, &next.destination, n, retained_replay.as_deref())?;
     for &epoch in &old.assigned {
         ensure!(
             old.plan(epoch)? == next.plan(epoch)?,
@@ -464,6 +513,8 @@ fn observe(
     }
     Ok(Extension {
         producer_qualification: producer.cloned(),
+        previous_review,
+        retained_replay,
         campaign: db.config.id,
         boot: boot()?,
         generation,
@@ -477,7 +528,10 @@ fn observe(
         inventory_sha256,
         intake_sha256: sha(serde_json::to_vec(&Intake::load(c, &db.config)?)?),
         predecessor,
-        seam: seam(&done, &prev, &edge, n)?,
+        seam: match done {
+            Some(proof) => seam(&proof, &prev, &edge, n)?,
+            None => adjacent(&prev, &edge, n)?,
+        },
         plan_sha256: sha(serde_json::to_vec(&plan)?),
         provenance_sha256: edge["provenance_sha256"]
             .as_str()
@@ -563,8 +617,7 @@ fn record_approval(db: &State, pin: &r2::Bound, doc: &Review) -> Result<()> {
 }
 
 fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<()> {
-    stopped(db)?;
-    diagnostic::follow::settled_with_binding(db, Some(pin))?;
+    parallel::settled(db, Some(pin), doc.extension.retained_replay.is_some())?;
     let c = &db.conn;
     let x = &doc.extension;
     let raw = serde_json::to_string(doc)?;
@@ -589,7 +642,11 @@ fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<
             && present,
         "no matching pending historical extension"
     );
-    let (cut, predecessor, _) = retired_prefix(db, &cfg.destination, x.epoch)?;
+    if doc.schema == successor::SCHEMA_V3 {
+        parallel::recover(db, x, cfg)?;
+    }
+    let (cut, predecessor, _) =
+        parallel::prefix(db, &cfg.destination, x.epoch, x.retained_replay.as_deref())?;
     ensure!(
         cut == x.inventory_sha256 && predecessor == x.predecessor,
         "retired prefix changed"
@@ -601,7 +658,7 @@ fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<
         let grant: Release = serde_json::from_slice(&cfg.ownership.read()?)?;
         let plan = cfg.plan(x.epoch)?;
         let (_, edge) = reader(&plan)?;
-        successor::verify(qualification, &cfg.plan(FIRST)?, &plan, &grant, &edge)?;
+        successor::verify(qualification, &cfg.plan(x.epoch - 1)?, &plan, &grant, &edge)?;
     }
     // Either side of the atomic rename can survive a crash. Reject a
     // foreign or missing binding before allocating a recovery generation.
@@ -631,6 +688,9 @@ pub fn approve_backfill_extension(path: &Path, pin: &r2::Bound, finish_only: boo
             doc.check(&actual, now())?;
         }
         locks = leases(db, &cfg.destination)?;
+        if !finish_only && x.retained_replay.is_some() {
+            parallel::remote(db, &cfg)?;
+        }
         pin.verify()
     })?;
     if !finish_only {
