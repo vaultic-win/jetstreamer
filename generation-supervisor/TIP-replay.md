@@ -384,3 +384,17 @@ For an interrupted committed binding use the original review and
 controller must reconcile its actual result on adoption. Verify the
 same campaign and owner, a newer matched inventory and host capacity
 before resuming. This review adds only E1002 and leaves live capture off.
+
+During a paced local hash for one of these first attempts, the controller
+can still publish the other lane's STATUS. It requires the bound V3
+review, one matched active operation, disjoint managed directories and
+a fresh sample. The source may be waiting for replay or delivery, or
+landed with its STATUS retired. The usual full inventory audit still
+checks any earlier STATUS. A pending write for the source blocks this path.
+
+The maintenance thread retains its exclusive storage lock while it reads.
+It waits for the report before committing a manifest or beginning removal.
+The controller rechecks storage identity around the measurement and the
+execution release before publication. Admission, takeover and cleanup
+still wait for the usual maintenance turns. Interrupted removal, offload
+and concurrent active writers get no extra reporting permission.

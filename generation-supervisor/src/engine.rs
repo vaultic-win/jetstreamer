@@ -3901,7 +3901,7 @@ fn cycle(
     db: &State,
     runtime: &routes::Runtime,
     sudo: bool,
-    between_batches: bool,
+    maintenance: Option<&storage::scans::Batch>,
     repoll: Option<&Poll>,
     takeover_allowed: bool,
 ) -> Result<Option<()>> {
@@ -3909,13 +3909,29 @@ fn cycle(
     if inventory_due(db, now())? {
         refresh(db, cfg, &runtime.client, sudo)?;
     }
-    let can_audit = between_batches && !repoll.is_some_and(|p| p.expired(now()));
+    let fresh = !repoll.is_some_and(|p| p.expired(now()));
+    let can_audit = maintenance.is_none() && fresh;
+    let peer = if fresh
+        && takeover_allowed
+        && let Some(window) = maintenance.and_then(storage::scans::Batch::peer)
+        && defer::status::ready(db, runtime, &window)?
+    {
+        Some(window)
+    } else {
+        None
+    };
     finish_cycle(
         db,
         &cfg.limits,
         Some(&cfg.assigned),
         |due| {
-            if takeover_allowed {
+            if let Some(window) = &peer {
+                let fence = runtime.fence();
+                r2::report_peer(db, &cfg.destination, due, window, &|| {
+                    fence.release(db)?;
+                    window.current()
+                })
+            } else if takeover_allowed {
                 takeover::report(db, runtime, due, can_audit)
             } else {
                 // A targeted diagnostic cannot publish for parked tickets.
@@ -3923,7 +3939,7 @@ fn cycle(
             }
         },
         cfg.dashboard.as_ref(),
-        can_audit,
+        can_audit || peer.is_some(),
     )
 }
 
@@ -4353,7 +4369,7 @@ pub fn run(db: &State, options: Options, stop: &AtomicBool) -> Result<()> {
                     db,
                     r,
                     options.sudo_read,
-                    between_batches,
+                    maintenance.as_ref(),
                     live,
                     options.target.is_none(),
                 );

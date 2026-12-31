@@ -3,6 +3,7 @@
 //! is room. The ordinary rotation still runs and measures disk pressure.
 use super::*;
 mod parallel;
+pub(super) mod status;
 
 // Called for an assigned epoch with a replay cleanup receipt.
 pub(super) fn cache(

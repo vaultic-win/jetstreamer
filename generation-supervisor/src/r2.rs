@@ -262,7 +262,7 @@ mod report;
 pub use mutation::StatusOperation;
 pub use report::report;
 pub(crate) use report::{
-    cleanup_landed_status, export_predecessor, import_predecessor, report_inner,
+    cleanup_landed_status, export_predecessor, import_predecessor, report_inner, report_peer,
     status_cleanup_pending,
 };
 #[cfg(test)]

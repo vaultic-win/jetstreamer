@@ -978,7 +978,9 @@ impl<'a> Store<'a> {
     }
 
     pub fn close(&self, id: Uuid) -> Result<String> {
-        self.close_with(id, |a| self.snapshot_tree(a))
+        self.close_with(id, |a| {
+            scans::peer::fingerprint(self, a, || self.snapshot_tree(a))
+        })
     }
 
     /// Only after the engine verifies the acquisition result and physical
@@ -1365,7 +1367,8 @@ impl<'a> Store<'a> {
                 permit.confirm(false)?;
             } else {
                 ensure!(
-                    local::snapshot(&parent, &name)? == a.manifest,
+                    scans::peer::fingerprint(self, a, || local::snapshot(&parent, &name))?
+                        == a.manifest,
                     "identity differs from frozen manifest"
                 );
             }

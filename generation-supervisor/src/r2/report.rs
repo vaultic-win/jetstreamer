@@ -7,7 +7,7 @@ use crate::{
     executor::{Action, Check, Order},
     planner::{self, Plan},
     state::{self, Epoch, Owner, Phase, State},
-    storage::{Kind, Store},
+    storage::{Kind, Store, scans::peer::Peer},
 };
 use anyhow::bail;
 use chrono::{DateTime, Utc};
@@ -289,10 +289,28 @@ fn storage_output(db: &State, e: &Epoch, order: &Order) -> Result<Option<Measure
     let output = store.attempt_path(id, Kind::Archive, e)?;
     private_dir(&output)?;
     ensure!(output == order.plan.output_dir(), "wrong order output");
+    let sample = measured_output(db, e, order, id, &output, |child| {
+        sample_replay(db, &store, e, id, order, child)
+    })?;
+    ensure!(
+        store.path(id)? == output,
+        "managed root moved during measurement"
+    );
+    Ok(sample)
+}
+
+fn measured_output(
+    db: &State,
+    e: &Epoch,
+    order: &Order,
+    id: Uuid,
+    output: &Path,
+    sample: impl FnOnce(u32) -> Result<Option<Measurement>>,
+) -> Result<Option<Measurement>> {
     // The node writes in the private cohort first, then moves the same
     // inode into the managed output. The durable pin uses the archive ID
     // across both locations. Never substitute the monitor's cached sample.
-    let sample = if matches!(e.phase, Phase::Warmup | Phase::Generate) {
+    if matches!(e.phase, Phase::Warmup | Phase::Generate) {
         let Check::Running(owner, Some(progress)) = order.check()? else {
             // The guardian can be visible before its first child receipt.
             return Ok(None);
@@ -304,19 +322,56 @@ fn storage_output(db: &State, e: &Epoch, order: &Order) -> Result<Option<Measure
         if !progress.live_child(&owner)? {
             return Ok(None);
         }
-        let sample = sample_replay(db, &store, e, id, order, progress.child);
+        let sample = sample(progress.child);
         if !progress.live_child(&owner)? {
             return Ok(None);
         }
-        sample?
+        sample
     } else {
-        Some(sample_output(db, e, id, &output)?)
-    };
-    ensure!(
-        store.path(id)? == output,
-        "managed root moved during measurement"
-    );
-    Ok(sample)
+        Ok(Some(sample_output(db, e, id, output)?))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DuringHash<'a> {
+    window: &'a Peer<'a>,
+    release: &'a dyn Fn() -> Result<()>,
+}
+
+// Both first submission and a retry must measure the live file under
+// the same custody rules. A cached plan or worker sample is insufficient.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    db: &'a State,
+    peer: Option<DuringHash<'a>>,
+}
+
+impl Source<'_> {
+    fn check_release(self) -> Result<()> {
+        if let Some(guard) = self.peer {
+            (guard.release)()?;
+        }
+        Ok(())
+    }
+
+    fn measure(self, e: &Epoch, order: &Order) -> Result<Option<Measurement>> {
+        let db = self.db;
+        let Some(DuringHash { window: peer, .. }) = self.peer else {
+            return storage_output(db, e, order);
+        };
+        let claims = peer.check(db, e, order)?;
+        let id = e.artifacts[2];
+        let output = order.plan.output_dir();
+        private_dir(&output)?;
+        let sample = measured_output(db, e, order, id, &output, |child| {
+            sample_cohort(db, e, id, order, child)
+        })?;
+        ensure!(
+            peer.check(db, e, order)? == claims,
+            "changed peer claims during measurement"
+        );
+        Ok(sample)
+    }
 }
 
 fn sample_replay(
@@ -869,6 +924,7 @@ fn unsent_forecast_current(e: &Epoch, sample: &EpochStatus, plan: &Plan, now: i6
         && !due(sample, row.eta, now)?)
 }
 
+#[cfg(test)]
 fn candidate(
     db: &State,
     e: &Epoch,
@@ -876,6 +932,17 @@ fn candidate(
     cycle: bool,
     gate: Option<&repair_status::Gate<'_>>,
 ) -> Result<Option<(Pending, Option<Value>)>> {
+    propose(Source { db, peer: None }, e, plan, cycle, gate)
+}
+
+fn propose(
+    source: Source<'_>,
+    e: &Epoch,
+    plan: &Plan,
+    cycle: bool,
+    gate: Option<&repair_status::Gate<'_>>,
+) -> Result<Option<(Pending, Option<Value>)>> {
+    let db = source.db;
     let old = prior(e)?;
     let last = e.status.as_ref();
     let transferred = last.is_some_and(|s| s.get("predecessor_sha256").is_some());
@@ -994,7 +1061,7 @@ fn candidate(
                 origin_started > 0 && origin_started <= now,
                 "invalid origin"
             );
-            let (size, file) = match storage_output(db, e, &order) {
+            let (size, file) = match source.measure(e, &order) {
                 Ok(Some(sample)) => sample,
                 Ok(None) => return Ok(None),
                 // A storage rotation holds the same flock while reading a batch.
@@ -1334,7 +1401,7 @@ fn check_promoted_handoff(db: &State, e: &Epoch, p: &Pending, file: &Option<Valu
 }
 
 fn retry_claim(
-    db: &State,
+    source: Source<'_>,
     e: &Epoch,
     p: &Pending,
     file: &Option<Value>,
@@ -1342,13 +1409,16 @@ fn retry_claim(
     request: &Bound,
     journaled: bool,
 ) -> Result<mutation::RetryWriter> {
+    let db = source.db;
     let status = p.sample.as_ref().context("not a status publication")?;
     let sampled = DateTime::parse_from_rfc3339(&status.sampled_at_utc)?.timestamp();
     retry_source(db, &p.op, request, journaled, sampled)?;
     retry_evidence(db, e, p, file, plan, journaled, sampled)?;
     let owner = e.owner.as_ref().context("missing retry owner")?;
     let order = assert_current(db, e, Some(owner))?.context("missing live order")?;
-    let (size, identity) = storage_output(db, e, &order)?.context("status output unavailable")?;
+    let (size, identity) = source
+        .measure(e, &order)?
+        .context("status output unavailable")?;
     ensure!(
         matches_measurement(file, &identity, status.jet_size_bytes)
             && size >= status.jet_size_bytes,
@@ -1481,19 +1551,20 @@ fn publication_record(
 }
 
 fn next(
-    db: &State,
+    source: Source<'_>,
     live: &LiveR2,
     e: &mut Epoch,
     cycle: bool,
     plan: &Plan,
     gate: Option<&repair_status::Gate<'_>>,
 ) -> Result<bool> {
+    let db = source.db;
     let epoch = e.epoch;
     let pending_key = format!("pending_status_{epoch}");
     let saved = state::get::<Option<(Pending, Option<Value>)>>(&db.conn, &pending_key)?.flatten();
     let (p, file) = if let Some(saved) = saved {
         saved
-    } else if let Some(action) = candidate(db, e, plan, cycle, gate)? {
+    } else if let Some(action) = propose(source, e, plan, cycle, gate)? {
         action
     } else {
         return Ok(false);
@@ -1617,12 +1688,16 @@ fn next(
                 )?;
                 mutation::RetryWriter::Existing(generation)
             } else {
-                retry_claim(db, e, &p, &file, plan, request, journaled)?
+                retry_claim(source, e, &p, &file, plan, request, journaled)?
             };
+            source.check_release()?;
             retrying.set(true);
             Ok(writer)
         };
         let mut check = || {
+            // The authenticated observations can outlive the binding that
+            // admitted a concurrent measurement. Recheck before the CAS.
+            source.check_release()?;
             if p.repair.is_some() && (!sent || retrying.get()) {
                 ensure!(check_repair()?, "repair estimate no longer current");
             } else if current || retrying.get() {
@@ -1889,6 +1964,37 @@ pub(crate) fn report_inner(
     cleanup: Option<&Reconcile<'_>>,
     gate: Option<&repair_status::Gate<'_>>,
 ) -> Result<()> {
+    run_report(Source { db, peer: None }, dest, cycle, cleanup, gate)
+}
+
+pub(crate) fn report_peer(
+    db: &State,
+    dest: &Destination,
+    cycle: bool,
+    window: &Peer<'_>,
+    release: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    release()?;
+    run_report(
+        Source {
+            db,
+            peer: Some(DuringHash { window, release }),
+        },
+        dest,
+        cycle,
+        None,
+        None,
+    )
+}
+
+fn run_report(
+    source: Source<'_>,
+    dest: &Destination,
+    cycle: bool,
+    cleanup: Option<&Reconcile<'_>>,
+    gate: Option<&repair_status::Gate<'_>>,
+) -> Result<()> {
+    let db = source.db;
     dest.validate()?;
     db.transaction(|_| Ok(()))?;
     let now = state::now();
@@ -2018,7 +2124,7 @@ pub(crate) fn report_inner(
                 client = Some(LiveR2::from_env(dest)?);
             }
             next(
-                db,
+                source,
                 client.as_ref().context("credential binding")?,
                 &mut e,
                 cycle,

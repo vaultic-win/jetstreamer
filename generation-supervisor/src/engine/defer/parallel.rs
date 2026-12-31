@@ -32,7 +32,7 @@ fn eligible(l: &Limits, assigned: &BTreeSet<u64>, e: &Epoch) -> bool {
             .is_some_and(|(one, total)| one.check_budget(2, total).is_ok())
 }
 
-fn approved(db: &State) -> Result<bool> {
+pub(super) fn approved(db: &State) -> Result<bool> {
     let c = &db.conn;
     let (Some(id), Some(previous), Some(runtime), Some(config)) = (
         get::<String>(c, "approved-backfill:1002")?,

@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod peer;
+
 const CHUNK: usize = 1024 * 1024;
 const POLL: Duration = Duration::from_millis(100);
 
@@ -21,6 +23,7 @@ struct Budget {
     rate: u64,
     next: Cell<Instant>,
     expiry: i64,
+    window: peer::Window,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -80,6 +83,7 @@ pub(crate) fn read(file: &mut impl std::io::Read, buf: &mut [u8]) -> Result<()> 
 }
 
 pub(crate) struct Batch {
+    window: peer::Window,
     cancelled: Arc<AtomicBool>,
     paced: bool,
     thread: Option<JoinHandle<Result<Maintenance>>>,
@@ -93,6 +97,8 @@ impl Batch {
     ) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let rate = scope.map(|s| s.devices.iter().map(|d| d.read_bps).min().unwrap_or(0));
+        let window = peer::Window::default();
+        let reader = window.clone();
         let flag = cancelled.clone();
         let thread = thread::spawn(move || {
             if let Some(rate) = rate {
@@ -102,6 +108,7 @@ impl Batch {
                         .get(),
                     next: Cell::new(Instant::now()),
                     expiry,
+                    window: reader,
                     cancelled: flag,
                 };
                 budget.check()?;
@@ -114,6 +121,7 @@ impl Batch {
             Ok(result)
         });
         Self {
+            window,
             cancelled,
             paced: scope.is_some(),
             thread: Some(thread),
@@ -166,7 +174,7 @@ mod tests {
     };
     use std::{fs, os::unix::fs::PermissionsExt, sync::mpsc};
 
-    fn scope(rate: u64) -> SystemLimits {
+    pub(super) fn scope(rate: u64) -> SystemLimits {
         SystemLimits {
             devices: [u64::MAX - 1, rate]
                 .map(|read_bps| DeviceLimit {
@@ -185,6 +193,7 @@ mod tests {
             rate: 16 << 20,
             next: Cell::new(t),
             expiry: i64::MAX,
+            window: peer::Window::default(),
             cancelled: Arc::new(AtomicBool::new(false)),
         };
         assert_eq!(b.reserve(t, CHUNK), t);
