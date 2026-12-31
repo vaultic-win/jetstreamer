@@ -372,13 +372,29 @@ fn later_car_with_same_rooted_build_preserves_profile_without_extending_e1000_or
 
 #[test]
 fn rooted_successor_has_its_own_epoch_bootstrap_and_profile() {
-    const HASH: &str = "4Sq4YNvRmGiMAFwPFMazvapEDv6bh5xjhp4VRHaxRVZC";
+    for (epoch, slot, hash) in [
+        (
+            1001u64,
+            432_431_795u64,
+            "4Sq4YNvRmGiMAFwPFMazvapEDv6bh5xjhp4VRHaxRVZC",
+        ),
+        (
+            1002,
+            432_832_020,
+            "8zoT6PUrvg9siJ6jqmS4nXLL4Nd5pYb9K5qLuDiwVmui",
+        ),
+    ] {
+        check_successor(epoch, slot, hash);
+    }
+}
+
+fn check_successor(epoch: u64, slot: u64, hash: &str) {
     let mut a = approval();
-    a["epoch"] = json!(1001);
-    a["origin"] = json!({"kind":"car-rooted-e1001","slot":432_431_795,"snapshot_hash":HASH});
+    a["epoch"] = json!(epoch);
+    a["origin"] = json!({"kind":format!("car-rooted-e{epoch}"),"slot":slot,"snapshot_hash":hash});
     let expected = ArchiveProvenance::V1(ArchiveProvenanceV1 {
         generation_profile: format!(
-            "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1001@{REVISION}"
+            "jetstreamer-node/0.9.0/old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e{epoch}@{REVISION}"
         ),
         runtime_profile: "agave-v3".into(),
         runtime_admission: RuntimeAdmission::Verified,
@@ -386,9 +402,9 @@ fn rooted_successor_has_its_own_epoch_bootstrap_and_profile() {
         runtime_toolchain: format!("{RUSTC}; target=x86_64-unknown-linux-gnu"),
         genesis_hash: GENESIS.parse().unwrap(),
         bootstrap_state_kind: BootstrapStateKind::SnapshotArchive,
-        bootstrap_slot: 432_431_795,
-        bootstrap_state_hash: HASH.parse().unwrap(),
-        requested_slot_start: 432_432_000,
+        bootstrap_slot: slot,
+        bootstrap_state_hash: hash.parse().unwrap(),
+        requested_slot_start: epoch * 432_000,
         requested_slot_count: 432_000,
         transaction_metadata: TransactionMetadataPolicy::observed(),
     });
@@ -396,8 +412,16 @@ fn rooted_successor_has_its_own_epoch_bootstrap_and_profile() {
     assert_eq!(actual, sha(&encode_archive_provenance(&expected).unwrap()));
     for (path, value) in [
         ("/epoch", json!(1000)),
-        ("/epoch", json!(1002)),
-        ("/origin/slot", json!(432_431_796)),
+        ("/epoch", json!(if epoch == 1001 { 1002 } else { 1001 })),
+        (
+            "/origin/kind",
+            json!(if epoch == 1001 {
+                "car-rooted-e1002"
+            } else {
+                "car-rooted-e1001"
+            }),
+        ),
+        ("/origin/slot", json!(slot + 1)),
         ("/origin/snapshot_hash", json!(ROOTED_HASH)),
         ("/origin/kind", json!("car-rooted-sbpf-vote-proof")),
         (

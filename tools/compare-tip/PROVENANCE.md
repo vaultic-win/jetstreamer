@@ -121,6 +121,16 @@ archive separately against the pinned generation and checksums.
 The digest identifies the build and expected input. The replay must
 still verify the restored Bank and all E1001 checkpoints.
 
+### E1002 with the loader minimum
+
+Use `"kind":"car-rooted-e1002"` and `epoch` 1002 with the independently
+reviewed [E1002 build](../../jetstreamer-node/snapshot-compat/extend/README.md).
+The E1000 Vote proof profile gains the suffix `-e1002`. Pin the exact
+producer revision, slot 432832020 and accounts hash
+`8zoT6PUrvg9siJ6jqmS4nXLL4Nd5pYb9K5qLuDiwVmui`. Check the versioned
+snapshot separately. Only replay can establish the SIMD-0431 activation
+and verify the restored Bank.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

@@ -450,9 +450,9 @@ const DEFAULT_ACCOUNTS_MAINTENANCE_ENABLED: bool = true;
 const DEFAULT_ACCOUNTS_MAINTENANCE_ROOT_STRIDE: u64 = if cfg!(rooted_proof) { 4 } else { 10 };
 const DEFAULT_ACCOUNTS_INDEX_ON_DISK: bool = false;
 const DEFAULT_READY_ENTRY_QUEUE_CAPACITY: usize = 8192;
-// A simulated retry cannot replace committed updates. The E1001 producer
+// A simulated retry cannot replace committed updates. Each successor producer
 // must report the first disagreement with the observed status.
-const MISMATCH_RETRY_ATTEMPTS: usize = if cfg!(rooted_e1001) { 0 } else { 10 };
+const MISMATCH_RETRY_ATTEMPTS: usize = if cfg!(rooted_successor) { 0 } else { 10 };
 /// Max prepared entry batches accumulated into one parallel execution wave.
 const MAX_WAVE_BATCHES: usize = 64;
 /// Max transactions accumulated into one parallel execution wave.
@@ -1163,8 +1163,14 @@ impl BankReplay {
                 .unwrap_or_else(|| *parent.collector_id());
             self.cursor.update_inflight_stage("new_from_parent");
             #[cfg(rooted_vote)]
+            let gates = if cfg!(rooted_e1002) {
+                "0406/0431"
+            } else {
+                "0406"
+            };
+            #[cfg(rooted_vote)]
             if !live_rooted::manifest::historical_parent(&parent, slot) {
-                let message = format!("unexpected SIMD-0406 parent at slot {slot}");
+                let message = format!("unexpected SIMD-{gates} parent at slot {slot}");
                 // A plain Bank lookup error skips this group of ready entries.
                 self.failure.record(message.clone());
                 return Err(message);
@@ -1172,7 +1178,7 @@ impl BankReplay {
             let mut next_bank = Bank::new_from_parent(parent, &collector_id, slot);
             #[cfg(rooted_vote)]
             if !live_rooted::manifest::historical_child(&next_bank) {
-                let message = format!("unexpected SIMD-0406 activation at slot {slot}");
+                let message = format!("unexpected SIMD-{gates} activation at slot {slot}");
                 self.failure.record(message.clone());
                 return Err(message);
             }
@@ -7209,8 +7215,8 @@ fn archive_generation_profile() -> String {
     let route = format!("{route}-vote-v1");
     #[cfg(rooted_proof)]
     let route = format!("{route}-proof-v1");
-    #[cfg(rooted_e1001)]
-    let route = format!("{route}-e1001");
+    #[cfg(rooted_successor)]
+    let route = format!("{route}-e{}", live_rooted::manifest::JOB_EPOCH);
     format!(
         "jetstreamer-node/{}/{route}@{}",
         env!("CARGO_PKG_VERSION"),
@@ -9469,19 +9475,19 @@ fn load_bank_from_snapshot_archive(
     }
     .map_err(|err| format!("failed to build bank from snapshot archive: {err}"))?;
 
-    #[cfg(rooted_e1001)]
+    #[cfg(rooted_successor)]
     if rooted {
         live_rooted::manifest::check_restored_bank(&bank)?;
     }
-    #[cfg(all(rooted_sbpf, not(rooted_e1001)))]
+    #[cfg(all(rooted_sbpf, not(rooted_successor)))]
     if rooted && !solana_runtime::serde_snapshot::rooted::e1000_sbpf_active(&bank.feature_set) {
         return Err("unexpected rooted sBPF feature activation".into());
     }
-    #[cfg(all(rooted_proof, not(rooted_e1001)))]
+    #[cfg(all(rooted_proof, not(rooted_successor)))]
     if rooted && !solana_runtime::serde_snapshot::rooted::e1000_proof_active(&bank.feature_set) {
         return Err("unexpected E1000 proof program feature activations".into());
     }
-    #[cfg(all(rooted_vote, not(rooted_e1001)))]
+    #[cfg(all(rooted_vote, not(rooted_successor)))]
     if rooted {
         if !solana_runtime::serde_snapshot::rooted::e1000_vote_active(&bank.feature_set) {
             return Err("unexpected E1000 vote feature activations".into());

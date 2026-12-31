@@ -1,0 +1,93 @@
+--- a/agave-feature-set/src/lib.rs
++++ b/agave-feature-set/src/lib.rs
+@@ -159,6 +159,8 @@
+                 .is_active(&fix_alt_bn128_multiplication_input_length::id()),
+             increase_tx_account_lock_limit: self.is_active(&increase_tx_account_lock_limit::id()),
+             enable_extend_program_checked: self.is_active(&enable_extend_program_checked::id()),
++            loader_v3_minimum_extend_program_size: self
++                .is_active(&loader_v3_minimum_extend_program_size::id()),
+             formalize_loaded_transaction_data_size: self
+                 .is_active(&formalize_loaded_transaction_data_size::id()),
+             disable_zk_elgamal_proof_program: self
+@@ -1119,6 +1121,10 @@
+     solana_pubkey::declare_id!("2oMRZEDWT2tqtYMofhmmfQ8SsjqUFzT6sYXppQDavxwz");
+ }
+
++pub mod loader_v3_minimum_extend_program_size {
++    solana_pubkey::declare_id!("YbbRLkvenrocjGPGyoQE4wjnvYzTgfsk38NFmcYK7a5");
++}
++
+ pub mod formalize_loaded_transaction_data_size {
+     solana_pubkey::declare_id!("DeS7sR48ZcFTUmt5FFEVDr1v1bh73aAbZiZq3SYr8Eh8");
+ }
+@@ -2105,6 +2111,10 @@
+             "Enable ExtendProgramChecked instruction",
+         ),
+         (
++            loader_v3_minimum_extend_program_size::id(),
++            "SIMD-0431: Loader V3 minimum extend program size",
++        ),
++        (
+             formalize_loaded_transaction_data_size::id(),
+             "SIMD-0186: Loaded transaction data size specification",
+         ),
+--- a/solana-svm-feature-set/src/lib.rs
++++ b/solana-svm-feature-set/src/lib.rs
+@@ -42,6 +42,7 @@
+     pub fix_alt_bn128_multiplication_input_length: bool,
+     pub increase_tx_account_lock_limit: bool,
+     pub enable_extend_program_checked: bool,
++    pub loader_v3_minimum_extend_program_size: bool,
+     pub formalize_loaded_transaction_data_size: bool,
+     pub disable_zk_elgamal_proof_program: bool,
+     pub reenable_zk_elgamal_proof_program: bool,
+@@ -92,6 +93,7 @@
+             fix_alt_bn128_multiplication_input_length: true,
+             increase_tx_account_lock_limit: true,
+             enable_extend_program_checked: true,
++            loader_v3_minimum_extend_program_size: true,
+             formalize_loaded_transaction_data_size: true,
+             disable_zk_elgamal_proof_program: true,
+             reenable_zk_elgamal_proof_program: true,
+--- a/solana-bpf-loader-program/src/lib.rs
++++ b/solana-bpf-loader-program/src/lib.rs
+@@ -59,6 +59,8 @@
+ const DEPRECATED_LOADER_COMPUTE_UNITS: u64 = 1_140;
+ #[cfg_attr(feature = "svm-internal", qualifiers(pub))]
+ const UPGRADEABLE_LOADER_COMPUTE_UNITS: u64 = 2_370;
++// SIMD-0431. The pinned loader-v3 interface 6.1.0 predates this constant.
++const MINIMUM_EXTEND_PROGRAM_BYTES: u32 = 10 * 1024;
+
+ thread_local! {
+     pub static MEMORY_POOL: RefCell<VmMemoryPool> = RefCell::new(VmMemoryPool::new());
+@@ -1317,6 +1319,30 @@
+         return Err(InstructionError::InvalidRealloc);
+     }
+
++    if invoke_context
++        .get_feature_set()
++        .loader_v3_minimum_extend_program_size
++    {
++        // SIMD-0431: Minimum Extend Program Size
++        //
++        // All extensions must be >= 10 KiB in additional_bytes, unless
++        // MAX_PERMITTED_DATA_LENGTH - current_len < 10 KiB. In that case,
++        // additional_bytes must be equal to the remaining free space.
++        let headroom = (MAX_PERMITTED_DATA_LENGTH as usize).saturating_sub(old_len);
++        if additional_bytes < MINIMUM_EXTEND_PROGRAM_BYTES
++            && (additional_bytes as usize) != headroom
++        {
++            ic_logger_msg!(
++                log_collector,
++                "ExtendProgram requires a minimum of {} additional bytes or to extend to maximum \
++                 size, but only {} were requested",
++                MINIMUM_EXTEND_PROGRAM_BYTES,
++                additional_bytes,
++            );
++            return Err(InstructionError::InvalidArgument);
++        }
++    }
++
+     let clock_slot = invoke_context
+         .get_sysvar_cache()
+         .get_clock()

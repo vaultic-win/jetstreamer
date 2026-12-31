@@ -461,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(rooted_e1001))]
+    #[cfg(not(rooted_successor))]
     fn rooted_transfer_replays_and_matches_the_independent_bank() -> Result<()> {
         run_transfer()
     }
@@ -471,6 +471,16 @@ mod tests {
     fn e1001_only_image_refuses_the_live_transfer() {
         let err = run_transfer().unwrap_err();
         assert_eq!(err.to_string(), "unexpected SIMD-0406 parent at slot 1");
+    }
+
+    #[test]
+    #[cfg(rooted_e1002)]
+    fn e1002_only_image_refuses_the_live_transfer() {
+        let err = run_transfer().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "unexpected SIMD-0406/0431 parent at slot 1"
+        );
     }
 
     fn run_transfer() -> Result<()> {
@@ -636,7 +646,7 @@ mod tests {
         malformed.block.transactions[0].transaction.message =
             solana_message::VersionedMessage::Legacy(Message::default());
         assert!(Root::checked(parent, 1, expected.bank_hash, malformed).is_err());
-        if cfg!(rooted_e1001) {
+        if cfg!(rooted_successor) {
             // Refusal precedes any recording. Leave the shared recorder untouched.
             return root.replay(&view, &replay, parent).map(|_| ());
         }
