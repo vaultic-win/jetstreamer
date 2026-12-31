@@ -2,7 +2,7 @@
 //! original failure of each. A common runtime alone never selects a ticket.
 use super::*;
 
-fn source(db: &State, cfg: &Config, n: u64, digest: &str) -> Result<WorkerRepair> {
+pub(super) fn source(db: &State, cfg: &Config, n: u64, digest: &str) -> Result<WorkerRepair> {
     let epoch = db.epoch(n)?;
     let fix = cfg
         .replay

@@ -1,5 +1,6 @@
-//! Apply a preapproved worker build through the same release path as bind.
+//! Enroll a preapproved worker through the same release path as bind.
 //! No retry grant, epoch transition or publication is issued here.
+mod reuse;
 use super::*;
 use crate::recovery::lane::{Offer, offer};
 use std::os::unix::fs::PermissionsExt;
@@ -119,6 +120,35 @@ fn clear(db: &State, r: &Runtime, p: &WorkerPolicy, stop: &AtomicBool) -> Result
     Ok(true)
 }
 
+fn target(db: &State, cfg: &Config, p: &WorkerPolicy, n: u64) -> Result<String> {
+    let id = open_ticket(db, n)?;
+    let e = db.epoch(n)?;
+    let job = get::<Value>(&db.conn, &format!("repair:{id}"))?.unwrap_or_default();
+    ensure!(
+        p.allows(n, now())
+            && !cfg.replay.worker_repairs.contains_key(&n)
+            && e.phase == Phase::Repair
+            && !e.held
+            && !e.imported
+            && e.owner.is_none()
+            && e.operation.is_none()
+            && e.landed.is_none()
+            && e.inventory == "missing"
+            && job["ready"].is_null()
+            && job["running"] != db.generation
+            && ready_for_dispatch(db, &e)?,
+        "repair target {n} is no longer available"
+    );
+    // Active campaigns keep status journals until landing. Verify the
+    // original publication and physical drain without retiring either.
+    r2::export_predecessor(db, &e)?;
+    ensure!(
+        dispatch::observed_source_clear(db, &cfg.destination, &e)?,
+        "occupied repair destination"
+    );
+    Ok(id)
+}
+
 pub(crate) fn additions(
     db: &State,
     original: &Config,
@@ -155,31 +185,7 @@ pub(crate) fn additions(
         "missing independent reviews"
     );
     for &n in proposal.reviews.keys() {
-        let id = open_ticket(db, n)?;
-        let e = db.epoch(n)?;
-        let job = get::<Value>(&db.conn, &format!("repair:{id}"))?.unwrap_or_default();
-        ensure!(
-            p.allows(n, now())
-                && !cfg.replay.worker_repairs.contains_key(&n)
-                && e.phase == Phase::Repair
-                && !e.held
-                && !e.imported
-                && e.owner.is_none()
-                && e.operation.is_none()
-                && e.landed.is_none()
-                && e.inventory == "missing"
-                && job["ready"].is_null()
-                && job["running"] != db.generation
-                && ready_for_dispatch(db, &e)?,
-            "repair target {n} is no longer available"
-        );
-        // Active campaigns keep status journals until landing. Verify the
-        // original publication and physical drain without retiring either.
-        r2::export_predecessor(db, &e)?;
-        ensure!(
-            dispatch::observed_source_clear(db, &cfg.destination, &e)?,
-            "occupied repair destination"
-        );
+        let id = target(db, &cfg, p, n)?;
         let fix = diagnostic::qualify_worker(
             db,
             n,
@@ -204,44 +210,49 @@ fn validate(db: &State, r: &Runtime, pin: &Binding, prior: &Binding) -> Result<(
     Ok((next, grant))
 }
 
-pub(in crate::engine) fn advance(db: &State, r: &Runtime, stop: &AtomicBool) -> Result<bool> {
-    let Some(policy) = r.release.worker_policy.as_ref() else {
-        return Ok(false);
-    };
-    if !clear(db, r, policy, stop)? {
-        return Ok(false);
+// A tested merge and a worker that produced a verified landing have
+// different evidence. They share the release lock, probes and adoption.
+enum Proposal {
+    Build(Offer),
+    Reuse(reuse::Offer),
+}
+
+impl Proposal {
+    fn select(db: &State, r: &Runtime, policy: &WorkerPolicy) -> Result<Option<Self>> {
+        if let Some(proposal) = offer(db, &r.cfg, policy)? {
+            return Ok(Some(Self::Build(proposal)));
+        }
+        Ok(reuse::select(db, &r.cfg, &r.release, policy)?.map(Self::Reuse))
     }
-    let Some(proposal) = offer(db, &r.cfg, policy)? else {
-        return Ok(false);
-    };
-    let directory = File::open(&db.dir)?;
-    FileExt::try_lock_exclusive(&directory).context("another release bind is in progress")?;
-    let prior = r.binding.as_ref().context("missing active binding")?;
-    r.check_binding(db)?;
-    executable_volume(&db.config.root)?;
-    executable_volume(&proposal.image.path)?;
-    let (mut next, grant) = additions(db, &r.cfg, &r.release, policy, &proposal)?;
-    let dir = db.dir.join("qualified-workers");
-    next.ownership = seal(&dir, &grant)?;
-    let pin = Binding {
-        campaign: db.config.id,
-        config: seal(&dir, &next)?,
-    };
-    let (_, checked) = validate(db, r, &pin, prior)?;
-    probe_sender(&checked)?;
-    let (next, _) = validate(db, r, &pin, prior)?;
-    db.transaction(|c| {
-        ensure!(
-            clear(db, r, policy, stop)?,
-            "repair reviews changed during worker probes"
-        );
-        let (expected, grant) = additions(db, &r.cfg, &r.release, policy, &proposal)?;
-        ensure!(
-            expected.replay.worker_repairs == next.replay.worker_repairs
-                && next.ownership.sha256 == sha(serde_json::to_vec(&grant)?),
-            "worker evidence changed"
-        );
-        crate::recovery::lane::retain_build(db, &next, policy, &proposal, &pin.config.sha256)?;
+
+    fn image(&self) -> &replay::Bound {
+        match self {
+            Self::Build(build) => &build.image,
+            Self::Reuse(offer) => &offer.source.fix.worker,
+        }
+    }
+
+    fn prepare(&self, db: &State, r: &Runtime, policy: &WorkerPolicy) -> Result<(Config, Release)> {
+        match self {
+            Self::Build(build) => additions(db, &r.cfg, &r.release, policy, build),
+            Self::Reuse(offer) => offer.prepare(db, &r.cfg, &r.release, policy),
+        }
+    }
+
+    fn record(
+        &self,
+        db: &State,
+        next: &Config,
+        policy: &WorkerPolicy,
+        prior: &Binding,
+        pin: &Binding,
+    ) -> Result<()> {
+        let c = &db.conn;
+        let proposal = match self {
+            Self::Build(build) => build,
+            Self::Reuse(offer) => return offer.record(db, next, policy, prior, pin),
+        };
+        crate::recovery::lane::retain_build(db, next, policy, proposal, &pin.config.sha256)?;
         for (&n, review) in &proposal.reviews {
             let data = json!({"campaign":db.config.id,"epoch":n,"source":proposal.source,
              "previous":prior.config.sha256,"binding":pin.config.sha256,"policy":policy.digest()?,
@@ -251,6 +262,50 @@ pub(in crate::engine) fn advance(db: &State, r: &Runtime, stop: &AtomicBool) -> 
             event(c, Some(n), KIND, &receipt)?;
         }
         Ok(())
+    }
+}
+
+pub(in crate::engine) fn advance(db: &State, r: &Runtime, stop: &AtomicBool) -> Result<bool> {
+    let Some(policy) = r.release.worker_policy.as_ref() else {
+        return Ok(false);
+    };
+    if !clear(db, r, policy, stop)? {
+        return Ok(false);
+    }
+    let Some(proposal) = Proposal::select(db, r, policy)? else {
+        return Ok(false);
+    };
+    let directory = File::open(&db.dir)?;
+    FileExt::try_lock_exclusive(&directory).context("another release bind is in progress")?;
+    let prior = r.binding.as_ref().context("missing active binding")?;
+    r.check_binding(db)?;
+    executable_volume(&db.config.root)?;
+    executable_volume(&proposal.image().path)?;
+    let (mut next, grant) = proposal.prepare(db, r, policy)?;
+    let dir = db.dir.join("qualified-workers");
+    next.ownership = seal(&dir, &grant)?;
+    let pin = Binding {
+        campaign: db.config.id,
+        config: seal(&dir, &next)?,
+    };
+    let (_, checked) = validate(db, r, &pin, prior)?;
+    probe_sender(&checked)?;
+    let (next, _) = validate(db, r, &pin, prior)?;
+    if let Proposal::Reuse(offer) = &proposal {
+        offer.check_basis(db, &next)?;
+    }
+    db.transaction(|_| {
+        ensure!(
+            clear(db, r, policy, stop)?,
+            "repair reviews changed during worker probes"
+        );
+        let (expected, grant) = proposal.prepare(db, r, policy)?;
+        ensure!(
+            expected.replay.worker_repairs == next.replay.worker_repairs
+                && next.ownership.sha256 == sha(serde_json::to_vec(&grant)?),
+            "worker evidence changed"
+        );
+        proposal.record(db, &next, policy, prior, &pin)
     })?;
     // Before the rename a crash leaves only inactive, content-addressed
     // files. After it, ordinary follow validates and records adoption.
@@ -277,6 +332,7 @@ mod tests {
             first: 290,
             only_epochs: None,
             allow_retired_comparisons: false,
+            allow_landed_workers: false,
             last: 291,
             base_revision: "1".repeat(40),
             base_worker_sha256: fix.base_worker_sha256.clone(),
@@ -327,18 +383,20 @@ mod tests {
         });
         let dense: WorkerPolicy = serde_json::from_value(wire.clone())?;
         assert_eq!(serde_json::to_value(&dense)?, wire);
-        let mut explicit = wire.clone();
-        explicit["allow_retired_comparisons"] = json!(false);
-        let off: WorkerPolicy = serde_json::from_value(explicit.clone())?;
-        assert_eq!(off.digest()?, dense.digest()?);
-        assert_eq!(serde_json::to_value(&off)?, wire);
-        explicit["allow_retired_comparisons"] = json!(true);
-        let on: WorkerPolicy = serde_json::from_value(explicit.clone())?;
-        assert_ne!(on.digest()?, dense.digest()?);
-        assert_eq!(serde_json::to_value(&on)?, explicit);
-        for bad in [Value::Null, json!(1), json!("true"), json!([])] {
-            explicit["allow_retired_comparisons"] = bad;
-            assert!(serde_json::from_value::<WorkerPolicy>(explicit.clone()).is_err());
+        for flag in ["allow_retired_comparisons", "allow_landed_workers"] {
+            let mut explicit = wire.clone();
+            explicit[flag] = json!(false);
+            let off: WorkerPolicy = serde_json::from_value(explicit.clone())?;
+            assert_eq!(off.digest()?, dense.digest()?);
+            assert_eq!(serde_json::to_value(&off)?, wire);
+            explicit[flag] = json!(true);
+            let on: WorkerPolicy = serde_json::from_value(explicit.clone())?;
+            assert_ne!(on.digest()?, dense.digest()?);
+            assert_eq!(serde_json::to_value(&on)?, explicit);
+            for bad in [Value::Null, json!(1), json!("true"), json!([])] {
+                explicit[flag] = bad;
+                assert!(serde_json::from_value::<WorkerPolicy>(explicit.clone()).is_err());
+            }
         }
         assert!(dense.validate(&cfg, &owner).is_err());
         wire["only_epochs"] = json!(selected);

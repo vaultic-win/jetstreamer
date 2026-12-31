@@ -13,7 +13,7 @@ use agent::review::Review;
 pub(crate) use comparison::{confirmed_deploy, confirmed_ed25519, confirmed_vm_call};
 use rusqlite::Connection;
 pub(super) use shared::panel::recover as recover_comparisons;
-pub(crate) use shared::{Offer, offer, retain_build};
+pub(crate) use shared::{Offer, landed_recipient, offer, retain_build};
 use std::collections::BTreeSet;
 
 const GENERATION: &str = "lane-agent-generation";

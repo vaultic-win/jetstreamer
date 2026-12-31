@@ -4,6 +4,8 @@ use super::*;
 use consensus::{Agreement, Family, Vote};
 use uuid::Uuid;
 pub(super) mod panel;
+mod recipient;
+pub(crate) use recipient::landed_recipient;
 pub(super) mod retained;
 pub(crate) use retained::retain_build;
 

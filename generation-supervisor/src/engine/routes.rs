@@ -153,6 +153,13 @@ pub(super) struct Fence {
     pub(super) existing_proofs: BTreeMap<u64, r2::Bound>,
 }
 impl Fence {
+    pub(super) fn config(&self) -> Result<Config> {
+        self.binding
+            .as_ref()
+            .context("missing bound config")?
+            .config()
+    }
+
     #[cfg(test)]
     pub(super) fn test_ownership(ownership: r2::Bound) -> Self {
         Self {

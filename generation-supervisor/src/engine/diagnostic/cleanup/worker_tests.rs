@@ -195,6 +195,14 @@ pub(crate) fn add_signed_case(db: &State, n: u64) -> Result<(tempfile::TempDir, 
 // A full diagnostic from before ledger promotion. Its private workspace
 // retired, leaving the original failure and the scoped guardian receipts.
 pub(crate) fn add_completed_case(db: &State, n: u64) -> Result<(tempfile::TempDir, String)> {
+    completed_with_lag(db, n, 0)
+}
+
+pub(crate) fn completed_with_lag(
+    db: &State,
+    n: u64,
+    lag: u64,
+) -> Result<(tempfile::TempDir, String)> {
     let (tmp, _, _, _, mut original, mut order, result) = fixture()?;
     original.generation = db.generation;
     order.generation = db.generation;
@@ -219,7 +227,7 @@ pub(crate) fn add_completed_case(db: &State, n: u64) -> Result<(tempfile::TempDi
     e.sample.execution = Some(ExecutionSample {
         at: r.observed,
         current: None,
-        applied: Some(last),
+        applied: Some(last - lag),
     });
     finish(db, &mut e, &diag, Some(&r))?;
     retire(db, &diag, i64::MAX, || Ok(()))?;

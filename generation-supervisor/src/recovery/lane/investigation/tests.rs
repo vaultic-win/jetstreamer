@@ -619,6 +619,7 @@ fn rejected_label_never_bypasses_a_pending_or_shared_merge() -> Result<()> {
         last: 295,
         only_epochs: None,
         allow_retired_comparisons: false,
+        allow_landed_workers: false,
         base_revision: "1".repeat(40),
         base_worker_sha256: sha("original"),
         valid_until: now() + 100,

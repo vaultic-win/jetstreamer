@@ -170,6 +170,7 @@ fn enrolled_merge_guard_is_scoped_and_keeps_existing_receipts() -> Result<()> {
         only_epochs: Some(vec![274, n, 295]),
         base_worker_sha256: cfg.replay.workers["solana-v1.8.11"].sha256.clone(),
         allow_retired_comparisons: false,
+        allow_landed_workers: false,
         base_revision: "1".repeat(40),
         valid_until: now() + 600,
     };
@@ -492,6 +493,7 @@ fn release_scenario(only_epochs: Option<Vec<u64>>, individual: bool) -> Result<(
         first: 274,
         only_epochs,
         allow_retired_comparisons: individual,
+        allow_landed_workers: false,
         last: 295,
         base_revision: "1".repeat(40),
         valid_until: now() + 3600,

@@ -574,6 +574,16 @@ A late enrollment can change the release while another agent is returning its de
 
 Each selected epoch can enroll one worker under this policy. A later proposal for a different worker edit leaves the enrolled receipt intact and blocks sharing within that failure group. The agent can still assess the existing worker. A second fix needs a new release. The controller can check whether an earlier push landed, but cannot push another worker change for that epoch under this policy.
 
+#### Offer a worker that delivered a historical epoch
+
+Set `"allow_landed_workers": true` in `worker_policy` to let the coordinator offer a proven worker to the selected repair agents without asking the issuer about each ticket. The option defaults to false. It applies only to historical `solana-v1.8.11` epochs below 1000. It leaves E1000+ and live capture unchanged. Use `allow_retired_comparisons` separately to authorize proposals for new builds.
+
+Before pruning the production records, the controller checks the retry grant, the worker used for replay, the archive and the successful delivery. When they match, it retains a digest receipt and records `worker_landing_verified`. If it cannot verify the enrollment or production records, it records `worker_landing_unavailable` and leaves the delivery intact.
+
+The source epoch may fall outside `only_epochs`, but must remain in the same exclusive assignment with the same original worker hash. The controller checks the current authenticated archive and marker against the compact landing and requires status retirement. If different builds qualify, select one manually.
+
+Each recipient needs an open local repair and its own completed diagnostic with a verified drain and workspace removal. A hold, competing review or exhausted retry budget blocks the offer. The controller checks the proposed release and probes the worker before binding it. Look for `landed_worker_offer` followed by `release_bound` with the same config digest. Each agent must still approve its own one-use retry. If an agent declines, its ticket stays open with the worker pinned. Switching workers requires a new release. The controller checks capacity and ownership before dispatch.
+
 #### Qualify a v1.8.11 worker for related failures
 
 Build the ordinary package with its pinned toolchain from `historical-runtime/v1_8_11` using `cargo build --release --locked --offline -p jetstreamer-historical-worker-v1-8-11`. Verify the reviewed commit and install a separate, immutable executable. The default profile resolves the mainnet feature accounts at Bank restore and activation. It reads activation state from the accounts. It does not force success or set a slot by epoch number.
@@ -591,7 +601,7 @@ Keep the shared worker, all observer pins, ownership scope and policies unchange
 
 Use a controller and monitor that understand these fields. Check the release before binding it. Both release paths verify the original assignment and physical drain. Manual enrollment accepts a completed or failed diagnostic. Automatic enrollment follows the evidence rules in the active worker policy. Binding and adoption require a valid `--probe-worker-mainnet-features-v1` response and rejection of all twelve diagnostic probes. Existing operations keep their original plans.
 
-**Expanding after a trial.** Before cleanup, retain the trial’s verified replay order, worker hash, retry receipt and link to the delivered archive. After cleanup, the compact landing proves the archive, marker and boundaries. It omits the producing executable. Check the retained records against the enrolled worker before reusing it. Identify related failures from each ticket’s evidence. Sharing a runtime alone is insufficient.
+**Expanding after a trial.** For manual selection, check the retained production records against the enrolled worker. Older compact landings prove the archive, marker and boundaries but omit the producing executable. Without a separate worker receipt the coordinator cannot offer that worker automatically. Identify related failures from each ticket’s evidence. Sharing a runtime alone is insufficient.
 
 To draft one release for several related failures, give the planner the adopted config digest, the trial epoch, its compact landing digest and a comma-separated list of reviewed epochs.
 

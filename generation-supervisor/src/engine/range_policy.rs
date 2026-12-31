@@ -18,6 +18,10 @@ pub struct WorkerPolicy {
     // Earlier issuers authorized builds only on a signed failed comparison.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_retired_comparisons: bool,
+    // Permit an offer to the repair agent after a proven local delivery.
+    // The agent must still approve a separate retry for each ticket.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_landed_workers: bool,
     pub base_revision: String,
     pub base_worker_sha256: String,
     pub valid_until: i64,
@@ -41,6 +45,7 @@ impl WorkerPolicy {
     pub(crate) fn validate(&self, cfg: &Config, owner: &Release) -> Result<()> {
         ensure!(
             self.first <= self.last
+                && (!self.allow_landed_workers || self.last < 1000)
                 && self.last - self.first < 1000
                 && self.valid_until > 0
                 && self.valid_until <= owner.valid_until

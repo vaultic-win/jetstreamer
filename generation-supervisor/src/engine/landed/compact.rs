@@ -6,6 +6,7 @@ use super::*;
 use rusqlite::OptionalExtension;
 mod metrics;
 mod settings;
+pub(in crate::engine) mod worker;
 pub use metrics::restore_stats;
 
 const FORMAT: &str = "generation-supervisor-done-v1";
@@ -321,6 +322,9 @@ pub(super) fn run(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Resul
     }
     retired(db, n)?;
     let endpoint = r2::checked_saved(&db.conn, &permit.delivery, n, Some(&permit.archive.path))?;
+    // Measure the enrolled worker outside the write transaction. A landing
+    // remains valid even if we can no longer establish its worker provenance.
+    let candidate = worker::prepare(permit);
     permit.confirm(true)?;
     let pair: r2::Pair = serde_json::from_value(permit.delivery["pair"].clone())?;
     let body = serde_json::to_value(Done {
@@ -348,6 +352,11 @@ pub(super) fn run(db: &State, storage: &Store<'_>, permit: &Permit<'_>) -> Resul
                 Ok((r.get(0)?, r.get(1)?))
             })?;
         let digest = sha(serde_json::to_vec(&(id, at, &body))?);
+        match &candidate {
+            Ok(Some(candidate)) => worker::retain(permit, &e, candidate, &digest)?,
+            Ok(None) => (),
+            Err(_) => worker::unavailable(c, n, &digest, "enrollment")?,
+        }
         let proof = json!({"digest":digest, "done":body});
         c.execute(
             "UPDATE settings SET v=json_remove(v,?1)

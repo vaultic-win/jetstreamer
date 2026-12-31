@@ -555,6 +555,9 @@ fn incident_count(c: &Connection, t: &Ticket) -> Result<u32> {
         |r| r.get(0),
     )?)
 }
+pub(crate) fn within_budget(c: &Connection, ticket: &str, limit: u32) -> Result<bool> {
+    Ok(incident_count(c, &lookup(c, ticket)?)? <= limit)
+}
 fn pending(c: &Connection, t: &Ticket) -> Result<bool> {
     let e = loaded(c, t.epoch)?;
     Ok(e.attempt == t.attempt
