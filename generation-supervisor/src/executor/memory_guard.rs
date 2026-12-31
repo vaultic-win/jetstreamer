@@ -18,10 +18,7 @@ pub(super) struct Stop {
 }
 
 fn selected(order: &Order) -> bool {
-    matches!(order.action, Action::Replay)
-        && order.system_scope.is_some()
-        && (1000..=1001).contains(&order.plan.epoch)
-        && order.trace_sender.is_none()
+    rooted_memory::selected(order) && order.system_scope.is_some() && order.trace_sender.is_none()
 }
 
 fn read(group: &Path, limit: u64) -> Result<Option<Stop>> {
@@ -170,8 +167,11 @@ mod tests {
         assert!(selected(&order));
         order.plan.epoch = 999;
         assert!(!selected(&order));
+        for epoch in [1001, 1002, 1034] {
+            order.plan.epoch = epoch;
+            assert!(selected(&order));
+        }
         order.plan.epoch = 1001;
-        assert!(selected(&order));
         let (mut rf, p) = super::super::tests::stopped_fixture(&order)?;
         assert!(arm(&order, &rf.owner).is_err());
         rf.owner.cgroup = format!("/system.slice/{}", order.unit());

@@ -157,9 +157,13 @@ pub fn latest(c: &Connection) -> Result<Option<Plan>> {
 pub struct Limits {
     pub floor: u64,
     pub max_lanes: usize,
-    /// Opt in to kernel-enforced device limits on a single PID 1 lane.
+    /// Kernel-enforced limits on each PID 1 scope.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_scope: Option<crate::executor::SystemLimits>,
+    /// Additional explicit ceiling for all worker scopes together. Without
+    /// this bound, PID 1 execution remains restricted to one lane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_scope_budget: Option<crate::executor::SystemLimits>,
     /// Enable feedback scaling from this initial target up to max_lanes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_lanes: Option<usize>,
@@ -189,6 +193,7 @@ impl Default for Limits {
             floor: 200 * GB,
             max_lanes: 16,
             system_scope: None,
+            system_scope_budget: None,
             initial_lanes: None,
             staging: 10 * GB,
             ram_per_lane: 196 * GIB,
@@ -209,13 +214,17 @@ impl Default for Limits {
     }
 }
 impl Limits {
-    /// An SMT trial has to fit the complete warmup before dispatch. Once a
-    /// lane generates, running() prices its actual working set as usual.
+    /// The estimate is independent of CPU placement. It never changes MemoryMax.
     pub(crate) fn startup_ram(&self, model: &crate::memory::Model, e: &Epoch) -> u64 {
+        model.replay(e, self.ram_per_lane)
+    }
+
+    pub(crate) fn intake_ram(&self, startup: u64) -> u64 {
+        let minimum = self.ram_per_lane.min(4 * GIB);
         if self.smt_overflow {
-            self.ram_per_lane
+            minimum.max(startup)
         } else {
-            model.replay(e, self.ram_per_lane)
+            minimum
         }
     }
 
@@ -235,11 +244,23 @@ impl Limits {
 
     pub fn validate(&self) -> Result<()> {
         if let Some(scope) = &self.system_scope {
-            scope.validate()?;
             ensure!(
-                self.max_lanes == 1
-                    && scope.cpu_quota_percent as usize <= self.cpu_per_lane.saturating_mul(100),
-                "system scopes require one lane and a quota within its CPU allocation"
+                scope.cpu_quota_percent as usize <= self.cpu_per_lane.saturating_mul(100),
+                "system scope quota exceeds the lane CPU allocation"
+            );
+            if let Some(budget) = &self.system_scope_budget {
+                scope.check_budget(self.max_lanes, budget)?;
+            } else {
+                ensure!(
+                    self.max_lanes == 1,
+                    "parallel system scopes require an aggregate budget"
+                );
+                scope.validate()?;
+            }
+        } else {
+            ensure!(
+                self.system_scope_budget.is_none(),
+                "scope budget without per-lane limits"
             );
         }
         ensure!(
@@ -957,6 +978,7 @@ fn lifetime(e: &Epoch, limits: &Limits, jet: u64, cache: u64, snapshot: Option<u
 
 #[derive(Default)]
 struct StageEstimates {
+    ram: BTreeMap<u64, u64>,
     repairs: BTreeMap<u64, repair::Wait>,
     reuse: BTreeSet<uuid::Uuid>,
 }
@@ -1590,7 +1612,6 @@ fn task<'a>(
         needs[i] = Use {
             lanes: 1,
             ram: match i {
-                INTAKE if l.smt_overflow && !live => l.ram_per_lane,
                 INTAKE => l.ram_per_lane.min(4 * GIB),
                 REPLAY | DIAGNOSTIC => l.ram_per_lane,
                 _ => publisher_ram(l),
@@ -1997,9 +2018,8 @@ fn score(rows: &[Forecast]) -> (i64, i128) {
 }
 /// Unassigned epochs have no runtime profile yet. After the assumed
 /// handoff and a cold start, the controller will reprice a producing lane
-/// from its own samples. For planning use the largest headroom-adjusted
-/// price seen across fresh local production workers in the same 100 epochs.
-/// Never borrow from diagnostics, another range, or an unobserved cohort.
+/// from its own samples. Require two nearby live producers before projecting
+/// this transition, then use the same reservation as a known replay.
 fn forecast_generation(
     jobs: &mut [Task<'_>],
     model: &crate::memory::Model,
@@ -2008,7 +2028,7 @@ fn forecast_generation(
     l: &Limits,
     at: i64,
 ) {
-    let mut groups = BTreeMap::<u64, (BTreeSet<uuid::Uuid>, u64)>::new();
+    let mut peers = BTreeMap::new();
     for job in jobs.iter() {
         let e = job.epoch;
         if e.phase == Phase::Generate
@@ -2019,11 +2039,9 @@ fn forecast_generation(
             && counters(e, Phase::Generate).is_some()
             && let Some(id) = e.operation
             && let Some(m) = crate::memory::local(e, &cfg.node, &host.boot, at)
-            && m.anon > 0
+            && crate::memory::training(e, &e.sample, m)
         {
-            let (ids, high) = groups.entry((e.epoch - 1) / 100).or_default();
-            ids.insert(id);
-            *high = (*high).max(model.replay(e, l.ram_per_lane));
+            peers.insert(e.epoch, id);
         }
     }
     for job in jobs {
@@ -2038,11 +2056,10 @@ fn forecast_generation(
                 .stages
                 .windows(2)
                 .any(|w| w[0].phase == Phase::Warmup && w[1].phase == Phase::Generate)
-            && let Some((ids, high)) = groups.get(&((e.epoch - 1) / 100))
-            && ids.len() >= 2
-            && *high < job.needs[REPLAY].ram
+            && crate::memory::has_live_pair(e.epoch, &peers)
         {
-            job.generation_ram = Some(*high);
+            let price = l.startup_ram(model, e);
+            job.generation_ram = (price < job.needs[REPLAY].ram).then_some(price);
         }
     }
 }
@@ -2058,11 +2075,21 @@ pub fn forecast(
 ) -> Result<Plan> {
     let mut effective = l.clone();
     effective.max_lanes = Concurrency::default().limit(l);
-    forecast_with_storage(cfg, rows, &effective, h, obs, paused, at, &[])
+    forecast_with_history(
+        cfg,
+        rows,
+        &effective,
+        h,
+        obs,
+        paused,
+        at,
+        &[],
+        crate::memory::history::shared()?,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn forecast_with_storage(
+fn forecast_with_history(
     cfg: &Campaign,
     rows: &[Epoch],
     l: &Limits,
@@ -2071,6 +2098,7 @@ fn forecast_with_storage(
     paused: bool,
     at: i64,
     storage: &[StorageSummary],
+    ram: BTreeMap<u64, u64>,
 ) -> Result<Plan> {
     scoped_forecast(
         cfg,
@@ -2085,7 +2113,10 @@ fn forecast_with_storage(
         None,
         &mut ratio::History::default(),
         0,
-        &StageEstimates::default(),
+        &StageEstimates {
+            ram,
+            ..Default::default()
+        },
         None,
     )
 }
@@ -2167,13 +2198,25 @@ fn scoped_forecast(
         .saturating_sub(l.guard_margin);
     let mut active = Use::default();
     let mut available = h.ram;
-    let model = crate::memory::Model::observe(rows.iter(), &cfg.node, &h.boot, at);
+    let model = crate::memory::Model::observe(rows.iter(), &cfg.node, &h.boot, at)
+        .with_history(&estimates.ram);
     for j in &mut jobs {
         let e = j.epoch;
         // Upcoming replays, including those currently downloading, get
         // the same physical reservation as a new start in engine::fit.
-        if j.needs[REPLAY].lanes != 0 && !(j.live() && window(j.stages[0].phase) == REPLAY) {
-            j.needs[REPLAY].ram = l.startup_ram(&model, e);
+        let startup = l.startup_ram(&model, e);
+        if let Some(portable) = &mut j.portable_return {
+            portable.ram = startup;
+        }
+        if !j.live() && j.needs[INTAKE].lanes > 0 {
+            j.needs[INTAKE].ram = l.intake_ram(startup);
+        }
+        // An unassigned placeholder has no executable or snapshot. Its
+        // conditional transition is handled separately in forecast_generation.
+        let placeholder = j.blocked && e.snapshot_bytes == 0 && e.profile == "default";
+        let running = j.live() && window(j.stages[0].phase) == REPLAY;
+        if j.needs[REPLAY].lanes > 0 && !running && !placeholder {
+            j.needs[REPLAY].ram = startup;
         }
         if j.live()
             && let Some(stage) = j.stages.first()
@@ -2533,6 +2576,7 @@ pub(crate) fn replan_for(db: &State, l: &Limits, assigned: Option<&BTreeSet<u64>
         &mut history,
         scale.proven,
         &StageEstimates {
+            ram: crate::memory::history::load(&db.conn)?,
             repairs: repair::estimates(&db.conn, &rows, &effective, at)?,
             reuse: reused_archives(&db.conn, &rows)?,
         },
@@ -2566,6 +2610,35 @@ mod tests {
     use super::*;
     use uuid::Uuid;
     const AT: i64 = 1_800_000_000;
+
+    // Fixed fixtures cannot depend on which operators last published samples.
+    fn forecast(
+        c: &Campaign,
+        rows: &[Epoch],
+        l: &Limits,
+        h: &Host,
+        obs: &[Observation],
+        paused: bool,
+        at: i64,
+    ) -> Result<Plan> {
+        let mut effective = l.clone();
+        effective.max_lanes = Concurrency::default().limit(l);
+        forecast_with_storage(c, rows, &effective, h, obs, paused, at, &[])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forecast_with_storage(
+        c: &Campaign,
+        rows: &[Epoch],
+        l: &Limits,
+        h: &Host,
+        obs: &[Observation],
+        paused: bool,
+        at: i64,
+        storage: &[StorageSummary],
+    ) -> Result<Plan> {
+        forecast_with_history(c, rows, l, h, obs, paused, at, storage, BTreeMap::new())
+    }
 
     #[test]
     fn host_ram_requires_one_unambiguous_measurement() -> Result<()> {
@@ -3343,6 +3416,8 @@ mod tests {
         Ok(())
     }
 
+    const REPLAY_PRICE: u64 = 64 * GIB;
+
     fn generating(e: &mut Epoch, l: &Limits) {
         e.phase = Phase::Generate;
         active(e, l.ram_per_lane);
@@ -3997,7 +4072,9 @@ mod tests {
         for constraint in ["RAM", "disk", "CPU"] {
             let mut tight = h.clone();
             match constraint {
-                "RAM" => tight.ram = l.ram_floor + 2 * l.ram_per_lane - 1,
+                "RAM" => {
+                    tight.ram = l.ram_floor + l.ram_per_lane + crate::memory::FALLBACK_BYTES - 1
+                }
                 "disk" => tight.free = l.floor + 2 * l.guard_margin + private - 1,
                 _ => tight.cores.truncate(2 * l.cpu_per_lane - 1),
             }
@@ -4027,7 +4104,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_headroom_is_3333_basis_points_above_the_largest_matching_peak() {
+    fn replay_reserves_the_largest_nearby_peak_without_a_surcharge() {
         let (_, mut rows, l, h) = fixture(3);
         for e in &mut rows[..2] {
             generating(e, &l);
@@ -4037,18 +4114,89 @@ mod tests {
             let model = crate::memory::Model::observe(rows.iter(), "host", &h.boot, AT);
             model.replay(&rows[2], limit)
         };
-        assert_eq!(price(&rows), limit / 2);
+        assert_eq!(price(&rows), REPLAY_PRICE);
         let peak = 80_000_000_000;
         rows[0].sample.memory.as_mut().unwrap().peak_working = peak;
-        assert_eq!(price(&rows), 106_664_000_000);
+        assert_eq!(price(&rows), peak);
         rows[1].sample.memory.as_mut().unwrap().peak_working = peak + 1;
-        assert_eq!(price(&rows), 106_664_000_002);
+        assert_eq!(price(&rows), peak + 1);
         rows[1].sample.memory.as_mut().unwrap().peak_working = u64::MAX;
         assert_eq!(price(&rows), limit);
         rows[1].sample.at -= Sample::FRESH_SECS + 1;
-        assert_eq!(price(&rows), 106_664_000_000);
+        assert_eq!(price(&rows), peak);
         rows[2].profile = "unseen".into();
-        assert_eq!(price(&rows), limit);
+        assert_eq!(price(&rows), peak);
+        rows[0].sample.at -= Sample::FRESH_SECS + 1;
+        assert_eq!(price(&rows), 80 * GB);
+    }
+
+    #[test]
+    fn prior_live_reservation_is_a_ceiling_even_across_era_boundaries() {
+        let (_, mut rows, l, h) = fixture(2);
+        generating(&mut rows[0], &l);
+        let model = crate::memory::Model::observe(rows.iter(), "host", &h.boot, AT)
+            .with_history(&BTreeMap::from([(200, 190 * GIB)]));
+        assert_eq!(model.replay(&rows[1], l.ram_per_lane), l.ram_per_lane / 2);
+        let limited = 120 * GIB;
+        assert_eq!(
+            model.replay(&rows[1], limited),
+            (64 * GIB * 13_333).div_ceil(10_000)
+        );
+        // Running prices still cover the owner's own observed peak.
+        rows[0].sample.memory.as_mut().unwrap().peak_working = 150 * GIB;
+        assert_eq!(
+            model
+                .running(&rows[0], l.ram_per_lane, "host", &h.boot, AT)
+                .0,
+            150 * GIB
+        );
+    }
+
+    #[test]
+    fn new_era_prices_cold_and_measured_lanes_at_the_exact_byte_boundary() -> Result<()> {
+        let (mut c, mut rows, mut l, mut h) = fixture(6);
+        c.first = 1001;
+        c.last = 1006;
+        l.ram_floor = 112 * GIB;
+        l.ram_per_lane = 288 * GIB;
+        l.cpu_per_lane = 4;
+        l.max_lanes = 6;
+        l.system_scope = scoped_snapshot().2.system_scope;
+        assert!(l.validate().is_err());
+        let mut budget = l.system_scope.clone().unwrap();
+        budget.cpu_quota_percent *= 6;
+        for d in &mut budget.devices {
+            d.read_bps *= 6;
+            d.write_bps *= 6;
+        }
+        l.system_scope_budget = Some(budget);
+        l.validate()?;
+        let mut invalid = l.clone();
+        invalid.system_scope = None;
+        assert!(invalid.validate().is_err());
+        invalid = l.clone();
+        invalid.max_lanes += 1;
+        assert!(invalid.validate().is_err());
+        h.cores = (0..24).collect();
+        for (i, e) in rows.iter_mut().enumerate() {
+            e.epoch = c.first + i as u64;
+            e.profile = crate::replay::AGAVE_V3.into();
+        }
+        for (history, price) in [
+            (BTreeMap::new(), 80 * GB),
+            (BTreeMap::from([(1000, 60 * GB)]), 60 * GB),
+        ] {
+            let run = |host: &Host| {
+                forecast_with_history(&c, &rows, &l, host, &[], false, AT, &[], history.clone())
+            };
+            h.ram = l.ram_floor + 5 * price;
+            assert_eq!(run(&h)?.slots, 5);
+            h.ram -= 1;
+            assert_eq!(run(&h)?.slots, 4);
+            h.ram = 503 * GIB;
+            assert_eq!(run(&h)?.slots, if history.is_empty() { 5 } else { 6 });
+        }
+        Ok(())
     }
 
     #[test]
@@ -4070,7 +4218,7 @@ mod tests {
         assert_eq!(charge(e, AT), ((13_333 * GIB).div_ceil(100), 60 * GIB));
         assert_eq!(charge(e, AT + 21), (limit, 0));
         // Neither other replays nor a new startup learn this diagnostic's peak.
-        assert_eq!(model.replay(&rows[0], limit), limit / 2);
+        assert_eq!(model.replay(&rows[0], limit), REPLAY_PRICE);
         let only = crate::memory::Model::observe([e].into_iter(), "host", &h.boot, AT);
         assert_eq!(only.running(e, limit, "host", &h.boot, AT).0, limit);
         let mut low = e.clone();
@@ -4130,7 +4278,7 @@ mod tests {
         let price = |e| model.running(e, limit, "host", &h.boot, AT);
         let reserve = (13_333 * GIB).div_ceil(100);
         assert_eq!(price(&rows[0]), (reserve, 60 * GIB));
-        assert_eq!(model.replay(&rows[1], limit), limit);
+        assert_eq!(model.replay(&rows[1], limit), 80 * GB);
         let mut peer = rows[1].clone();
         generating(&mut peer, &l);
         let before = crate::memory::Model::observe([&peer].into_iter(), "host", &h.boot, AT);
@@ -4138,8 +4286,8 @@ mod tests {
             before.running(&rows[0], limit, "host", &h.boot, AT),
             price(&rows[0])
         );
-        // No production sample remains. The next replay still needs a full start.
-        h.ram = l.ram_floor + reserve - 60 * GIB + limit;
+        // A diagnostic cannot change the next production replay's fallback.
+        h.ram = l.ram_floor + reserve - 60 * GIB + 80 * GB;
         let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
         assert_eq!(plan.slots, 2);
         assert_eq!(plan.epochs[1].start, AT);
@@ -4200,8 +4348,8 @@ mod tests {
         }
         rows[1].phase = Phase::Repair;
         rows[1].sample.target = Some((rows[1].epoch + 1) * SLOTS - 1);
-        // Two comparable running jobs with 60 GiB resident, plus a cold start.
-        h.ram = l.ram_floor + 3 * (l.ram_per_lane / 2) - 120 * GIB;
+        // Two running jobs with 60 GiB resident each, plus a new start.
+        h.ram = l.ram_floor + 2 * REPLAY_PRICE + l.ram_per_lane / 2 - 120 * GIB;
         assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 2);
         rows[1].sample.diagnostic_progress_at = Some(AT);
         let plan = forecast(&c, &rows, &l, &h, &[], false, AT)?;
@@ -4218,7 +4366,7 @@ mod tests {
     }
 
     #[test]
-    fn smt_overflow_prices_full_startup_and_only_discounts_live_generation() -> Result<()> {
+    fn smt_intake_and_warmup_both_require_the_estimated_replay_budget() -> Result<()> {
         let (c, mut rows, mut l, mut h) = fixture(9);
         assert!(serde_json::to_value(&l)?.get("smt_overflow").is_none());
         l.max_lanes = 9;
@@ -4228,14 +4376,21 @@ mod tests {
         }
         let model = crate::memory::Model::observe(rows.iter(), "host", &h.boot, AT);
         let price = model.replay(&rows[0], l.ram_per_lane);
-        assert_eq!(price, 98 * GIB);
-        h.ram = l.ram_floor + 8 * (price - 60 * GIB) + l.ram_per_lane - 1;
+        assert_eq!(price, REPLAY_PRICE);
+        h.ram = l.ram_floor + 9 * price - 8 * 60 * GIB;
+        rows[8].phase = Phase::Acquire;
+        h.ram -= 1;
         assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 9);
         l.smt_overflow = true;
-        assert_eq!(l.startup_ram(&model, &rows[8]), l.ram_per_lane);
-        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 8);
+        assert_eq!(l.startup_ram(&model, &rows[8]), price);
+        for phase in [Phase::Acquire, Phase::Warmup] {
+            rows[8].phase = phase;
+            assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 8);
+            h.ram += 1;
+            assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 9);
+            h.ram -= 1;
+        }
         h.ram += 1;
-        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 9);
         h.cores.truncate(64);
         assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 8);
         Ok(())
@@ -4430,7 +4585,7 @@ mod tests {
     fn fresh_working_set_fills_eight_and_keeps_the_tail_parallel() -> Result<()> {
         let (c, mut rows, mut l, mut h) = fixture(48);
         h.cores = (0..64).collect();
-        h.ram = l.ram_floor + (8 * 98 - 5 * 60) * GIB;
+        h.ram = l.ram_floor + 8 * REPLAY_PRICE - 5 * 60 * GIB;
         l.max_lanes = 8;
         for e in &mut rows[..5] {
             generating(e, &l);
@@ -4457,7 +4612,7 @@ mod tests {
         for e in &mut rows[5..] {
             e.profile = "different".into();
         }
-        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 6);
+        assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT)?.slots, 8);
         assert_eq!(forecast(&c, &rows, &l, &h, &[], false, AT + 21)?.slots, 5);
         Ok(())
     }
@@ -4466,7 +4621,7 @@ mod tests {
     fn seven_live_lanes_recover_the_eighth_slot_only_with_renewed_samples() -> Result<()> {
         let (c, mut rows, mut l, mut h) = fixture(48);
         h.cores = (0..64).collect();
-        h.ram = l.ram_floor + (8 * 98 - 7 * 60) * GIB;
+        h.ram = l.ram_floor + 8 * REPLAY_PRICE - 7 * 60 * GIB;
         l.max_lanes = 8;
         for e in &mut rows[..7] {
             generating(e, &l);
@@ -4493,7 +4648,7 @@ mod tests {
             working: 100 * GIB,
             peak_working: 100 * GIB,
         });
-        h.ram = l.ram_floor + 2 * l.ram_per_lane - 100 * GIB;
+        h.ram = l.ram_floor + 80 * GB;
         let feasible = forecast(&c, &rows, &l, &h, &[], false, AT)?;
         assert_eq!(feasible.slots, 2);
         assert_eq!(feasible.epochs[1].start, AT);
@@ -4538,7 +4693,7 @@ mod tests {
         rows[0].sample.resident = 9 * GB;
         rows[0].sample.bytes = Some(9 * GB);
         h.free = l.floor + l.guard_margin + 21 * GB + 2 * l.staging;
-        h.ram = l.ram_floor + l.ram_per_lane;
+        h.ram = l.ram_floor + 80 * GB;
         let p = forecast(&c, &rows, &l, &h, &[], false, AT)?;
         assert_eq!(p.growth, 6 * GB + l.staging);
         assert_eq!(p.slots, 2);
@@ -4734,6 +4889,32 @@ mod tests {
         assert_eq!(p.epochs[1].start, p.assumed_release);
         assert!(p.epochs[1].assumption.contains("handoff"));
         assert_eq!(p.epochs[0].start, p.epochs[1].eta);
+
+        for (peak, history) in [
+            (80 * GB, BTreeMap::new()),
+            (44 * GB, BTreeMap::from([(201, 44 * GB)])),
+        ] {
+            let mut host = h.clone();
+            let mut portable = c.clone();
+            portable.first = rows[1].epoch;
+            let plan = |h: &Host| {
+                forecast_with_history(
+                    &portable,
+                    &rows[1..],
+                    &l,
+                    h,
+                    &[],
+                    false,
+                    AT,
+                    &storage,
+                    history.clone(),
+                )
+            };
+            host.ram = l.ram_floor + peak;
+            assert_eq!(plan(&host)?.slots, 1);
+            host.ram -= 1;
+            assert_eq!(plan(&host)?.slots, 0);
+        }
 
         // A single restored piece would fit but not the complete return.
         h.free = l.floor + l.guard_margin + l.cold_snapshot + l.staging + storage[0].bytes;

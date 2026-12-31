@@ -628,6 +628,7 @@ impl State {
             if finish.is_none() {
                 conn.execute_batch(SCHEMA)?;
                 crate::storage::init(&conn)?;
+                crate::memory::history::init(&conn)?;
             }
         }
         let config = if let Some(prior) = get::<Campaign>(&conn, "campaign")? {

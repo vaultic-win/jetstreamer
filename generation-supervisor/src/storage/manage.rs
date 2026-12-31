@@ -598,13 +598,15 @@ fn producer_slots<'a>(
     t: i64,
     node: &str,
     candidates: &[&state::Epoch],
+    history: &std::collections::BTreeMap<u64, u64>,
 ) -> (usize, usize) {
     use state::Phase as P;
     let mut slots = producer_width(host, limits);
     let mut ram = host.ram;
     let mut reserved = limits.ram_floor;
     let owners: Vec<_> = owners.collect();
-    let model = crate::memory::Model::observe(owners.iter().copied(), node, &host.boot, t);
+    let model = crate::memory::Model::observe(owners.iter().copied(), node, &host.boot, t)
+        .with_history(history);
     for e in owners {
         let limit = e
             .owner
@@ -762,7 +764,15 @@ fn plan_lanes(
     let mut effective = limits.clone();
     effective.max_lanes = planner::lane_limit(db, limits)?;
     let host = planner::lane_host(&db.config.root, limits.smt_overflow)?;
-    let slots = producer_slots(&host, &effective, busy, t, &db.config.node, &lanes);
+    let slots = producer_slots(
+        &host,
+        &effective,
+        busy,
+        t,
+        &db.config.node,
+        &lanes,
+        &crate::memory::history::load(&db.conn)?,
+    );
     lane_target(d, slots.0, &queue, offers);
     if standby {
         // Keep one replacement wave even when all current cores are busy.
@@ -2379,7 +2389,15 @@ mod tests {
             e.operation = Some(Uuid::new_v4());
             e
         });
-        let (slots, physical) = producer_slots(&host, &l, intake.iter(), p.at, "host", &[]);
+        let (slots, physical) = producer_slots(
+            &host,
+            &l,
+            intake.iter(),
+            p.at,
+            "host",
+            &[],
+            &Default::default(),
+        );
         assert_eq!((slots, physical), (2, 2));
         let mut d = DiskPressure {
             floor: p.floor,
@@ -2547,7 +2565,15 @@ mod tests {
         let mut busy = state::Epoch::new(210, 1);
         busy.phase = state::Phase::Generate;
         busy.operation = Some(Uuid::new_v4());
-        let (slots, physical) = producer_slots(&host, &l, std::iter::once(&busy), 1, "host", &[]);
+        let (slots, physical) = producer_slots(
+            &host,
+            &l,
+            std::iter::once(&busy),
+            1,
+            "host",
+            &[],
+            &Default::default(),
+        );
         assert_eq!((slots, physical), (1, 2));
         assert_eq!(producer_width(&host, &l), 3);
         lane_target(&mut d, slots, &queue, &mut offers);
@@ -2555,7 +2581,15 @@ mod tests {
         host.map_limit -= 1;
         assert_eq!(producer_width(&host, &l), 0);
         assert_eq!(
-            producer_slots(&host, &l, std::iter::empty(), 1, "host", &[]),
+            producer_slots(
+                &host,
+                &l,
+                std::iter::empty(),
+                1,
+                "host",
+                &[],
+                &Default::default()
+            ),
             (0, 0)
         );
     }

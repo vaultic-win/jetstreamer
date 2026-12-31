@@ -376,6 +376,10 @@ impl Config {
             )
         }
         if let Some(grant) = &r.tip {
+            ensure!(
+                self.limits.system_scope_budget.is_none(),
+                "parallel system scopes are for historical replay only"
+            );
             grant.validate(db, &self.assigned)?;
         }
         ensure!(
@@ -1559,7 +1563,8 @@ pub(crate) fn merge_capacity(db: &State, cfg: &Config) -> Result<bool> {
     let l = &cfg.limits;
     let epochs = db.epochs()?;
     let node = &db.config.node;
-    let model = crate::memory::Model::observe(epochs.iter(), node, &h.boot, at);
+    let model = crate::memory::Model::observe(epochs.iter(), node, &h.boot, at)
+        .with_history(&crate::memory::history::load(&db.conn)?);
     let mut ram = l.ram_floor.saturating_add(MERGE_MEMORY);
     let mut disk = l
         .floor
@@ -1692,7 +1697,8 @@ fn fit(
     let at = now();
     let epochs = db.epochs()?;
     let node = &db.config.node;
-    let model = crate::memory::Model::observe(epochs.iter(), node, &h.boot, at);
+    let model = crate::memory::Model::observe(epochs.iter(), node, &h.boot, at)
+        .with_history(&crate::memory::history::load(&db.conn)?);
     for other in epochs {
         if other.epoch == e.epoch {
             continue;
@@ -1707,6 +1713,11 @@ fn fit(
         }
         if let Some(id) = other.operation {
             let job = effect(db, id)?;
+            // A restarted controller may adopt a scope with different device
+            // rates. Do not price that scope as a member of the new budget.
+            if l.system_scope_budget.is_some() && job.system_scope != l.system_scope {
+                return Ok(None);
+            }
             // An older controller's starting guardian may still need to
             // acquire the exclusive account lock before publishing its owner.
             if e.phase == Phase::LocalChecks
@@ -1841,7 +1852,8 @@ fn fit(
     // In overflow mode require warmup capacity even before starting a
     // smaller intake. The order still gets its exact stage-specific cap.
     let reserve = match e.phase {
-        Phase::Planned | Phase::Acquire if l.smt_overflow => l.ram_per_lane,
+        Phase::Planned | Phase::Acquire => l.intake_ram(l.startup_ram(&model, e)),
+        Phase::Reconcile if e.imported && restore.is_some() => l.startup_ram(&model, e),
         Phase::Warmup if reproduce.is_none() => l.startup_ram(&model, e),
         _ => ram_cost,
     };
@@ -2669,8 +2681,7 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                     .as_ref()
                     .and_then(|progress| local_playback::sample(db, &order, &o, progress))
                     .unzip();
-                let breakdown = if matches!(order.action, Action::Replay)
-                    && matches!(order.plan.epoch, 1000 | 1001)
+                let breakdown = if executor::rooted_memory::selected(&order)
                     && o.matched
                     && !o.remote
                     && p.as_ref()
@@ -2748,7 +2759,12 @@ fn poll_one(db: &State, e: &mut Epoch, id: Uuid) -> Result<bool> {
                         p.sample.replay_pace = previous
                             .filter(|_| p.phase == Phase::Generate)
                             .and_then(|old| planner::ReplayPace::update(old, &p.sample));
-                        p.sample.record_memory(memory, prior);
+                        // Guardian verification and the replay can share a phase.
+                        // Never carry a verifier peak into the producer's history.
+                        let memory_prior = prior
+                            .filter(|s| s.local_scan.is_some() == p.sample.local_scan.is_some());
+                        p.sample.record_memory(memory, memory_prior);
+                        crate::memory::history::record(c, e, &order, p.phase, &p.sample)?;
                         if breakdown.is_some() || p.sample.rooted_memory.is_some() {
                             executor::rooted_memory::persist(
                                 c,

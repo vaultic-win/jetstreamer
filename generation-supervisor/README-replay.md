@@ -14,7 +14,7 @@ generation-supervisor template
 
 Save the template locally as `/srv/campaign/config.json`. Keep credentials out of it. `doctor` shows the campaign UUID and node. The campaign range determines inventory coverage. The nonempty `assigned` array selects epochs authorized for execution.
 
-## Optional device limits for one execution lane
+## Optional device limits for execution lanes
 
 The default executor runs in the systemd user manager. When a shared host needs hard device bandwidth limits and its user manager lacks I/O delegation, an operator with existing PID 1 launch authority can opt in through the reviewed configuration. For example, a single physical block device could use these fields within `limits`.
 
@@ -33,7 +33,11 @@ The default executor runs in the systemd user manager. When a shared host needs 
 }
 ```
 
-Replace the example with the actual device paths and decimal major and minor numbers. For stacked storage include the filesystem device and each physical backing device. Inspect the block topology and effective `io.max` on the target host. Rates are bytes per second per device. A quota of 100 permits one CPU's worth of time across the selected cores. Keep one lane, no parallel audit, and charge other workloads separately.
+Replace the example with the actual device paths and decimal major and minor numbers. For stacked storage include the filesystem device and each physical backing device. Inspect the block topology and effective `io.max` on the target host. Rates are bytes per second per device. A quota of 100 permits one CPU's worth of time across the selected cores. Without a separate aggregate budget, a PID 1 configuration accepts only one lane.
+
+For concurrent historical lanes, provide `limits.system_scope_budget` in the same format as `system_scope`. Keep the same device paths, major and minor numbers and snapshot pressure policy. Each device must cover `max_lanes` times both per-lane rates and the total CPU quota must cover every scope. For four lanes with the example above, the minima are 400 percent CPU, 134217728 read bytes/s and 67108864 write bytes/s. Each guardian enforces the original per-lane limits. The budget checks the sum of those limits at configuration time. Account separately for the controller's maintenance reads and other host workloads.
+
+Use `initial_lanes` to trial higher concurrency as real replays demonstrate progress. Every order still needs distinct CPUs, sufficient RAM and disk, a qualified producer, a reader and an exclusive assignment. This budget excludes live capture and never adds assignments. Existing single-epoch backfill approvals and images retain their original scope.
 
 The guardian checks the signed `ram_floor` in bytes against host `MemAvailable` before execution and while it monitors the job, including final verification. A failed check stops the job and preserves the evidence for reconciliation. This check continues independently if the controller exits. Allow extra headroom for the validator's peak demand and filesystem cache.
 

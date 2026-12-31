@@ -212,6 +212,51 @@ impl SystemLimits {
         Ok(())
     }
 
+    /// Check the worst case with every lane using its full scope allowance.
+    /// Each mapper and backing device has its own aggregate ceiling.
+    pub fn check_budget(&self, lanes: usize, budget: &Self) -> Result<()> {
+        self.validate()?;
+        budget.validate()?;
+        let lanes = u32::try_from(lanes).context("invalid system scope count")?;
+        ensure!(lanes > 0, "expected at least one system scope");
+        ensure!(
+            self.snapshot_io_pause_bp == budget.snapshot_io_pause_bp,
+            "snapshot I/O pause policy differs from the scope budget"
+        );
+        ensure!(
+            self.cpu_quota_percent
+                .checked_mul(lanes)
+                .is_some_and(|total| total <= budget.cpu_quota_percent),
+            "system scopes exceed the aggregate CPU quota"
+        );
+        let devices: BTreeMap<_, _> = budget
+            .devices
+            .iter()
+            .map(|d| ((d.major, d.minor, &d.path), d))
+            .collect();
+        ensure!(
+            self.devices.len() == devices.len(),
+            "scope and budget cover different devices"
+        );
+        let lanes = u64::from(lanes);
+        for d in &self.devices {
+            let cap = devices
+                .get(&(d.major, d.minor, &d.path))
+                .with_context(|| format!("missing scope budget for {}", d.path.display()))?;
+            ensure!(
+                d.read_bps
+                    .checked_mul(lanes)
+                    .is_some_and(|r| r <= cap.read_bps)
+                    && d.write_bps
+                        .checked_mul(lanes)
+                        .is_some_and(|w| w <= cap.write_bps),
+                "system scopes exceed the aggregate I/O budget for {}",
+                d.path.display()
+            );
+        }
+        Ok(())
+    }
+
     /// Check aliases such as /dev/mapper/* without opening a block device.
     /// Every configured whole device must include its entire backing stack.
     pub fn preflight(&self) -> Result<()> {
@@ -432,6 +477,81 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn parallel_budget_checks_every_device_and_both_directions() -> Result<()> {
+        let mut lane = profile();
+        lane.snapshot_io_pause_bp = Some(25);
+        let mut budget = lane.clone();
+        budget.cpu_quota_percent *= 4;
+        for d in &mut budget.devices {
+            d.read_bps *= 4;
+            d.write_bps *= 4;
+        }
+        budget.devices.reverse();
+        lane.check_budget(4, &budget)?;
+        lane.check_budget(3, &budget)?;
+        assert!(lane.check_budget(5, &budget).is_err());
+        let mut short = budget.clone();
+        short.cpu_quota_percent -= 1;
+        assert!(lane.check_budget(4, &short).is_err());
+        for i in 0..budget.devices.len() {
+            let mut short = budget.clone();
+            short.devices[i].read_bps -= 1;
+            assert!(lane.check_budget(4, &short).is_err());
+            let mut short = budget.clone();
+            short.devices[i].write_bps -= 1;
+            assert!(lane.check_budget(4, &short).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_budget_requires_the_same_devices_and_pause_policy() {
+        let lane = profile();
+        for change in [
+            |p: &mut SystemLimits| p.devices[0].path = "/dev/dm-0".into(),
+            |p: &mut SystemLimits| p.devices[0].major += 1,
+            |p: &mut SystemLimits| p.devices[0].minor += 1,
+            |p: &mut SystemLimits| p.devices[0].path = "/dev/nvme0n1".into(),
+            |p: &mut SystemLimits| (p.devices[0].major, p.devices[0].minor) = (259, 3),
+            |p: &mut SystemLimits| {
+                p.devices.pop();
+            },
+            |p: &mut SystemLimits| p.snapshot_io_pause_bp = Some(25),
+            |p: &mut SystemLimits| p.devices[0].read_bps = 0,
+            |p: &mut SystemLimits| p.devices[1].write_bps = u64::MAX,
+            |p: &mut SystemLimits| p.cpu_quota_percent = 0,
+        ] {
+            let mut changed = lane.clone();
+            change(&mut changed);
+            assert!(lane.check_budget(1, &changed).is_err());
+            assert!(changed.check_budget(1, &lane).is_err());
+        }
+    }
+
+    #[test]
+    fn parallel_budget_rejects_zero_lanes_and_overflow() -> Result<()> {
+        let mut lane = profile();
+        let mut budget = lane.clone();
+        budget.cpu_quota_percent *= 2;
+        for d in &mut budget.devices {
+            d.read_bps = u64::MAX - 1;
+            d.write_bps = u64::MAX - 1;
+        }
+        for lanes in [0, 1 << 31, usize::MAX] {
+            assert!(lane.check_budget(lanes, &budget).is_err());
+        }
+        lane.devices[0].read_bps = u64::MAX / 2;
+        lane.devices[1].write_bps = u64::MAX / 2;
+        lane.check_budget(2, &budget)?;
+        lane.devices[0].read_bps += 1;
+        assert!(lane.check_budget(2, &budget).is_err());
+        lane.devices[0].read_bps -= 1;
+        lane.devices[1].write_bps += 1;
+        assert!(lane.check_budget(2, &budget).is_err());
+        Ok(())
     }
 
     #[test]

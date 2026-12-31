@@ -1,6 +1,8 @@
 //! Physical working sets for replay scheduling. Cgroup limits stay hard.
 //! Linux MemAvailable already includes reclaimable cache. Adding the whole
 //! cgroup to it before charging a lane would count file pages twice.
+pub mod history;
+
 use crate::state::{Epoch, Phase, Sample};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -88,12 +90,47 @@ pub(crate) fn local(e: &Epoch, node: &str, boot: &str, at: i64) -> Option<Usage>
         .then_some(m)
 }
 
+/// The fallback is decimal GB, independent of the hard cgroup cap.
+pub const FALLBACK_BYTES: u64 = 80_000_000_000;
+const RADIUS: u64 = 50;
+const NEIGHBORS: usize = 10;
+
+/// Only a matched replay that reached a slot in its epoch can establish a
+/// new price. Keep earlier warmup peaks for that epoch once it qualifies.
+pub(crate) fn training(e: &Epoch, s: &Sample, m: Usage) -> bool {
+    !e.held
+        && !e.imported
+        && s.local_scan.is_none()
+        && s.diagnostic_progress_at.is_none()
+        && s.slot
+            .is_some_and(|slot| slot / crate::planner::SLOTS == e.epoch)
+        && m.anon > 0
+}
+
+pub(crate) fn has_live_pair(epoch: u64, ids: &BTreeMap<u64, uuid::Uuid>) -> bool {
+    let mut live = ids
+        .range(epoch.saturating_sub(RADIUS)..=epoch.saturating_add(RADIUS))
+        .map(|(_, id)| id);
+    live.next().is_some_and(|first| live.any(|id| id != first))
+}
+
 #[derive(Default)]
 pub(crate) struct Model {
-    // Similar replays inform the next cold start. Never learn a tiny price
-    // from a download, empty startup, unrelated binary or obsolete sample.
-    peaks: BTreeMap<(u64, String), u64>,
+    peaks: BTreeMap<u64, u64>,
+    // Keep the pre-history rule as an upper bound. An expensive historical
+    // outlier must not increase the reservation for an existing cohort.
+    comparable: BTreeMap<(u64, String), u64>,
 }
+
+fn cohort(e: &Epoch) -> (u64, String) {
+    (e.epoch.saturating_sub(1) / 100, e.profile.clone())
+}
+
+fn headroom(peak: u64, limit: u64) -> u64 {
+    let peak = u128::from(peak);
+    (peak + (peak * 3_333).div_ceil(10_000)).min(u128::from(limit)) as u64
+}
+
 impl Model {
     pub(crate) fn observe<'a>(
         rows: impl Iterator<Item = &'a Epoch>,
@@ -104,40 +141,70 @@ impl Model {
         let mut model = Self::default();
         for e in rows {
             if e.phase == Phase::Generate
-                && e.sample.slot.is_some()
                 && let Some(m) = local(e, node, boot, at)
+                && e.sample.slot.is_some()
                 && m.anon > 0
             {
-                let peak = model
-                    .peaks
-                    .entry((e.epoch.saturating_sub(1) / 100, e.profile.clone()))
-                    .or_default();
-                *peak = (*peak).max(m.peak_working);
+                let peer = model.comparable.entry(cohort(e)).or_default();
+                *peer = (*peer).max(m.peak_working);
+                if training(e, &e.sample, m) {
+                    model.add(e.epoch, m.peak_working);
+                }
             }
         }
         model
     }
 
-    pub(crate) fn replay(&self, e: &Epoch, limit: u64) -> u64 {
-        self.reservation(e, limit, 0)
+    fn add(&mut self, epoch: u64, high: u64) {
+        if high > 0 {
+            let peak = self.peaks.entry(epoch).or_default();
+            *peak = (*peak).max(high);
+        }
     }
 
-    fn reservation(&self, e: &Epoch, limit: u64, own_peak: u64) -> u64 {
-        self.peaks
-            .get(&(e.epoch.saturating_sub(1) / 100, e.profile.clone()))
-            .copied()
-            .or_else(|| {
-                // Without a production peer, require measured slot advancement
-                // across samples of this invocation. A single slot is not enough.
-                (own_peak > 0 && e.sample.replay_pace?.smoothed_sps().is_some()).then_some(own_peak)
+    pub(crate) fn with_history(mut self, history: &BTreeMap<u64, u64>) -> Self {
+        for (&epoch, &peak) in history {
+            self.add(epoch, peak);
+        }
+        self
+    }
+
+    /// Walk out from the target in both directions. A retry includes its
+    /// own recorded peak. At equal distances the lower epoch comes first.
+    fn nearest(&self, epoch: u64) -> Option<u64> {
+        (0..=RADIUS)
+            .flat_map(|distance| {
+                let left = epoch.checked_sub(distance);
+                let right = epoch.checked_add(distance).filter(|_| distance != 0);
+                [left, right].into_iter().flatten()
             })
-            .map_or(limit, |peak| {
-                // Add 33.33% to the larger peak, rounding up to whole bytes.
-                // Widen before multiplying so even an extreme sample caps safely.
-                let peak = u128::from(peak.max(own_peak));
-                let reserve = peak + (peak * 3_333).div_ceil(10_000);
-                reserve.clamp(u128::from(limit / 2), u128::from(limit)) as u64
-            })
+            .filter_map(|n| self.peaks.get(&n).copied())
+            .take(NEIGHBORS)
+            .max()
+    }
+
+    /// A cold lane pays the observed high itself. No percentage surcharge
+    /// or minimum fraction of MemoryMax is added to this estimate.
+    pub(crate) fn replay(&self, e: &Epoch, limit: u64) -> u64 {
+        let estimate = self.nearest(e.epoch).unwrap_or(FALLBACK_BYTES);
+        let ceiling = self
+            .comparable
+            .get(&cohort(e))
+            .map_or(limit, |&peak| headroom(peak, limit).max(limit / 2));
+        estimate.min(ceiling)
+    }
+
+    fn diagnostic(&self, e: &Epoch, limit: u64, own_peak: u64) -> u64 {
+        let peer = self.comparable.get(&cohort(e)).copied();
+        let moving = e
+            .sample
+            .replay_pace
+            .and_then(|p| p.smoothed_sps())
+            .is_some();
+        if peer.is_none() && !moving {
+            return limit;
+        }
+        headroom(own_peak.max(peer.unwrap_or_default()), limit).max(limit / 2)
     }
 
     /// Returns (reservation, already unavailable to Linux). Only anonymous
@@ -153,15 +220,16 @@ impl Model {
         let Some(m) = local(e, node, boot, at) else {
             return (limit, 0);
         };
-        let price = if e.phase == Phase::Generate {
-            self.replay(e, limit).max(m.working.min(limit))
+        let price = if matches!(e.phase, Phase::Warmup | Phase::Generate)
+            && !e.imported
+            && !e.held
+            && e.sample.diagnostic_progress_at.is_none()
+        {
+            // A rising bank can exceed every neighbor even before its first slot.
+            self.replay(e, limit).max(m.peak_working.min(limit))
         } else if m.anon > 0 && crate::planner::diagnostic_generating(e, at) {
-            // Price only this live diagnostic. Its own high water can raise
-            // its charge, but cannot train the production forecast.
-            self.reservation(e, limit, m.peak_working)
+            self.diagnostic(e, limit, m.peak_working)
         } else {
-            // Warmup may still be building the bank. Preserve the full
-            // startup allowance until this invocation reaches generation.
             limit
         };
         (price, m.anon.min(price))
@@ -171,6 +239,59 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn take_the_ten_closest_distinct_epochs_before_measuring_the_maximum() {
+        let e = Epoch::new(1001, 1);
+        let mut model = Model::default();
+        assert_eq!(model.replay(&e, u64::MAX), 80_000_000_000);
+        assert_eq!(model.replay(&e, 123), 123);
+        model.add(950, 999);
+        model.add(1052, 999);
+        model.add(1000, 0);
+        assert_eq!(model.nearest(1001), None);
+        model.add(951, 800);
+        model.add(1051, 900);
+        assert_eq!(model.nearest(1001), Some(900));
+        for n in [1000, 1002, 999, 1003, 998, 1004, 997, 1005] {
+            model.add(n, 100);
+        }
+        model.add(1000, 200);
+        model.add(1000, 50);
+        assert_eq!(model.nearest(1001), Some(900));
+        // Both distance-five neighbors displace the two distant peaks.
+        model.add(1006, 300);
+        model.add(996, 150);
+        assert_eq!(model.nearest(1001), Some(300));
+        model.add(995, 400);
+        model.add(1001, 180);
+        assert_eq!(model.nearest(1001), Some(200));
+        assert_eq!(model.replay(&e, 1000), 200);
+        assert_eq!(
+            model
+                .with_history(&BTreeMap::from([(1001, 500)]))
+                .nearest(1001),
+            Some(500)
+        );
+    }
+
+    #[test]
+    fn closest_tie_prefers_lower_epoch_and_distance_cannot_wrap() {
+        let mut model = Model::default();
+        for n in 995..=1005 {
+            if n != 1000 {
+                model.add(n, 100);
+            }
+        }
+        model.add(995, 110);
+        model.add(1005, 500);
+        model.add(1000, 105);
+        assert_eq!(model.nearest(1000), Some(110));
+        model.add(u64::MAX, 300);
+        assert_eq!(model.nearest(1), None);
+        model.add(1, 700);
+        assert_eq!(model.nearest(u64::MAX - 50), Some(300));
+    }
+
     #[test]
     fn missing_samples_retain_only_the_peak_within_one_stage() {
         let usage = |n| Usage {

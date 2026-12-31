@@ -292,6 +292,14 @@ enum Cmd {
         #[arg(long)]
         epoch: u64,
     },
+    /// Show sampled cgroup bytes by epoch and stage, or export replay statistics.
+    MemoryHistory {
+        #[arg(long)]
+        epoch: Option<u64>,
+        /// Emit the portable production replay baseline without operation identifiers.
+        #[arg(long)]
+        baseline: bool,
+    },
     /// Render the latest persisted schedule.
     Plan,
     /// Inspect the current lanes without making any external calls.
@@ -2101,6 +2109,14 @@ fn main() -> Result<()> {
                     handoff_to,
                 )?),
                 Cmd::Control { action } => engine::request(&db, &action),
+                Cmd::MemoryHistory { epoch, baseline } => {
+                    use generation_supervisor::memory::history;
+                    if baseline {
+                        print(&history::baseline(&db.conn, epoch)?)
+                    } else {
+                        print(&history::report(&db.conn, epoch)?)
+                    }
+                }
                 Cmd::Plan => print(&planner::latest(&db.conn)?.context("no plan yet")?),
                 Cmd::Tui => ui::run(&db, &stop, true),
                 Cmd::Doctor => {

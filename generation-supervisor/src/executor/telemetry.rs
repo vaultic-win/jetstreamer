@@ -208,8 +208,7 @@ pub(super) struct Counters {
 
 impl Counters {
     pub(super) fn for_order(order: &super::Order) -> Shared {
-        let memory_frames =
-            matches!(order.action, Action::Replay) && matches!(order.plan.epoch, 1000 | 1001);
+        let memory_frames = super::rooted_memory::selected(order);
         Self::configured(&order.action, memory_frames)
     }
 

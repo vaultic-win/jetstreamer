@@ -156,6 +156,12 @@ pub(crate) fn scope(group: &Path) -> Scope {
         oom_kill: value(&events, "oom_kill"),
     }
 }
+/// Include future qualified Agave backfills. This selects telemetry only
+/// and never expands the assignment or the set of supported transactions.
+pub(crate) fn selected(order: &super::Order) -> bool {
+    matches!(order.action, super::Action::Replay) && crate::replay::modern_epoch(order.plan.epoch)
+}
+
 pub(crate) fn persist(
     c: &Connection,
     order: &super::Order,
@@ -170,8 +176,7 @@ pub(crate) fn persist(
     let (missing, points) = history.delta(prior);
     if (scope.is_some() || !points.is_empty())
         && points.len() <= HISTORY
-        && (1000..=1001).contains(&order.plan.epoch)
-        && matches!(order.action, super::Action::Replay)
+        && selected(order)
         && owner.matched
         && !owner.remote
         && owner.boot == order.boot
