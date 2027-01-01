@@ -10,6 +10,7 @@ use std::{
     path::Path,
 };
 
+mod overlap;
 mod pace;
 mod ratio;
 mod repair;
@@ -1850,6 +1851,7 @@ struct Inputs<'a> {
     pinned: &'a [bool],
     handoffs: Use,
     sequential: bool,
+    overlap: &'a overlap::Peers,
 }
 fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> Vec<Forecast> {
     let Inputs {
@@ -1863,12 +1865,17 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         pinned,
         handoffs,
         sequential,
+        overlap,
     } = inputs;
     let mut reviews = sequential.then(|| Reviews::new(release));
     let mut calendar = Calendar {
         points: BTreeMap::new(),
         cap,
     };
+    // A projected group is already booked continuously until it overlaps.
+    // Its lanes cannot admit other work before that point.
+    let projected = overlap.lanes(jobs, q);
+    calendar.cap.lanes = cap.lanes.max(projected);
     let mut result = Vec::with_capacity(jobs.len());
     // Use one quantile for the entire host, including concurrent deliveries.
     let durations = |j: &Task| {
@@ -1926,6 +1933,11 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         }
         if !j.progress_note.is_empty() {
             reasons.push(j.progress_note.into());
+        }
+        if projected > cap.lanes && !secs.is_empty() {
+            reasons.push(format!(
+                "Assumes {projected} current replays advance together"
+            ));
         }
         let mut stages = Vec::with_capacity(secs.len());
         let mut offset = 0;
@@ -2367,8 +2379,13 @@ fn scoped_forecast(
     let growth = active.disk;
     let cpu = h.cores.len() / l.cpu_per_lane;
     let ram = available.saturating_sub(l.ram_floor);
+    let issued = cpu.min(l.max_lanes);
+    let scale = Concurrency {
+        proven,
+        ..Default::default()
+    };
     let cap = Use {
-        lanes: cpu.min(l.max_lanes),
+        lanes: cpu.min(scale.limit(l)),
         ram,
         disk: disk_free,
         ..Use::default()
@@ -2414,6 +2431,12 @@ fn scoped_forecast(
     if !paused && map_ok && proven >= cap.lanes && cap.lanes >= 2 {
         forecast_generation(&mut jobs, &model, cfg, h, l, at);
     }
+    let overlap =
+        if sequential && !paused && map_ok && cap.lanes < issued && active.lanes > cap.lanes {
+            overlap::Peers::collect(&jobs, &ctx, assigned, intake, issued)
+        } else {
+            overlap::Peers::default()
+        };
     let input = Inputs {
         cfg,
         limits: l,
@@ -2425,6 +2448,7 @@ fn scoped_forecast(
         pinned: &pinned,
         handoffs,
         sequential,
+        overlap: &overlap,
     };
     let mut epochs = simulate(&jobs, &order, input, 0.5);
     // Bounded local search. Prioritize the range finish and then the sum of
@@ -2703,7 +2727,7 @@ pub(crate) fn replan_for(db: &State, l: &Limits, assigned: Option<&BTreeSet<u64>
     let mut p = scoped_forecast(
         &db.config,
         &rows,
-        &effective,
+        l,
         &h,
         &observations(&db.conn)?,
         db.paused()?,
@@ -2748,6 +2772,7 @@ pub(crate) fn replan_for(db: &State, l: &Limits, assigned: Option<&BTreeSet<u64>
 mod tests {
     use super::*;
     use uuid::Uuid;
+    mod calendar;
     const AT: i64 = 1_800_000_000;
 
     // Fixed fixtures cannot depend on which operators last published samples.
