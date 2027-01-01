@@ -697,6 +697,14 @@ fn calendar_rank(e: &Epoch, rows: &[StorageSummary]) -> storage::Refill {
     storage::refill_rank(e, rows)
 }
 
+#[derive(Clone, Copy)]
+enum ReplayEstimate {
+    // A new epoch can use the same startup estimate as admission.
+    FromWarmup(u64),
+    // A blocked handoff needs its full reservation until it is producing.
+    AfterWarmup(u64),
+}
+
 struct Task<'a> {
     epoch: &'a Epoch,
     blocked: bool,
@@ -712,8 +720,8 @@ struct Task<'a> {
     // An active diagnostic and the subsequent production attempt have
     // separate windows, even when the same lane can be reused.
     needs: [Use; 4],
-    // Conditional steady-state price for an unassigned future replay only.
-    generation_ram: Option<u64>,
+    // Only the simulated calendar uses this, never live placement.
+    replay_estimate: Option<ReplayEstimate>,
     pct: f64,
     epoch_pct: f64,
     progress_note: &'static str,
@@ -1663,7 +1671,7 @@ fn task<'a>(
         repair,
         reserve,
         needs,
-        generation_ram: None,
+        replay_estimate: None,
         pct: pct_done,
         epoch_pct: (100. * completed / total.max(1.)).clamp(0., 99.9),
         progress_note,
@@ -1878,8 +1886,20 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                 .count();
             let end = offset + count;
             let duration = secs[offset..end].iter().sum();
-            let need = j.needs[group];
+            let mut need = j.needs[group];
             if offset != 0 || !pinned[idx] {
+                // Keep the upper tail at the hard limit for unknown profiles.
+                // Price the whole replay before testing capacity, including
+                // the first warmup when no generation samples exist yet.
+                let estimate = if group == REPLAY && q < 0.9 {
+                    j.replay_estimate
+                } else {
+                    None
+                };
+                if let Some(ReplayEstimate::FromWarmup(bytes)) = estimate {
+                    need.ram = bytes;
+                    reasons.push(format!("Assumes {} GB for replay", bytes.div_ceil(GB)));
+                }
                 // Block only the phase which needs an upgrade. A small
                 // acquisition can still proceed while replay is constrained.
                 let mut require = |reason: String| {
@@ -1905,15 +1925,10 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                 } else {
                     0
                 };
-                // Preserve the full startup reservation until a fresh
-                // generation sample could be available. The upper tail keeps
-                // cold prices throughout, covering a failed working-set bet.
+                // For a handoff, wait until a generation sample is available.
                 let mut running = need;
                 let mut startup = duration;
-                if group == REPLAY
-                    && q < 0.9
-                    && let Some(price) = j.generation_ram
-                {
+                if let Some(ReplayEstimate::AfterWarmup(price)) = estimate {
                     startup = (secs[offset] + 20).min(duration);
                     running.ram = price;
                     reasons.push(format!(
@@ -2016,10 +2031,9 @@ fn score(rows: &[Forecast]) -> (i64, i128) {
             (last.max(f.eta), sum + f.eta as i128)
         })
 }
-/// Unassigned epochs have no runtime profile yet. After the assumed
-/// handoff and a cold start, the controller will reprice a producing lane
-/// from its own samples. Require two nearby live producers before projecting
-/// this transition, then use the same reservation as a known replay.
+/// For unresolved handoffs, require two nearby live producers before
+/// projecting a lower price after warmup. Fresh epochs already have an
+/// estimate from the same memory model that will price their first start.
 fn forecast_generation(
     jobs: &mut [Task<'_>],
     model: &crate::memory::Model,
@@ -2046,7 +2060,8 @@ fn forecast_generation(
     }
     for job in jobs {
         let e = job.epoch;
-        if job.blocked
+        if job.replay_estimate.is_none()
+            && job.blocked
             && !job.live()
             && e.profile == "default"
             && e.snapshot_bytes == 0
@@ -2059,7 +2074,8 @@ fn forecast_generation(
             && crate::memory::has_live_pair(e.epoch, &peers)
         {
             let price = l.startup_ram(model, e);
-            job.generation_ram = (price < job.needs[REPLAY].ram).then_some(price);
+            job.replay_estimate =
+                (price < job.needs[REPLAY].ram).then_some(ReplayEstimate::AfterWarmup(price));
         }
     }
 }
@@ -2198,6 +2214,7 @@ fn scoped_forecast(
         .saturating_sub(l.guard_margin);
     let mut active = Use::default();
     let mut available = h.ram;
+    let map_ok = h.map_limit >= l.vm_maps;
     let model = crate::memory::Model::observe(rows.iter(), &cfg.node, &h.boot, at)
         .with_history(&estimates.ram);
     for j in &mut jobs {
@@ -2211,12 +2228,27 @@ fn scoped_forecast(
         if !j.live() && j.needs[INTAKE].lanes > 0 {
             j.needs[INTAKE].ram = l.intake_ram(startup);
         }
-        // An unassigned placeholder has no executable or snapshot. Its
-        // conditional transition is handled separately in forecast_generation.
         let placeholder = j.blocked && e.snapshot_bytes == 0 && e.profile == "default";
         let running = j.live() && window(j.stages[0].phase) == REPLAY;
-        if j.needs[REPLAY].lanes > 0 && !running && !placeholder {
-            j.needs[REPLAY].ram = startup;
+        if j.needs[REPLAY].lanes > 0 && !running {
+            if !placeholder {
+                j.needs[REPLAY].ram = startup;
+            } else if !paused
+                && map_ok
+                && matches!(e.phase, Phase::Reconcile | Phase::Planned)
+                && e.inventory == "missing"
+                && e.attempt == 0
+                && !e.held
+                && !e.imported
+                && e.owner.is_none()
+                && e.operation.is_none()
+                && e.private_tail.is_none()
+                && crate::replay::runtime(e.epoch).is_ok()
+            {
+                // A missing assignment delays release, but does not make
+                // every future epoch consume its full cgroup limit.
+                j.replay_estimate = Some(ReplayEstimate::FromWarmup(startup));
+            }
         }
         if j.live()
             && let Some(stage) = j.stages.first()
@@ -2231,7 +2263,6 @@ fn scoped_forecast(
     let growth = active.disk;
     let cpu = h.cores.len() / l.cpu_per_lane;
     let ram = available.saturating_sub(l.ram_floor);
-    let map_ok = h.map_limit >= l.vm_maps;
     let cap = Use {
         lanes: cpu.min(l.max_lanes),
         ram,
@@ -4452,6 +4483,119 @@ mod tests {
         assert_eq!(p.mean_lanes(), Some(0.5));
         p.eta = AT;
         assert_eq!(p.mean_lanes(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn unassigned_backlog_uses_the_full_calendar_with_only_one_producer() -> Result<()> {
+        let (_, _, mut l, mut h) = fixture(1);
+        let mut c = Campaign::new("host".into(), 1001, 1130, "/fixture".into())?;
+        c.track_tip = true;
+        l.initial_lanes = Some(2);
+        l.max_lanes = 3;
+        l.cpu_per_lane = 4;
+        l.ram_per_lane = 288 * GIB;
+        l.ram_floor = 112 * GIB;
+        h.ram = l.ram_floor + 340 * GB;
+        let mut rows: Vec<_> = (c.first..=c.last).map(|n| Epoch::new(n, AT)).collect();
+        for e in &mut rows {
+            e.inventory = "missing".into();
+        }
+        for e in &mut rows[..3] {
+            e.profile = crate::replay::AGAVE_V3.into();
+            e.snapshot_bytes = 108 * GB;
+            e.attempt = 1;
+        }
+        generating(&mut rows[0], &l);
+        rows[1].phase = Phase::Warmup;
+        active(&mut rows[1], l.ram_per_lane);
+        rows[2].phase = Phase::Acquire;
+        active(&mut rows[2], 4 * GIB);
+        let build = |rows: &[Epoch]| {
+            scoped_forecast(
+                &c,
+                rows,
+                &l,
+                &h,
+                &[],
+                false,
+                AT,
+                &[],
+                &Intake::full(&c),
+                Some(&BTreeSet::from([1001, 1002, 1003])),
+                &mut ratio::History::default(),
+                1,
+                &StageEstimates::default(),
+                None,
+            )
+        };
+        let plan = build(&rows)?;
+        assert!(plan.conditional);
+        assert_eq!(plan.slots, 3);
+        assert!(plan.mean_lanes().unwrap() > 2.8);
+        assert!(plan.p10 <= plan.eta && plan.eta < plan.p90);
+        let future = &plan.epochs[3..];
+        assert_eq!(
+            future.iter().map(|e| e.lane).collect::<BTreeSet<_>>(),
+            BTreeSet::from([1, 2, 3])
+        );
+        for e in future {
+            assert!(e.start >= plan.assumed_release);
+            assert!(e.assumption.contains("Requires execution assignment"));
+            let gb = if e.epoch <= 1051 {
+                REPLAY_PRICE.div_ceil(GB)
+            } else {
+                80
+            };
+            assert!(
+                e.assumption
+                    .contains(&format!("Assumes {gb} GB for replay"))
+            );
+        }
+        // A full-cap run should match the high tail, but not the median.
+        for e in &mut rows[3..] {
+            e.inventory = "unknown".into();
+        }
+        let cold = build(&rows)?;
+        assert_eq!(plan.p90, cold.p90);
+        assert!(plan.eta - AT < (cold.eta - AT) / 2);
+        assert_eq!((plan.slots, plan.growth), (cold.slots, cold.growth));
+        for (live, prior) in plan.epochs[..3].iter().zip(&cold.epochs) {
+            assert_eq!((live.start, live.phase_eta), (AT, prior.phase_eta));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn speculative_replays_fit_each_byte_and_respect_holds_and_runtime_gaps() -> Result<()> {
+        let (_, _, mut l, mut h) = fixture(1);
+        let c = Campaign::new("host".into(), 201, 203, "/fixture".into())?;
+        let mut rows: Vec<_> = (201..=203).map(|n| Epoch::new(n, AT)).collect();
+        for e in &mut rows {
+            e.inventory = "missing".into();
+        }
+        l.ram_per_lane = 288 * GIB;
+        h.ram = l.ram_floor + 2 * crate::memory::FALLBACK_BYTES;
+        let plan = executor_plan(&c, &rows, &l, &h, &[], &[])?;
+        assert_eq!(plan.slots, 0);
+        assert_eq!((plan.epochs[0].lane, plan.epochs[1].lane), (1, 2));
+        assert!(!plan.epochs[2].assumption.contains("GB for replay"));
+        assert!(
+            plan.epochs[2]
+                .assumption
+                .contains("Requires CPU or RAM capacity")
+        );
+        h.ram -= 1;
+        let tight = executor_plan(&c, &rows, &l, &h, &[], &[])?;
+        assert!(tight.epochs.iter().all(|e| e.lane == 1));
+        rows[0].held = true;
+        rows[1].attempt = 1;
+        let held = executor_plan(&c, &rows, &l, &h, &[], &[])?;
+        assert!(
+            held.epochs
+                .iter()
+                .all(|e| !e.assumption.contains("GB for replay"))
+        );
         Ok(())
     }
 
