@@ -201,7 +201,7 @@ fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [out, cache, vm, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004|--e1005|--e1006|--e1007]]]".into(),
+            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004|--e1005|--e1006|--e1007|--e1008]]]".into(),
         );
     };
     // Each successor requires the E1002 loader on the pinned proof overlay.
@@ -212,6 +212,7 @@ fn main() -> Result<()> {
         Some("--e1005") => Some(1005),
         Some("--e1006") => Some(1006),
         Some("--e1007") => Some(1007),
+        Some("--e1008") => Some(1008),
         _ => None,
     };
     let rest = if successor.is_some() {
@@ -351,6 +352,44 @@ fn main() -> Result<()> {
                 &fs::read(dir.join("agave-feature-set/src/lib.rs"))?,
                 "f90aad9b0d8ec057a8a5413114a87c7a2437729cb115280ffcace383fce4be82",
             )?;
+        }
+        if epoch >= 1008 {
+            run(
+                Command::new("/usr/bin/git").current_dir(dir).args([
+                    "apply",
+                    "--whitespace=error",
+                    "-",
+                ]),
+                include_bytes!("../ltds/runtime.patch"),
+            )?;
+            for (file, hash) in [
+                (
+                    "agave-feature-set/src/lib.rs",
+                    "45281bea712a0dedf94ef3a5c97fde178d5b49bfc666078c2ab9ae9b95a47181",
+                ),
+                (
+                    "solana-runtime/src/account_saver.rs",
+                    "03ce42581540d6675ca69f5495e445391f8aeb00d001e039e79858d150ca5c8e",
+                ),
+                (
+                    "solana-runtime/src/bank/tests.rs",
+                    "6b297de00ff37dcdf391a75168704a399dcea188ba1fda548fa3e5e340a440a1",
+                ),
+                (
+                    "solana-svm/src/account_loader.rs",
+                    "bdf8eebe34f717e71cb3ee2439bf838c3614b3634973496b0d054143eed5aefd",
+                ),
+                (
+                    "solana-svm/src/transaction_processing_result.rs",
+                    "ffb41a57ee9c40aab96d82eb09757f3f78afc8aae7183aa896a5be6e0e4e16a2",
+                ),
+                (
+                    "solana-svm-feature-set/src/lib.rs",
+                    "3b487eab7a0f8180fd1118631cd50c6fd3cf7f190f2b201fec508480b41d8557",
+                ),
+            ] {
+                check(&fs::read(dir.join(file))?, hash)?;
+            }
         }
         let selector = format!("JETSTREAMER_ROOTED_E{epoch} = \"1\"\n");
         let env = config

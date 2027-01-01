@@ -533,6 +533,16 @@ mod tests {
         );
     }
 
+    #[test]
+    #[cfg(rooted_e1008)]
+    fn e1008_only_image_refuses_the_live_transfer() {
+        let err = run_transfer().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "unexpected SIMD-0406/0431/0291/0337/0357/0186 parent at slot 1"
+        );
+    }
+
     fn run_transfer() -> Result<()> {
         std::thread::Builder::new()
             .stack_size(32 << 20)

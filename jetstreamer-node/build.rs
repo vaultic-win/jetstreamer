@@ -390,7 +390,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(rooted_successor)");
     let mut successor = None;
-    for epoch in [1001, 1002, 1003, 1004, 1005, 1006, 1007] {
+    for epoch in 1001..=1008 {
         let key = format!("JETSTREAMER_ROOTED_E{epoch}");
         println!("cargo:rustc-check-cfg=cfg(rooted_e{epoch})");
         println!("cargo:rerun-if-env-changed={key}");

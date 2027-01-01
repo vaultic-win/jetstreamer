@@ -176,6 +176,16 @@ SIMD-0357 since 434592000. After processing transactions, check the frozen
 Bank at 435455999 for a pending LTDS request. E1007 cannot establish
 activation in E1008.
 
+### E1008 and fees-only transactions
+
+Use `"kind":"car-rooted-e1008"` with epoch 1008, the exact producer revision
+and profile suffix `-e1008`. Check the snapshot at slot 435441013 against
+accounts hash `6Tcrey6oFxDpH16v8w9GCH9kAbqwC8erKPpPv3XzMwku`,
+GCS generation `1785310206786031`, size 108317951967 bytes and both source
+checksums. Verify the pending LTDS request on the frozen parent and its
+activation on the first Bank at 435456000. At 435887999 verify the pending
+request to raise the block limit in the next epoch.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the
