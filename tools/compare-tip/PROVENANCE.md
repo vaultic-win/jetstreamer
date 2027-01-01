@@ -148,6 +148,14 @@ hash `2YatncGhiVfcAAVCit2z1svuVNwtMg3Uidv2Ghs3bxsS`. Require the
 original SIMD-0291 activation at 433296000 in the restored Bank and
 across the epoch boundary. This profile covers only E1004.
 
+### E1005 with SIMD-0337 activation
+
+Use `"kind":"car-rooted-e1005"` with epoch 1005, the exact producer
+revision and profile suffix `-e1005`. Use slot 434139094 and accounts
+hash `2wzAaD5PwdPLyF3tkyL9nuXtYzLViieuKVKhQ88qcUr8`. Check the
+canonical SIMD-0337 feature account on the frozen E1004 parent and
+its activation at 434160000 in the first E1005 Bank.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

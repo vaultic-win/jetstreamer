@@ -526,7 +526,7 @@ enum Cmd {
     },
     /// Inspect a stopped historical follower and its next assignment without writing state.
     InspectBackfillExtension {
-        /// Separate isolated producer qualification for E1001 only.
+        /// Separate qualification for the proposed historical producer (V2 through V5).
         #[arg(long, requires = "producer_qualification_sha256")]
         producer_qualification: Option<PathBuf>,
         #[arg(long, requires = "producer_qualification", value_parser=parse_review)]
@@ -543,7 +543,7 @@ enum Cmd {
         #[arg(long, value_parser=parse_review)]
         replacement_sha256: String,
     },
-    /// Bind one reviewed historical successor after verified local retirement. Remain paused.
+    /// Bind one reviewed successor after checking prior replays and landings. Remain paused.
     ApproveBackfillExtension {
         #[arg(long)]
         review: PathBuf,

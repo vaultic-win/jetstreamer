@@ -235,12 +235,12 @@ allow specific earlier production replays to keep running during review.
    retirement. The dispatcher checks the remaining lease at each step.
 3. Create a separate owner release that preserves all fields except for
    adding this epoch to `exclusive` and optionally extending `valid_until`.
-   For V2 through V4, also set `source_revision` to the new qualified commit.
+   For V2 through V5, also set `source_revision` to the new qualified commit.
    In a copy of the current config, bind this release, add the epoch to
    `assigned` and pin its new singleton report in `replay.manifests` and
    `replay.manifest_for[N]`. Set `replay.nodes[N]` explicitly to the
    predecessor's effective executable for V1 or the separate, qualified
-   executable for V2 through V4. Preserve all older inputs.
+   executable for V2 through V5. Preserve all older inputs.
 4. Independently qualify the new snapshot against the actual executable.
    The [E1000 compatibility change](E1000-restore.md) applies only to its
    pinned Bank. Each new retired-field layout needs independent
@@ -476,4 +476,25 @@ For E1004, keep three lanes or authorize a fourth. Multiply the original
 per-lane CPU quota and device rates by the chosen count. Keep the individual
 limits unchanged. Admission still checks host resources. After adoption,
 check each original worker and its fresh authenticated publication before
-resuming. This release has no qualified producer beyond E1004.
+resuming.
+
+### Qualify the E1005 producer
+
+Use the same build procedure with `--e1005` and the
+[E1005 provenance recipe](../tools/compare-tip/PROVENANCE.md).
+Verify the E1004 terminal snapshot at slot 434139094, generation
+1784765304668982, length 107948746293 bytes. Check both versioned
+objects and require the E1005 manifest fingerprint
+`sha256:7e405d49e6a165e9b6149114d757bdcd6ef7ba0efcee907da19c99414ab9f474`.
+Compare the finalized links at 434159999 to 434160000 and 434591999
+to 434592000. The terminal heights differ by 431403 blocks.
+
+Use `generation-supervisor-e1005-producer-v1` with the four full
+transcripts. Include the node tests for a missing or pending SIMD-0337
+request at restore and the single canonical request on the frozen
+parent. Preserve the original E1004 producer and review.
+
+Repeat the V5 extension procedure for E1005. Check that the existing
+exclusive assignments cover E1000 through E1004 without gaps. Add
+only E1005. A four-lane limit can admit E1005 when a lane opens.
+This release has no qualified producer beyond E1005.

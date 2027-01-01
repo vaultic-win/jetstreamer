@@ -32,6 +32,14 @@ const ROUTE_1004: &str =
     "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1004";
 const MANIFEST_1004: &str =
     "sha256:16fc9871c5a20926532d17fd280da4da065a0caee60c509a13b52f35aeacc2d0";
+const E1005: u64 = E1004 + 1;
+const HASH_1005: &str = "2wzAaD5PwdPLyF3tkyL9nuXtYzLViieuKVKhQ88qcUr8";
+const SLOT_1005: u64 = 434_139_094;
+const ROUTE_1005: &str =
+    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1005";
+// Singleton rooted at the E1004 terminal, through the first SIMD-0337 epoch.
+const MANIFEST_1005: &str =
+    "sha256:7e405d49e6a165e9b6149114d757bdcd6ef7ba0efcee907da19c99414ab9f474";
 const RUSTC: &str = "rustc 1.98.0 (88d9e12ae 2026-08-18); commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea; host: x86_64-unknown-linux-gnu";
 
 fn digest(s: &str, n: usize) -> bool {
@@ -51,7 +59,10 @@ pub(super) fn replacement(
             || (n == E1003 && active.exclusive.last() == Some(&E1002))
             || (n == E1004
                 && active.exclusive.last() == Some(&E1003)
-                && proposed.exclusive.last() == Some(&E1004)))
+                && proposed.exclusive.last() == Some(&E1004))
+            || (n == E1005
+                && active.exclusive.iter().copied().eq(FIRST..E1005)
+                && proposed.exclusive.iter().copied().eq(FIRST..=E1005)))
             && digest(&active.source_revision, 40)
             && digest(&proposed.source_revision, 40)
             && active.source_revision != proposed.source_revision
@@ -142,6 +153,10 @@ const SELECTORS: [&str; 9] = [
     "source::tests::e1001_only_image_refuses_the_live_transfer",
 ];
 const FROZEN_PARENT: &str = "manifest::successor::tests::e1004_refuses_pending_commission_or_new_features_on_the_frozen_parent";
+const SHRED_ACTIVATION: [&str; 2] = [
+    "manifest::successor::tests::e1005_restore_accepts_absent_or_pending_request_only",
+    "manifest::successor::tests::e1005_requires_exactly_one_canonical_request_on_the_frozen_parent",
+];
 
 fn transcript(raw: &[u8]) -> Result<()> {
     node_transcript(raw, NEXT)
@@ -149,8 +164,13 @@ fn transcript(raw: &[u8]) -> Result<()> {
 
 fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
     let log = std::str::from_utf8(raw)?;
-    let extra = (epoch == E1004).then_some(FROZEN_PARENT);
-    for name in SELECTORS.into_iter().chain(extra) {
+    let extra: &[&str] = match epoch {
+        E1004 => &[FROZEN_PARENT],
+        E1005 => &SHRED_ACTIVATION,
+        NEXT..=E1003 => &[],
+        _ => bail!("unknown node test policy for E{epoch}"),
+    };
+    for name in SELECTORS.iter().chain(extra) {
         let name = name.replace("e1001", &format!("e{epoch}"));
         let line = format!("test live_rooted::{name} ... ok");
         ensure!(
@@ -173,7 +193,7 @@ fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
             && !log.lines().any(|l| l.ends_with(" ... FAILED")),
         "expected a complete passing node unit test transcript"
     );
-    if matches!(epoch, E1002 | E1003 | E1004) {
+    if epoch >= E1002 {
         complete_node_suite(log, results[0], results[1])?;
     }
     Ok(())
@@ -306,55 +326,57 @@ fn enrollment(
     edge: &Value,
 ) -> Result<String> {
     let n = plan.epoch;
-    let (slot, hash, size, generation, route) = match n {
-        NEXT => (SLOT, HASH, 108_358_906_929, "1784043085614708", ROUTE),
-        E1002 => {
-            ensure!(
-                plan.manifest_fingerprint == MANIFEST_1002,
-                "unexpected E1002 snapshot manifest"
-            );
-            (
-                SLOT_1002,
-                HASH_1002,
-                108_524_744_355,
-                "1784222594075132",
-                ROUTE_1002,
-            )
-        }
-        E1003 => {
-            ensure!(
-                plan.manifest_fingerprint == MANIFEST_1003,
-                "unexpected E1003 snapshot manifest"
-            );
-            (
-                SLOT_1003,
-                HASH_1003,
-                108_284_812_129,
-                "1784401069322364",
-                ROUTE_1003,
-            )
-        }
-        E1004 => {
-            ensure!(
-                plan.private_tail.is_none() && plan.manifest_fingerprint == MANIFEST_1004,
-                "expected the reviewed E1004 singleton manifest"
-            );
-            ensure!(
-                proposed.exclusive.contains(&E1004)
-                    && previous.node.path != plan.node.path
-                    && previous.node.sha256 != plan.node.sha256,
-                "missing exclusive E1004 assignment or reused E1003 producer"
-            );
-            (
-                SLOT_1004,
-                HASH_1004,
-                107_786_131_830,
-                "1784581536008652",
-                ROUTE_1004,
-            )
-        }
+    let (slot, hash, size, generation, route, manifest) = match n {
+        NEXT => (SLOT, HASH, 108_358_906_929, "1784043085614708", ROUTE, None),
+        E1002 => (
+            SLOT_1002,
+            HASH_1002,
+            108_524_744_355,
+            "1784222594075132",
+            ROUTE_1002,
+            Some(MANIFEST_1002),
+        ),
+        E1003 => (
+            SLOT_1003,
+            HASH_1003,
+            108_284_812_129,
+            "1784401069322364",
+            ROUTE_1003,
+            Some(MANIFEST_1003),
+        ),
+        E1004 => (
+            SLOT_1004,
+            HASH_1004,
+            107_786_131_830,
+            "1784581536008652",
+            ROUTE_1004,
+            Some(MANIFEST_1004),
+        ),
+        E1005 => (
+            SLOT_1005,
+            HASH_1005,
+            107_948_746_293,
+            "1784765304668982",
+            ROUTE_1005,
+            Some(MANIFEST_1005),
+        ),
         _ => bail!("unsupported producer qualification for E{n}"),
     };
+    if let Some(manifest) = manifest {
+        ensure!(
+            plan.manifest_fingerprint == manifest,
+            "unexpected E{n} snapshot manifest"
+        );
+    }
+    if n >= E1004 {
+        ensure!(
+            plan.private_tail.is_none()
+                && proposed.exclusive.contains(&n)
+                && previous.node.path != plan.node.path
+                && previous.node.sha256 != plan.node.sha256,
+            "expected an exclusive E{n} singleton with a distinct producer"
+        );
+    }
     ensure!(
         previous.epoch == n - 1
             && plan.node == plan.worker
@@ -383,9 +405,9 @@ fn enrollment(
     ensure!(
         q.schema == format!("generation-supervisor-e{n}-producer-v1")
             && q.epoch == n
-            && q.loader_transcript.is_some() == matches!(n, E1002 | E1003 | E1004)
-            && q.vote_transcript.is_some() == matches!(n, E1003 | E1004)
-            && q.rewards_transcript.is_some() == matches!(n, E1003 | E1004)
+            && q.loader_transcript.is_some() == (n >= E1002)
+            && q.vote_transcript.is_some() == (n >= E1003)
+            && q.rewards_transcript.is_some() == (n >= E1003)
             && q.source_revision == *revision
             && digest(revision, 40)
             && q.generation_profile == format!("jetstreamer-node/0.9.0/{route}@{revision}")
