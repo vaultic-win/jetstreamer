@@ -201,7 +201,7 @@ fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [out, cache, vm, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004|--e1005|--e1006]]]".into(),
+            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004|--e1005|--e1006|--e1007]]]".into(),
         );
     };
     // Each successor requires the E1002 loader on the pinned proof overlay.
@@ -211,6 +211,7 @@ fn main() -> Result<()> {
         Some("--e1004") => Some(1004),
         Some("--e1005") => Some(1005),
         Some("--e1006") => Some(1006),
+        Some("--e1007") => Some(1007),
         _ => None,
     };
     let rest = if successor.is_some() {
@@ -332,7 +333,7 @@ fn main() -> Result<()> {
                 "ca8b0386790f37174629856dda63d05183e66ce7861d278ac4431dd1a48901ed",
             )?;
         }
-        if epoch == 1006 {
+        if epoch >= 1006 {
             for patch in [
                 include_bytes!("../admission/registry.patch").as_slice(),
                 include_bytes!("../admission/runtime.patch").as_slice(),

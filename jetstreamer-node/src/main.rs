@@ -1163,7 +1163,7 @@ impl BankReplay {
                 .unwrap_or_else(|| *parent.collector_id());
             self.cursor.update_inflight_stage("new_from_parent");
             #[cfg(rooted_vote)]
-            let gates = if cfg!(rooted_e1006) {
+            let gates = if cfg!(any(rooted_e1006, rooted_e1007)) {
                 "0406/0431/0291/0337/0357"
             } else if cfg!(rooted_e1005) {
                 "0406/0431/0291/0337"
@@ -2612,6 +2612,10 @@ impl BankReplay {
             guard.working_bank()
         };
         bank.freeze();
+        // LTDS can be requested during E1007. The last child was created
+        // before its transactions ran, so check the final frozen Bank here.
+        #[cfg(rooted_e1007)]
+        live_rooted::manifest::check_e1007_terminal(&bank)?;
         Ok(())
     }
 
@@ -14360,6 +14364,10 @@ async fn run_geyser_replay(
     }
 
     let recording = horizon::recorder().is_some();
+    #[cfg(rooted_e1007)]
+    if !recording || agave_bank_replay.is_none() {
+        return Err("E1007 requires an Agave Bank and an active archive recorder".into());
+    }
     if recording {
         // Freeze the final bank so its end-of-slot account updates are
         // recorded before the archive closes.

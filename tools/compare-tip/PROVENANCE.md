@@ -165,6 +165,17 @@ SIMD-0337 activation and the pending validator admission ticket on the
 frozen parent. Require SIMD-0357 active in the first Bank at 434592000.
 See the [admission tests](../../jetstreamer-node/snapshot-compat/admission/README.md).
 
+### E1007 with validator admission already active
+
+Use `"kind":"car-rooted-e1007"` with epoch 1007, the exact clean producer
+revision and profile suffix `-e1007`. The E1006 terminal snapshot has slot
+434990666 and accounts hash `GfUXitjjD1Mm8C4s6r2b59f1etRZyTbLqKfjzEw8wjmh`.
+Verify GCS generation `1785128434331578`, length 108201030476 bytes and
+checksums independently. Require SIMD-0337 active since 434160000 and
+SIMD-0357 since 434592000. After processing transactions, check the frozen
+Bank at 435455999 for a pending LTDS request. E1007 cannot establish
+activation in E1008.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

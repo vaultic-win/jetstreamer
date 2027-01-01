@@ -1,4 +1,4 @@
-# E1006 validator admission
+# Validator admission in E1006 and E1007
 
 The E1006 producer restores the E1005 terminal Bank at slot 434589727.
 Verify its snapshot generation, size and accounts hash using the
@@ -50,3 +50,16 @@ RUST_MIN_STACK=67108864 "$BUILD/admission-tests" --test-threads=1 > "$BUILD/admi
 The fixtures exercise a pending request, reward exclusion, continued
 access to live vote accounts, rent, zero stake and a tie across the
 cutoff. Replay must still verify the actual snapshot and Bank roots.
+
+## Verify the E1007 boundary
+
+Use the same five test suites with `--e1007` and clear
+`JETSTREAMER_ROOTED_E1007` alongside the earlier selectors. The E1007
+producer uses the same Agave patches as E1006. At the snapshot at
+434990666, the frozen parent at 435023999 and the first Bank at
+435024000, [verify the earlier activations](retained.rs). Neither the
+shred feature nor validator admission may activate again.
+
+The final transaction can still change the LTDS feature account. After
+slot 435455999 freezes, verify the pending request for 435456000 before
+closing the archive. The next epoch needs its own runtime and proof.

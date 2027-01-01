@@ -403,6 +403,11 @@ fn rooted_successor_has_its_own_epoch_bootstrap_and_profile() {
             434_589_727,
             "2CPgW8WVvh1ERHgaJ6QcJBVgwWGu2LbdH8RrGHCkqPov",
         ),
+        (
+            1007,
+            434_990_666,
+            "GfUXitjjD1Mm8C4s6r2b59f1etRZyTbLqKfjzEw8wjmh",
+        ),
     ] {
         check_successor(epoch, slot, hash);
     }
@@ -445,7 +450,7 @@ fn check_successor(epoch: u64, slot: u64, hash: &str) {
         *wrong.pointer_mut(path).unwrap() = value;
         assert!(compute(&wrong).is_err(), "{path}");
     }
-    for other in [1001, 1002, 1003, 1004, 1005, 1006]
+    for other in [1001, 1002, 1003, 1004, 1005, 1006, 1007]
         .into_iter()
         .filter(|n| *n != epoch)
     {

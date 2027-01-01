@@ -52,14 +52,25 @@ pub(super) const ACCOUNTS_HASH: &str = "2CPgW8WVvh1ERHgaJ6QcJBVgwWGu2LbdH8RrGHCk
 #[cfg(rooted_e1006)]
 pub(super) const ARCHIVE_BYTES: u64 = 108_069_852_306;
 
+// The E1006 terminal archive is acquired at GCS generation 1785128434331578.
+#[cfg(rooted_e1007)]
+pub(crate) const BOOTSTRAP: u64 = 434_990_666;
+#[cfg(rooted_e1007)]
+pub(super) const ACCOUNTS_HASH: &str = "GfUXitjjD1Mm8C4s6r2b59f1etRZyTbLqKfjzEw8wjmh";
+#[cfg(rooted_e1007)]
+pub(super) const ARCHIVE_BYTES: u64 = 108_201_030_476;
+
 #[cfg(rooted_e1005)]
 #[path = "../../../snapshot-compat/shreds.rs"]
 mod crossing;
 #[cfg(rooted_e1006)]
 #[path = "../../../snapshot-compat/admission/boundary.rs"]
 mod crossing;
+#[cfg(rooted_e1007)]
+#[path = "../../../snapshot-compat/admission/retained.rs"]
+mod crossing;
 
-#[cfg(any(rooted_e1002, rooted_e1003, rooted_e1004, rooted_e1005, rooted_e1006))]
+#[cfg(not(rooted_e1001))]
 const EXTEND: Pubkey = Pubkey::from_str_const("YbbRLkvenrocjGPGyoQE4wjnvYzTgfsk38NFmcYK7a5");
 
 const EPOCH: u64 = super::JOB_EPOCH;
@@ -90,7 +101,7 @@ fn loader_matches(bank: &Bank) -> bool {
         && !flags.enable_extend_program_checked
 }
 
-#[cfg(any(rooted_e1003, rooted_e1004, rooted_e1005, rooted_e1006))]
+#[cfg(not(any(rooted_e1001, rooted_e1002)))]
 mod commission {
     use super::*;
 
@@ -113,33 +124,35 @@ mod commission {
         ),
         // Starting with E1004, check the stored accounts behind each earlier
         // sBPF, Vote and Proof runtime flag at restore and the crossing.
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         (
             Pubkey::from_str_const("5cC3foj77CWun58pC51ebHFUWavHWKarWyR5UUik7dnC"),
             428_976_000,
         ),
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         (
             Pubkey::from_str_const("6sPDzwyARRExKH52LECxcGoqziH8G7SZofwuxi8Ja331"),
             422_928_004,
         ),
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         (
             Pubkey::from_str_const("AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo"),
             431_568_000,
         ),
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         (
             Pubkey::from_str_const("zkdoVwnSFnSLtGJG7irJPEYUpmb4i7sGMGcnN6T9rnC"),
             347_760_000,
         ),
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         (
             Pubkey::from_str_const("zkexuyPRdyTVbZqEAREueqL2xvvoBhRgth9xGSc1tMN"),
             424_224_000,
         ),
-        #[cfg(rooted_e1006)]
+        #[cfg(any(rooted_e1006, rooted_e1007))]
         (crossing::SHREDS, crossing::SHREDS_SINCE),
+        #[cfg(rooted_e1007)]
+        (crossing::VAT, crossing::VAT_SINCE),
     ];
     // These are Agave 4.1 placeholder IDs. The E1003 overlay implements
     // inflation commission in basis points only.
@@ -212,16 +225,16 @@ fn check_activations(bank: &Bank) -> Result<(), String> {
             bank.slot()
         ));
     }
-    #[cfg(any(rooted_e1003, rooted_e1004, rooted_e1005, rooted_e1006))]
+    #[cfg(not(any(rooted_e1001, rooted_e1002)))]
     if !commission::matches(bank) || !commission::accounts_match(bank) {
         return Err(format!(
             "unexpected E{EPOCH} feature state at slot {}",
             bank.slot()
         ));
     }
-    #[cfg(any(rooted_e1005, rooted_e1006))]
+    #[cfg(any(rooted_e1005, rooted_e1006, rooted_e1007))]
     if !crossing::check_boundary(bank) {
-        let feature = if cfg!(rooted_e1006) { "0357" } else { "0337" };
+        let feature = if cfg!(rooted_e1005) { "0337" } else { "0357" };
         return Err(format!(
             "unexpected SIMD-{feature} state at slot {}",
             bank.slot()
@@ -263,11 +276,11 @@ fn valid_bank(bank: &Bank) -> bool {
     if !loader_matches(bank) {
         return false;
     }
-    #[cfg(any(rooted_e1003, rooted_e1004, rooted_e1005, rooted_e1006))]
+    #[cfg(not(any(rooted_e1001, rooted_e1002)))]
     if !commission::matches(bank) {
         return false;
     }
-    #[cfg(any(rooted_e1005, rooted_e1006))]
+    #[cfg(any(rooted_e1005, rooted_e1006, rooted_e1007))]
     if !crossing::matches(bank) {
         return false;
     }
@@ -302,7 +315,7 @@ pub(crate) fn historical_parent(parent: &Bank, slot: u64) -> bool {
     {
         return false;
     }
-    #[cfg(any(rooted_e1005, rooted_e1006))]
+    #[cfg(any(rooted_e1005, rooted_e1006, rooted_e1007))]
     if slot == FIRST && check_activations(parent).is_err() {
         return false;
     }
@@ -313,6 +326,23 @@ pub(crate) fn historical_child(child: &Bank) -> bool {
     valid_step(child.parent_slot(), child.slot())
         && valid_bank(child)
         && (child.slot() != FIRST || check_activations(child).is_ok())
+}
+
+// The terminal child is constructed before its final transactions execute.
+// Require the E1008 request only after that Bank has been frozen.
+#[cfg(rooted_e1007)]
+pub(crate) fn check_e1007_terminal(bank: &Bank) -> Result<(), String> {
+    if bank.slot() != END - 1 || !bank.is_frozen() || !historical_child(bank) {
+        return Err(format!(
+            "expected frozen E1007 terminal Bank at slot {}",
+            END - 1
+        ));
+    }
+    check_activations(bank)?;
+    if !crossing::pending_ltds(bank) {
+        return Err(format!("expected canonical LTDS request for slot {END}"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -375,6 +405,16 @@ mod tests {
         check_singleton();
     }
 
+    #[test]
+    #[cfg(rooted_e1007)]
+    fn only_the_e1007_singleton_uses_the_successor_profile() {
+        assert_eq!(
+            (BOOTSTRAP, FIRST - 1, FIRST, END),
+            (434_990_666, 435_023_999, 435_024_000, 435_456_000)
+        );
+        check_singleton();
+    }
+
     fn check_singleton() {
         #[cfg(rooted_e1001)]
         let (epoch, archive, bytes) = (
@@ -412,6 +452,12 @@ mod tests {
             "snapshot-434589727-2CPgW8WVvh1ERHgaJ6QcJBVgwWGu2LbdH8RrGHCkqPov.tar.zst",
             108_069_852_306_u64,
         );
+        #[cfg(rooted_e1007)]
+        let (epoch, archive, bytes) = (
+            1007,
+            "snapshot-434990666-GfUXitjjD1Mm8C4s6r2b59f1etRZyTbLqKfjzEw8wjmh.tar.zst",
+            108_201_030_476_u64,
+        );
         assert_eq!(EPOCH, epoch);
         assert_eq!(
             crate::archive_generation_profile(),
@@ -434,7 +480,7 @@ mod tests {
         ]
         .map(String::from);
         assert!(historical_invocation(&job));
-        for other in 1000..=1007 {
+        for other in 1000..=1008 {
             let mut changed = job.clone();
             changed[0] = other.to_string();
             assert_eq!(historical_invocation(&changed), other == EPOCH);
@@ -513,7 +559,7 @@ mod tests {
             error,
             "unexpected SIMD-0406/0431/0291/0337 parent at slot 1"
         );
-        #[cfg(rooted_e1006)]
+        #[cfg(any(rooted_e1006, rooted_e1007))]
         assert_eq!(
             error,
             "unexpected SIMD-0406/0431/0291/0337/0357 parent at slot 1"
@@ -540,7 +586,7 @@ mod tests {
         {
             config.accounts.remove(&commission::BPS);
         }
-        #[cfg(any(rooted_e1002, rooted_e1003, rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(not(rooted_e1001))]
         {
             config.accounts.remove(&Pubkey::from_str_const(
                 "2oMRZEDWT2tqtYMofhmmfQ8SsjqUFzT6sYXppQDavxwz",
@@ -568,17 +614,23 @@ mod tests {
             features.activate(&id.parse().unwrap(), slot);
         }
         features.activate(&LIMIT, ACTIVATED);
-        #[cfg(any(rooted_e1003, rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(not(any(rooted_e1001, rooted_e1002)))]
         features.activate(&EXTEND, 432_864_000);
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         features.activate(&commission::BPS, 433_296_000);
-        #[cfg(rooted_e1006)]
+        #[cfg(any(rooted_e1006, rooted_e1007))]
         features.activate(&crossing::SHREDS, crossing::SHREDS_SINCE);
+        #[cfg(rooted_e1007)]
+        features.activate(&crossing::VAT, crossing::VAT_SINCE);
         assert!(check_restored_bank(&snapshot).is_err());
         let mut account = snapshot.get_account(&LIMIT).unwrap();
         account.data_as_mut_slice()[1..].copy_from_slice(&ACTIVATED.to_le_bytes());
         snapshot.store_account(&LIMIT, &account);
-        #[cfg(any(rooted_e1003, rooted_e1004, rooted_e1005, rooted_e1006))]
+        // Genesis has no VAT account. Model the prior activation after the
+        // test leader's two historical vote maps have been built.
+        #[cfg(rooted_e1007)]
+        snapshot.store_account(&crossing::VAT, &account);
+        #[cfg(not(any(rooted_e1001, rooted_e1002)))]
         {
             for &(id, slot) in commission::PRIOR {
                 assert!(check_restored_bank(&snapshot).is_err());
@@ -593,7 +645,7 @@ mod tests {
             assert!(check_restored_bank(&snapshot).is_err());
             snapshot.deactivate_feature(&commission::BPS);
         }
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         {
             // The archived commission account must already contain the E1003 slot.
             assert!(check_restored_bank(&snapshot).is_err());
@@ -605,10 +657,13 @@ mod tests {
         (leader, snapshot, forks)
     }
 
-    #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+    #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
     fn check_prior_activations(bank: &mut Bank, accepts: impl Fn(&Bank) -> bool) {
         use commission::{BPS, BPS_SINCE, PRIOR};
-        assert_eq!(PRIOR.len(), if cfg!(rooted_e1006) { 9 } else { 8 });
+        assert_eq!(
+            PRIOR.len(),
+            8 + usize::from(EPOCH >= 1006) + usize::from(EPOCH >= 1007)
+        );
         let history = PRIOR
             .iter()
             .copied()
@@ -803,12 +858,139 @@ mod tests {
         }
     }
 
+    #[cfg(rooted_e1007)]
+    #[test]
+    fn e1007_retains_admission_without_an_opening_activation() {
+        use crossing::{ALPENGLOW, LTDS, SHREDS, VAT};
+
+        let (_, mut snapshot, _forks) = synthetic_snapshot();
+        assert!(activation_stored(&snapshot, &SHREDS, 434_160_000));
+        assert!(activation_stored(&snapshot, &VAT, 434_592_000));
+        let original = snapshot.feature_set.clone();
+        let old = Pubkey::from_str_const("shredXP8xLjJWp1AWh3gAFsFn4GSH1vohhCMDHw5koU");
+        for id in [old, LTDS] {
+            snapshot.activate_feature(&id);
+            assert!(check_restored_bank(&snapshot).is_err());
+            snapshot.deactivate_feature(&id);
+            assert!(check_restored_bank(&snapshot).is_err());
+            snapshot.feature_set = original.clone();
+        }
+        assert!(
+            Arc::make_mut(&mut snapshot.feature_set)
+                .inactive_mut()
+                .remove(&ALPENGLOW)
+        );
+        assert!(check_restored_bank(&snapshot).is_err());
+        snapshot.feature_set = original;
+        check_restored_bank(&snapshot).unwrap();
+        let mut request = snapshot.get_account(&LIMIT).unwrap();
+        request.data_as_mut_slice().fill(0);
+        snapshot.store_account(&LTDS, &request);
+        assert_eq!(snapshot.compute_pending_activation_slot(&LTDS), Some(FIRST));
+        assert!(check_restored_bank(&snapshot).is_err());
+
+        // A pending request on the frozen E1006 parent targets the wrong epoch.
+        let checked_extend = Pubkey::from_str_const("2oMRZEDWT2tqtYMofhmmfQ8SsjqUFzT6sYXppQDavxwz");
+        for id in [LTDS, checked_extend, ALPENGLOW, old, VAT, SHREDS] {
+            let (leader, snapshot, _forks) = synthetic_snapshot();
+            let parent = Bank::new_from_parent(Arc::new(snapshot), &leader, FIRST - 1);
+            parent.store_account(&id, &request);
+            parent.freeze();
+            assert!(historical_child(&parent));
+            assert!(!historical_parent(&parent, FIRST), "{id}");
+        }
+    }
+
+    #[cfg(rooted_e1007)]
+    #[test]
+    fn e1007_requires_pending_ltds_at_the_frozen_terminal() {
+        use crossing::{LTDS, VAT};
+
+        for case in [
+            "missing",
+            "second request",
+            "overwritten VAT",
+            "early",
+            "last slot",
+        ] {
+            let (leader, snapshot, _forks) = synthetic_snapshot();
+            let parent = Bank::new_from_parent(Arc::new(snapshot), &leader, FIRST - 1);
+            parent.freeze();
+            assert!(historical_parent(&parent, FIRST));
+            let first = Bank::new_from_parent(Arc::new(parent), &leader, FIRST);
+            assert!(historical_child(&first));
+            let mut request = first.get_account(&VAT).unwrap();
+            request.data_as_mut_slice().fill(0);
+            if case == "early" {
+                first.store_account(&LTDS, &request);
+            }
+            first.freeze();
+            assert!(check_e1007_terminal(&first).is_err());
+            let mut last = Bank::new_from_parent(Arc::new(first), &leader, END - 1);
+            // Constructing the last Bank must not require a transaction yet to run.
+            assert!(historical_child(&last));
+            if case == "last slot" {
+                assert!(last.get_account(&LTDS).is_none());
+                for kind in [
+                    "short",
+                    "long",
+                    "padding",
+                    "active",
+                    "owner",
+                    "executable",
+                    "empty",
+                ] {
+                    let mut bad = request.clone();
+                    match kind {
+                        "short" => bad.set_data_from_slice(&[0]),
+                        "long" => bad.set_data_from_slice(&[0; 10]),
+                        "padding" => bad.data_as_mut_slice()[8] = 1,
+                        "active" => bad.data_as_mut_slice()[0] = 1,
+                        "owner" => bad.set_owner(Pubkey::new_unique()),
+                        "executable" => bad.set_executable(true),
+                        "empty" => bad.set_lamports(0),
+                        _ => unreachable!(),
+                    }
+                    last.store_account(&LTDS, &bad);
+                    assert!(!crossing::pending_ltds(&last), "{kind}");
+                }
+            }
+            if !matches!(case, "early" | "missing") {
+                last.store_account(&LTDS, &request);
+            }
+            if case == "second request" {
+                last.store_account(&crossing::ALPENGLOW, &request);
+            }
+            if case == "overwritten VAT" {
+                last.store_account(&VAT, &request);
+            }
+            assert!(check_e1007_terminal(&last).is_err());
+            last.freeze();
+            if matches!(case, "early" | "last slot") {
+                assert_eq!(
+                    last.compute_pending_activation_slot(&LTDS),
+                    Some(435_456_000)
+                );
+                check_e1007_terminal(&last).unwrap();
+                assert!(!historical_parent(&last, END));
+                last.activate_feature(&LTDS);
+                assert!(!historical_child(&last));
+                assert!(check_e1007_terminal(&last).is_err());
+                last.deactivate_feature(&LTDS);
+                assert!(!historical_child(&last));
+                assert!(check_e1007_terminal(&last).is_err());
+            } else {
+                assert!(check_e1007_terminal(&last).is_err(), "{case}");
+            }
+        }
+    }
+
     #[test]
     fn check_the_stored_feature_and_bank_view_at_both_edges() {
         let (leader, snapshot, _forks) = synthetic_snapshot();
-        #[cfg(any(rooted_e1002, rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1002, rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         let mut snapshot = snapshot;
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         check_prior_activations(&mut snapshot, |bank| check_restored_bank(bank).is_ok());
         let account = snapshot.get_account(&LIMIT).unwrap();
         assert!(!historical_parent(&snapshot, FIRST));
@@ -851,7 +1033,7 @@ mod tests {
             assert!(!historical_parent(&parent, FIRST));
             parent.freeze();
         }
-        #[cfg(rooted_e1004)]
+        #[cfg(any(rooted_e1004, rooted_e1007))]
         {
             assert!(!historical_parent(&parent, FIRST));
             assert_eq!(
@@ -873,7 +1055,7 @@ mod tests {
         let mut first = Bank::new_from_parent(parent, &leader, FIRST);
         assert!(historical_child(&first));
         assert!(check_restored_bank(&first).is_err());
-        #[cfg(rooted_e1006)]
+        #[cfg(any(rooted_e1006, rooted_e1007))]
         {
             // The synthetic leader has no BLS key. VAT filters the next
             // epoch's vote map and preserves the current and live maps.
@@ -918,7 +1100,7 @@ mod tests {
             Arc::make_mut(&mut first.feature_set).activate(&EXTEND, FIRST);
             assert!(historical_child(&first));
         }
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         check_prior_activations(&mut first, historical_child);
         #[cfg(rooted_e1003)]
         {
@@ -941,7 +1123,7 @@ mod tests {
                 assert!(historical_child(&first));
             }
         }
-        #[cfg(any(rooted_e1003, rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(not(any(rooted_e1001, rooted_e1002)))]
         {
             for id in commission::EXCLUDED {
                 first.activate_feature(&id);
@@ -963,7 +1145,7 @@ mod tests {
         first.deactivate_feature(&LIMIT);
         assert!(!historical_child(&first));
         assert!(!historical_parent(&first, FIRST + 1));
-        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006))]
+        #[cfg(any(rooted_e1004, rooted_e1005, rooted_e1006, rooted_e1007))]
         {
             Arc::make_mut(&mut first.feature_set).activate(&LIMIT, ACTIVATED);
             let mut last = Bank::new_from_parent(Arc::new(first), &leader, END - 1);
@@ -980,7 +1162,7 @@ mod tests {
                 Arc::make_mut(&mut last.feature_set).activate(&crossing::KEY, FIRST);
                 assert!(historical_child(&last));
             }
-            #[cfg(rooted_e1006)]
+            #[cfg(any(rooted_e1006, rooted_e1007))]
             {
                 assert!(activation_stored(&last, &crossing::SHREDS, 434_160_000));
                 last.deactivate_feature(&crossing::SHREDS);

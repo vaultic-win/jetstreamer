@@ -104,6 +104,8 @@ pub(crate) use solana_runtime::serde_snapshot::rooted::{
 
 #[cfg(rooted_successor)]
 mod successor;
+#[cfg(rooted_e1007)]
+pub(crate) use successor::check_e1007_terminal;
 #[cfg(rooted_successor)]
 use successor::{ACCOUNTS_HASH, ARCHIVE_BYTES};
 #[cfg(rooted_successor)]
@@ -339,7 +341,7 @@ pub(crate) fn pre_admission_genesis(
 ) -> solana_runtime::genesis_utils::GenesisConfigInfo {
     let genesis =
         solana_runtime::genesis_utils::create_genesis_config_with_leader(mint, leader, stake);
-    #[cfg(rooted_e1006)]
+    #[cfg(any(rooted_e1006, rooted_e1007))]
     let genesis = {
         let mut genesis = genesis;
         let id =
@@ -497,7 +499,9 @@ mod tests {
             assert_eq!(observed["bank_verified"], false);
             assert_eq!(observed["storage_slots"], 1);
             assert!(observed["generation_profile"].as_str().unwrap().contains(
-                if cfg!(rooted_e1006) {
+                if cfg!(rooted_e1007) {
+                    "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1007@"
+                } else if cfg!(rooted_e1006) {
                     "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1006@"
                 } else if cfg!(rooted_e1005) {
                     "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1005@"
