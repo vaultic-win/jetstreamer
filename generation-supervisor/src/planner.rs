@@ -2233,8 +2233,7 @@ fn scoped_forecast(
         if j.needs[REPLAY].lanes > 0 && !running {
             if !placeholder {
                 j.needs[REPLAY].ram = startup;
-            } else if !paused
-                && map_ok
+            } else if map_ok
                 && matches!(e.phase, Phase::Reconcile | Phase::Planned)
                 && e.inventory == "missing"
                 && e.attempt == 0
@@ -2245,8 +2244,8 @@ fn scoped_forecast(
                 && e.private_tail.is_none()
                 && crate::replay::runtime(e.epoch).is_ok()
             {
-                // A missing assignment delays release, but does not make
-                // every future epoch consume its full cgroup limit.
+                // simulate() delays blocked starts until the assumed release.
+                // A pause leaves the subsequent replay estimate unchanged.
                 j.replay_estimate = Some(ReplayEstimate::FromWarmup(startup));
             }
         }
@@ -4511,14 +4510,14 @@ mod tests {
         active(&mut rows[1], l.ram_per_lane);
         rows[2].phase = Phase::Acquire;
         active(&mut rows[2], 4 * GIB);
-        let build = |rows: &[Epoch]| {
+        let build = |rows: &[Epoch], paused| {
             scoped_forecast(
                 &c,
                 rows,
                 &l,
                 &h,
                 &[],
-                false,
+                paused,
                 AT,
                 &[],
                 &Intake::full(&c),
@@ -4529,7 +4528,7 @@ mod tests {
                 None,
             )
         };
-        let plan = build(&rows)?;
+        let plan = build(&rows, false)?;
         assert!(plan.conditional);
         assert_eq!(plan.slots, 3);
         assert!(plan.mean_lanes().unwrap() > 2.8);
@@ -4552,11 +4551,29 @@ mod tests {
                     .contains(&format!("Assumes {gb} GB for replay"))
             );
         }
+        // Pausing intake adds a release constraint. It must not serialize
+        // the same unassigned backlog once that constraint expires.
+        let paused = build(&rows, true)?;
+        assert!(paused.conditional && paused.bottleneck.contains("paused"));
+        assert_eq!((paused.slots, paused.growth), (plan.slots, plan.growth));
+        assert_eq!(paused.p90, plan.p90);
+        assert_eq!(paused.eta, plan.eta);
+        for (before, during) in plan.epochs.iter().zip(&paused.epochs) {
+            assert_eq!(
+                (before.lane, before.start, before.eta),
+                (during.lane, during.start, during.eta)
+            );
+            if during.epoch >= 1004 {
+                assert!(during.start >= paused.assumed_release);
+                assert!(during.assumption.contains("Requires execution assignment"));
+                assert!(during.assumption.contains("GB for replay"));
+            }
+        }
         // A full-cap run should match the high tail, but not the median.
         for e in &mut rows[3..] {
             e.inventory = "unknown".into();
         }
-        let cold = build(&rows)?;
+        let cold = build(&rows, false)?;
         assert_eq!(plan.p90, cold.p90);
         assert!(plan.eta - AT < (cold.eta - AT) / 2);
         assert_eq!((plan.slots, plan.growth), (cold.slots, cold.growth));
