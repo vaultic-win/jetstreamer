@@ -47,6 +47,13 @@ const ROUTE_1006: &str =
     "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1006";
 const MANIFEST_1006: &str =
     "sha256:c3330d1139f4fb5e3b0dbdb196c7cce05a705cb5849017b0d3c48e4c6a950041";
+const E1007: u64 = E1006 + 1;
+const HASH_1007: &str = "GfUXitjjD1Mm8C4s6r2b59f1etRZyTbLqKfjzEw8wjmh";
+const SLOT_1007: u64 = 434_990_666;
+const ROUTE_1007: &str =
+    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1007";
+const MANIFEST_1007: &str =
+    "sha256:a6b4f4a80494073f96865cc15d77f31172e3bd8ed5c240b1fd8de8874c9ceeb7";
 const RUSTC: &str = "rustc 1.98.0 (88d9e12ae 2026-08-18); commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea; host: x86_64-unknown-linux-gnu";
 
 fn digest(s: &str, n: usize) -> bool {
@@ -67,7 +74,7 @@ pub(super) fn replacement(
             || (n == E1004
                 && active.exclusive.last() == Some(&E1003)
                 && proposed.exclusive.last() == Some(&E1004))
-            || (matches!(n, E1005 | E1006)
+            || (matches!(n, E1005..=E1007)
                 && active.exclusive.iter().copied().eq(FIRST..n)
                 && proposed.exclusive.iter().copied().eq(FIRST..=n)))
             && digest(&active.source_revision, 40)
@@ -172,6 +179,11 @@ const ADMISSION_ACTIVATION: [&str; 2] = [
     "manifest::successor::tests::e1006_requires_exactly_one_canonical_request_on_the_frozen_parent",
 ];
 
+const RETAINED_ADMISSION: [&str; 2] = [
+    "manifest::successor::tests::e1007_retains_admission_without_an_opening_activation",
+    "manifest::successor::tests::e1007_requires_pending_ltds_at_the_frozen_terminal",
+];
+
 fn transcript(raw: &[u8]) -> Result<()> {
     node_transcript(raw, NEXT)
 }
@@ -182,6 +194,7 @@ fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
         E1004 => &[FROZEN_PARENT],
         E1005 => &SHRED_ACTIVATION,
         E1006 => &ADMISSION_ACTIVATION,
+        E1007 => &RETAINED_ADMISSION,
         NEXT..=E1003 => &[],
         _ => bail!("unknown node test policy for E{epoch}"),
     };
@@ -389,6 +402,14 @@ fn enrollment(
             ROUTE_1006,
             Some(MANIFEST_1006),
         ),
+        E1007 => (
+            SLOT_1007,
+            HASH_1007,
+            108_201_030_476,
+            "1785128434331578",
+            ROUTE_1007,
+            Some(MANIFEST_1007),
+        ),
         _ => bail!("unsupported producer qualification for E{n}"),
     };
     if let Some(manifest) = manifest {
@@ -397,7 +418,7 @@ fn enrollment(
             "unexpected E{n} snapshot manifest"
         );
     }
-    if n == E1006 {
+    if n >= E1006 {
         ensure!(
             proposed.exclusive.iter().copied().eq(FIRST..=n),
             "expected exclusive assignments for E{FIRST} through E{n}"
@@ -435,6 +456,12 @@ fn enrollment(
             && right["child_slot"] == end,
         "unexpected E{n} boundaries"
     );
+    if n == E1007 {
+        ensure!(
+            left["height"] == 413_083_304 && right["height"] == 413_514_974,
+            "unexpected E1007 finalized block heights"
+        );
+    }
     let q: Qualification = serde_json::from_slice(&pin.read()?)?;
     let revision = &proposed.source_revision;
     ensure!(
@@ -443,7 +470,7 @@ fn enrollment(
             && q.loader_transcript.is_some() == (n >= E1002)
             && q.vote_transcript.is_some() == (n >= E1003)
             && q.rewards_transcript.is_some() == (n >= E1003)
-            && q.admission_transcript.is_some() == (n == E1006)
+            && q.admission_transcript.is_some() == (n >= E1006)
             && q.source_revision == *revision
             && digest(revision, 40)
             && q.generation_profile == format!("jetstreamer-node/0.9.0/{route}@{revision}")

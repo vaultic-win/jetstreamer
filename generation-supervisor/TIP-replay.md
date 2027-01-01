@@ -518,5 +518,27 @@ on the frozen parent and the exact activation in the first E1006 Bank.
 
 Follow the V5 procedure. Verify all earlier assignments through E1005
 and extend exclusive ownership by E1006 alone. Keep each retained
-producer and its original review. This release has no qualified
-producer beyond E1006.
+producer and its original review.
+
+### Qualify the E1007 producer
+
+Select `--e1007` with the [admission overlay](../jetstreamer-node/snapshot-compat/admission/README.md#verify-the-e1007-boundary)
+and the [E1007 provenance recipe](../tools/compare-tip/PROVENANCE.md#e1007-with-validator-admission-already-active).
+Check that the E1006 terminal snapshot at slot 434990666 has generation
+1785128434331578 and length 108201030476 bytes. Verify both that snapshot
+and the checkpoint at 435441013 against authenticated SDK metadata.
+Require manifest fingerprint
+`sha256:a6b4f4a80494073f96865cc15d77f31172e3bd8ed5c240b1fd8de8874c9ceeb7`.
+Confirm the finalized links from 435023999 to 435024000 and from
+435455999 to 435456000. The parent heights must be 413083304 and
+413514974 respectively, a difference of 431670 blocks.
+
+Use `generation-supervisor-e1007-producer-v1`. Run all five suites
+against this build and retain each transcript separately. Check that the
+producer preserves validator admission across the opening boundary.
+It must also check the pending LTDS request on the frozen terminal Bank
+after processing the final transactions.
+
+Follow the V5 procedure, retaining the assignments and producer reviews
+through E1006. Add E1007 alone. The E1008 header proves continuity but
+does not qualify the next runtime.

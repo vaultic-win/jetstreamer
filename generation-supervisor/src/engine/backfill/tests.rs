@@ -624,6 +624,23 @@ fn interrupted_approval_fences_both_bindings_and_cannot_repeat() -> Result<()> {
 // closing windows need not share RPC ids, file names or response bytes.
 pub(super) fn edges(root: &Path, n: u64, offset: u64, first_key: u8) -> Result<Value> {
     let start = n * tip::SLOTS;
+    edges_at_heights(
+        root,
+        n,
+        offset,
+        first_key,
+        [start - 11, start + tip::SLOTS - 11],
+    )
+}
+
+pub(super) fn edges_at_heights(
+    root: &Path,
+    n: u64,
+    offset: u64,
+    first_key: u8,
+    [opening, closing]: [u64; 2],
+) -> Result<Value> {
+    let start = n * tip::SLOTS;
     let end = start + tip::SLOTS;
     let h = |b: u8| bs58::encode([b; 32]).into_string();
     let mut refs = Vec::new();
@@ -659,17 +676,17 @@ pub(super) fn edges(root: &Path, n: u64, offset: u64, first_key: u8) -> Result<V
         json!([end - 2, end - 1, end]),
     )?;
     let key = if n == FIRST { 1u8 } else { 3 };
-    for (name, slot, blockhash, parent) in [
-        ("parent-block", start - 1, key, key - 1),
-        ("first-block", start, first_key, key),
-        ("terminal-block", end - 1, key + 2, key + 1),
-        ("successor-block", end, key + 3, key + 2),
+    for (name, slot, blockhash, parent, height) in [
+        ("parent-block", start - 1, key, key - 1, opening),
+        ("first-block", start, first_key, key, opening + 1),
+        ("terminal-block", end - 1, key + 2, key + 1, closing),
+        ("successor-block", end, key + 3, key + 2, closing + 1),
     ] {
         add(
             name,
             "getBlock",
             json!([slot,{"commitment":"finalized","transactionDetails":"none","rewards":false,"maxSupportedTransactionVersion":0}]),
-            json!({"blockhash":h(blockhash),"previousBlockhash":h(parent),"parentSlot":slot-1,"blockHeight":slot-10}),
+            json!({"blockhash":h(blockhash),"previousBlockhash":h(parent),"parentSlot":slot-1,"blockHeight":height}),
         )?;
     }
     Ok(

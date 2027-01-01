@@ -1,4 +1,4 @@
-use super::super::tests::{configs, edges, save};
+use super::super::tests::{configs, edges, edges_at_heights, save};
 use super::*;
 
 fn log() -> String {
@@ -322,6 +322,11 @@ fn v5_e1006_requires_an_unbroken_assignment_and_a_new_producer_after_e1005() -> 
     check_v5_assignment(E1006)
 }
 
+#[test]
+fn v5_e1007_requires_an_unbroken_assignment_and_a_new_producer_after_e1006() -> Result<()> {
+    check_v5_assignment(E1007)
+}
+
 fn check_v5_assignment(n: u64) -> Result<()> {
     let (_, _, _, mut active) = configs()?;
     active.exclusive.extend(E1002..n);
@@ -367,10 +372,10 @@ fn check_v5_assignment(n: u64) -> Result<()> {
     let mut later = grant.clone();
     later.exclusive.insert(n + 1);
     later.source_revision = "b".repeat(40);
-    if n == E1005 {
-        replacement(E1006, &grant, &later, &node, &producer(E1006))?;
+    if n < E1007 {
+        replacement(n + 1, &grant, &later, &node, &producer(n + 1))?;
     } else {
-        assert!(replacement(1007, &grant, &later, &node, &producer(1007)).is_err());
+        assert!(replacement(1008, &grant, &later, &node, &producer(1008)).is_err());
     }
     for revision in [active.source_revision.clone(), "0".repeat(40)] {
         let mut bad = grant.clone();
@@ -410,6 +415,10 @@ fn extra_tests(epoch: u64) -> &'static [&'static str] {
         E1006 => &[
             "manifest::successor::tests::e1006_restore_accepts_absent_or_pending_request_only",
             "manifest::successor::tests::e1006_requires_exactly_one_canonical_request_on_the_frozen_parent",
+        ],
+        E1007 => &[
+            "manifest::successor::tests::e1007_retains_admission_without_an_opening_activation",
+            "manifest::successor::tests::e1007_requires_pending_ltds_at_the_frozen_terminal",
         ],
         _ => &[],
     }
@@ -506,8 +515,8 @@ fn v5_e1006_requires_restore_frozen_parent_and_independent_admission_tests() -> 
     let current = node_log(E1006);
     assert!(node_transcript(node_log(E1005).as_bytes(), E1006).is_err());
     assert!(node_transcript(current.as_bytes(), E1005).is_err());
-    assert!(node_transcript(node_log(1007).as_bytes(), 1007).is_err());
-    assert!(node_transcript(current.replace("e1006", "e1007").as_bytes(), 1007).is_err());
+    assert!(node_transcript(node_log(E1007).as_bytes(), E1006).is_err());
+    assert!(node_transcript(current.replace("e1006", "e1007").as_bytes(), E1007).is_err());
     for &test in extra_tests(E1006) {
         for bad in [
             current.replace(test, &test.replace("e1006", "e1005")),
@@ -528,6 +537,27 @@ fn v5_e1006_requires_restore_frozen_parent_and_independent_admission_tests() -> 
         &ADMISSION_TESTS,
     )?;
     check_suite("admission", &ADMISSION_TESTS)
+}
+
+#[test]
+fn v5_e1007_requires_retained_admission_and_pending_ltds_at_the_frozen_terminal() -> Result<()> {
+    check_node(E1007)?;
+    let current = node_log(E1007);
+    let prior = node_log(E1006);
+    assert!(node_transcript(prior.as_bytes(), E1007).is_err());
+    assert!(node_transcript(current.replace("e1007", "e1006").as_bytes(), E1006).is_err());
+    assert!(node_transcript(current.replace("e1007", "e1008").as_bytes(), 1008).is_err());
+    for (&test, &old) in extra_tests(E1007).iter().zip(extra_tests(E1006)) {
+        // Even a full suite with the same count cannot substitute E1006's opening checks.
+        for bad in [
+            current.replace(test, &old.replace("e1006", "e1007")),
+            current.replace(test, &format!("{test} ... ok\ntest live_rooted::{test}")),
+            current.replace(&format!("{test} ... ok"), &format!("{test} ... ignored")),
+        ] {
+            assert!(node_transcript(bad.as_bytes(), E1007).is_err(), "{test}");
+        }
+    }
+    Ok(())
 }
 
 fn check_suite(name: &str, tests: &[&str]) -> Result<()> {
@@ -634,6 +664,17 @@ fn real_e1006_transcripts_and_overlay_in_a_synthetic_enrollment() -> Result<()> 
     exercise_later(E1006, true)
 }
 
+#[test]
+fn v5_e1007_checks_the_e1006_terminal_root_and_all_five_transcripts() -> Result<()> {
+    exercise_later(E1007, false)
+}
+
+#[test]
+#[ignore = "requires E1007 node, loader, vote, rewards and admission stdout and private Proof overlay lock"]
+fn real_e1007_transcripts_and_overlay_in_a_synthetic_enrollment() -> Result<()> {
+    exercise_later(E1007, true)
+}
+
 fn exercise_later(n: u64, real: bool) -> Result<()> {
     let t = tempfile::tempdir()?;
     let d = t.path();
@@ -680,6 +721,14 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             "sha256:c3330d1139f4fb5e3b0dbdb196c7cce05a705cb5849017b0d3c48e4c6a950041",
             "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1006",
         ),
+        E1007 => (
+            434_990_666,
+            "GfUXitjjD1Mm8C4s6r2b59f1etRZyTbLqKfjzEw8wjmh",
+            1785128434331578,
+            108201030476,
+            "sha256:a6b4f4a80494073f96865cc15d77f31172e3bd8ed5c240b1fd8de8874c9ceeb7",
+            "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1007",
+        ),
         _ => unreachable!(),
     };
     // Recompute the prior manifest, including the exact terminal object.
@@ -700,6 +749,7 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             E1004 => (SLOT_1003, HASH_1003, 1784401069322364, 108284812129),
             E1005 => (SLOT_1004, HASH_1004, 1784581536008652, 107786131830),
             E1006 => (SLOT_1005, HASH_1005, 1784765304668982, 107948746293),
+            E1007 => (SLOT_1006, HASH_1006, 1784945508367231, 108069852306),
             _ => unreachable!(),
         };
         prior.epoch = n - 1;
@@ -741,7 +791,11 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
     grant.source_revision = "c".repeat(40);
     grant.exclusive.extend(E1002..=n);
     let revision = &grant.source_revision;
-    let mut edge = edges(d, n, 10, 4)?;
+    let mut edge = if n == E1007 {
+        edges_at_heights(d, n, 10, 4, [413_083_304, 413_514_974])?
+    } else {
+        edges(d, n, 10, 4)?
+    };
     let hash = sha(format!("e{n} provenance"));
     edge["provenance_sha256"] = json!(hash);
     let mut metadata = json!(plan.snapshot);
@@ -786,7 +840,7 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             &suite_log(&REWARDS_TESTS)
         )?);
     }
-    if n == E1006 {
+    if n >= E1006 {
         q["admission_transcript"] = json!(receipt(
             "admission",
             "ADMISSION_LOG",
@@ -796,6 +850,20 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
     let pin = save(d, "approval", &q)?;
     let read = |p: &r2::Bound| enrollment(p, &prior, &plan, &grant, &edge);
     assert_eq!(read(&pin)?, lock.sha256);
+    if n == E1007 {
+        // Both links remain internally valid even when the pair is shifted together.
+        for heights in [
+            [413_083_305, 413_514_974],
+            [413_083_304, 413_514_975],
+            [413_083_305, 413_514_975],
+        ] {
+            let other = tempfile::tempdir()?;
+            let mut shifted = edges_at_heights(other.path(), n, 10, 4, heights)?;
+            shifted["provenance_sha256"] = edge["provenance_sha256"].clone();
+            let err = enrollment(&pin, &prior, &plan, &grant, &shifted).unwrap_err();
+            assert!(err.to_string().contains("finalized block heights"));
+        }
+    }
     if real {
         verify(&pin, &prior, &plan, &grant, &edge)?;
     } else {
@@ -810,7 +878,7 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
         assert!(enrollment(&pin, &prev, &plan, &grant, &edge).is_err());
     }
     assert!(enrollment(&pin, &plan, &prior, &grant, &edge).is_err());
-    if matches!(n, E1004 | E1005 | E1006) {
+    if n >= E1004 {
         let mut unassigned = grant.clone();
         unassigned.exclusive.remove(&n);
         assert!(enrollment(&pin, &prior, &plan, &unassigned, &edge).is_err());
@@ -833,8 +901,8 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             assert!(enrollment(&pin, &reused, &plan, &grant, &edge).is_err());
         }
     }
-    if n == E1006 {
-        for absent in FIRST..E1006 {
+    if n >= E1006 {
+        for absent in FIRST..n {
             let mut incomplete = grant.clone();
             incomplete.exclusive.remove(&absent);
             assert!(
@@ -842,7 +910,7 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
                 "missing E{absent}"
             );
         }
-        for extra in [FIRST - 1, 1007] {
+        for extra in [FIRST - 1, n + 1] {
             let mut overbroad = grant.clone();
             overbroad.exclusive.insert(extra);
             assert!(
@@ -863,16 +931,16 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
         repeated["overlay_lock"] = json!(write("other-lock", &fs::read(d.join("admission"))?)?);
         assert!(read(&save(d, "same-bytes", &repeated)?).is_err());
     }
-    if matches!(n, E1005 | E1006) {
+    if n >= E1005 {
         let mut no_reader = plan.clone();
         no_reader.reader = None;
         assert!(enrollment(&pin, &prior, &no_reader, &grant, &edge).is_err());
         let mut missing = q.clone();
         missing.as_object_mut().unwrap().remove("transcript");
         assert!(read(&save(d, "missing-node", &missing)?).is_err());
-        if n == E1005 {
+        if matches!(n, E1005 | E1007) {
             let mut reused = q.clone();
-            let relabeled = node_log(E1004).replace("e1004", "e1005");
+            let relabeled = node_log(n - 1).replace(&format!("e{}", n - 1), &format!("e{n}"));
             reused["transcript"] = json!(write("relabeled", relabeled.as_bytes())?);
             assert!(read(&save(d, "reused-node", &reused)?).is_err());
         }
@@ -888,7 +956,7 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             "rewards_transcript",
         ]
         .into_iter()
-        .chain((n == E1006).then_some("admission_transcript"))
+        .chain((n >= E1006).then_some("admission_transcript"))
         {
             for attr in ["path", "sha256"] {
                 let mut bad = q.clone();
@@ -1007,6 +1075,7 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             json!(format!(
                 "jetstreamer-node/0.9.0/{}@{revision}",
                 match n {
+                    E1007 => ROUTE_1006,
                     E1006 => ROUTE_1005,
                     E1005 => ROUTE_1004,
                     E1004 => ROUTE_1003,
