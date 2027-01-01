@@ -497,4 +497,26 @@ parent. Preserve the original E1004 producer and review.
 Repeat the V5 extension procedure for E1005. Check that the existing
 exclusive assignments cover E1000 through E1004 without gaps. Add
 only E1005. A four-lane limit can admit E1005 when a lane opens.
-This release has no qualified producer beyond E1005.
+
+### Qualify the E1006 producer
+
+Build the [validator admission overlay](../jetstreamer-node/snapshot-compat/admission/README.md)
+with `--e1006` and use the [E1006 provenance recipe](../tools/compare-tip/PROVENANCE.md).
+Verify the E1005 terminal snapshot at slot 434589727, generation
+1784945508367231, size 108069852306 bytes. Compare each versioned
+checkpoint with current SDK metadata and require the manifest fingerprint
+`sha256:c3330d1139f4fb5e3b0dbdb196c7cce05a705cb5849017b0d3c48e4c6a950041`.
+Confirm the finalized links at 434591999 to
+434592000 and 435023999 to 435024000. The terminal heights differ
+by 431032 blocks.
+
+Use `generation-supervisor-e1006-producer-v1`. Preserve the four
+transcripts required for E1005, running each suite against the E1006
+build. Include the new `admission_transcript` with its own file and
+SHA-256. The node must check the prior activations, the pending request
+on the frozen parent and the exact activation in the first E1006 Bank.
+
+Follow the V5 procedure. Verify all earlier assignments through E1005
+and extend exclusive ownership by E1006 alone. Keep each retained
+producer and its original review. This release has no qualified
+producer beyond E1006.

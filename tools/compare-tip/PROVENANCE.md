@@ -156,6 +156,15 @@ hash `2wzAaD5PwdPLyF3tkyL9nuXtYzLViieuKVKhQ88qcUr8`. Check the
 canonical SIMD-0337 feature account on the frozen E1004 parent and
 its activation at 434160000 in the first E1005 Bank.
 
+### E1006 with validator admission
+
+Use `"kind":"car-rooted-e1006"` with epoch 1006, the exact producer
+revision and profile suffix `-e1006`. Use slot 434589727 and accounts
+hash `2CPgW8WVvh1ERHgaJ6QcJBVgwWGu2LbdH8RrGHCkqPov`. Check the prior
+SIMD-0337 activation and the pending validator admission ticket on the
+frozen parent. Require SIMD-0357 active in the first Bank at 434592000.
+See the [admission tests](../../jetstreamer-node/snapshot-compat/admission/README.md).
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

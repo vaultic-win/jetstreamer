@@ -40,6 +40,13 @@ const ROUTE_1005: &str =
 // Singleton rooted at the E1004 terminal, through the first SIMD-0337 epoch.
 const MANIFEST_1005: &str =
     "sha256:7e405d49e6a165e9b6149114d757bdcd6ef7ba0efcee907da19c99414ab9f474";
+const E1006: u64 = E1005 + 1;
+const HASH_1006: &str = "2CPgW8WVvh1ERHgaJ6QcJBVgwWGu2LbdH8RrGHCkqPov";
+const SLOT_1006: u64 = 434_589_727;
+const ROUTE_1006: &str =
+    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1006";
+const MANIFEST_1006: &str =
+    "sha256:c3330d1139f4fb5e3b0dbdb196c7cce05a705cb5849017b0d3c48e4c6a950041";
 const RUSTC: &str = "rustc 1.98.0 (88d9e12ae 2026-08-18); commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea; host: x86_64-unknown-linux-gnu";
 
 fn digest(s: &str, n: usize) -> bool {
@@ -60,9 +67,9 @@ pub(super) fn replacement(
             || (n == E1004
                 && active.exclusive.last() == Some(&E1003)
                 && proposed.exclusive.last() == Some(&E1004))
-            || (n == E1005
-                && active.exclusive.iter().copied().eq(FIRST..E1005)
-                && proposed.exclusive.iter().copied().eq(FIRST..=E1005)))
+            || (matches!(n, E1005 | E1006)
+                && active.exclusive.iter().copied().eq(FIRST..n)
+                && proposed.exclusive.iter().copied().eq(FIRST..=n)))
             && digest(&active.source_revision, 40)
             && digest(&proposed.source_revision, 40)
             && active.source_revision != proposed.source_revision
@@ -129,6 +136,8 @@ struct Qualification {
     vote_transcript: Option<r2::Bound>,
     #[serde(default, deserialize_with = "transcript_pin")]
     rewards_transcript: Option<r2::Bound>,
+    #[serde(default, deserialize_with = "transcript_pin")]
+    admission_transcript: Option<r2::Bound>,
     exit: i32,
     physically_drained: bool,
     production: bool,
@@ -158,6 +167,11 @@ const SHRED_ACTIVATION: [&str; 2] = [
     "manifest::successor::tests::e1005_requires_exactly_one_canonical_request_on_the_frozen_parent",
 ];
 
+const ADMISSION_ACTIVATION: [&str; 2] = [
+    "manifest::successor::tests::e1006_restore_accepts_absent_or_pending_request_only",
+    "manifest::successor::tests::e1006_requires_exactly_one_canonical_request_on_the_frozen_parent",
+];
+
 fn transcript(raw: &[u8]) -> Result<()> {
     node_transcript(raw, NEXT)
 }
@@ -167,6 +181,7 @@ fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
     let extra: &[&str] = match epoch {
         E1004 => &[FROZEN_PARENT],
         E1005 => &SHRED_ACTIVATION,
+        E1006 => &ADMISSION_ACTIVATION,
         NEXT..=E1003 => &[],
         _ => bail!("unknown node test policy for E{epoch}"),
     };
@@ -274,6 +289,12 @@ const REWARDS_TESTS: [&str; 9] = [
     "without_delay_use_current_rate_at_full_precision",
 ];
 
+const ADMISSION_TESTS: [&str; 3] = [
+    "admission_uses_bank_rent_inclusively_and_requires_nonzero_stake",
+    "an_overflowing_tie_can_exclude_every_vote_account",
+    "pending_admission_filters_points_and_payouts_but_keeps_the_live_cache",
+];
+
 fn standalone_transcript(raw: &[u8], suite: &str, tests: &[&str]) -> Result<()> {
     let mut lines = std::str::from_utf8(raw)?.lines().filter(|s| !s.is_empty());
     let count = tests.len();
@@ -360,12 +381,26 @@ fn enrollment(
             ROUTE_1005,
             Some(MANIFEST_1005),
         ),
+        E1006 => (
+            SLOT_1006,
+            HASH_1006,
+            108_069_852_306,
+            "1784945508367231",
+            ROUTE_1006,
+            Some(MANIFEST_1006),
+        ),
         _ => bail!("unsupported producer qualification for E{n}"),
     };
     if let Some(manifest) = manifest {
         ensure!(
             plan.manifest_fingerprint == manifest,
             "unexpected E{n} snapshot manifest"
+        );
+    }
+    if n == E1006 {
+        ensure!(
+            proposed.exclusive.iter().copied().eq(FIRST..=n),
+            "expected exclusive assignments for E{FIRST} through E{n}"
         );
     }
     if n >= E1004 {
@@ -408,6 +443,7 @@ fn enrollment(
             && q.loader_transcript.is_some() == (n >= E1002)
             && q.vote_transcript.is_some() == (n >= E1003)
             && q.rewards_transcript.is_some() == (n >= E1003)
+            && q.admission_transcript.is_some() == (n == E1006)
             && q.source_revision == *revision
             && digest(revision, 40)
             && q.generation_profile == format!("jetstreamer-node/0.9.0/{route}@{revision}")
@@ -444,6 +480,7 @@ fn enrollment(
     .chain(q.loader_transcript.as_ref())
     .chain(q.vote_transcript.as_ref())
     .chain(q.rewards_transcript.as_ref())
+    .chain(q.admission_transcript.as_ref())
     {
         ensure!(
             seen.insert(part.sha256.clone()),
@@ -464,6 +501,9 @@ fn enrollment(
     }
     if let Some(rewards) = q.rewards_transcript {
         standalone_transcript(&rewards.read()?, "rewards", &REWARDS_TESTS)?;
+    }
+    if let Some(admission) = q.admission_transcript {
+        standalone_transcript(&admission.read()?, "admission", &ADMISSION_TESTS)?;
     }
     let raw = q.provenance_input.read()?;
     ensure!(
