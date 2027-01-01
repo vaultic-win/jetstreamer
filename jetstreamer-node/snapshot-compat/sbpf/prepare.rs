@@ -201,14 +201,15 @@ fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [out, cache, vm, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004]]]".into(),
+            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004|--e1005]]]".into(),
         );
     };
-    // All three successors require the E1002 loader on the pinned proof overlay.
+    // Each successor requires the E1002 loader on the pinned proof overlay.
     let successor = match rest.last().map(String::as_str) {
         Some("--e1002") => Some(1002),
         Some("--e1003") => Some(1003),
         Some("--e1004") => Some(1004),
+        Some("--e1005") => Some(1005),
         _ => None,
     };
     let rest = if successor.is_some() {
@@ -305,7 +306,7 @@ fn main() -> Result<()> {
             ]),
             include_bytes!("../extend/loader.patch"),
         )?;
-        if matches!(epoch, 1003 | 1004) {
+        if matches!(epoch, 1003..=1005) {
             run(
                 Command::new("/usr/bin/git").current_dir(dir).args([
                     "apply",
@@ -313,6 +314,21 @@ fn main() -> Result<()> {
                     "-",
                 ]),
                 include_bytes!("../commission/commission.patch"),
+            )?;
+        }
+        if epoch == 1005 {
+            // SIMD-0337 already has a registry entry. Use its mainnet key so
+            // Bank processes the pending account when it opens the epoch.
+            let registry = dir.join("agave-feature-set/src/lib.rs");
+            edit(
+                registry.clone(),
+                "shredXP8xLjJWp1AWh3gAFsFn4GSH1vohhCMDHw5koU",
+                "disCA4efguFL6Wqa4pGdG7jpjC7C5uiKzKnhEBqchBe",
+                1,
+            )?;
+            check(
+                &fs::read(registry)?,
+                "ca8b0386790f37174629856dda63d05183e66ce7861d278ac4431dd1a48901ed",
             )?;
         }
         let selector = format!("JETSTREAMER_ROOTED_E{epoch} = \"1\"\n");

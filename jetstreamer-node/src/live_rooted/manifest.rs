@@ -479,7 +479,9 @@ mod tests {
             assert_eq!(observed["bank_verified"], false);
             assert_eq!(observed["storage_slots"], 1);
             assert!(observed["generation_profile"].as_str().unwrap().contains(
-                if cfg!(rooted_e1004) {
+                if cfg!(rooted_e1005) {
+                    "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1005@"
+                } else if cfg!(rooted_e1004) {
                     "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1004@"
                 } else if cfg!(rooted_e1003) {
                     "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1003@"
