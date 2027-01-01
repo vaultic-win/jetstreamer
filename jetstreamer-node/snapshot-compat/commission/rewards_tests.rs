@@ -68,6 +68,11 @@ fn check_rewards(
     let mut config =
         create_genesis_config_with_leader(1_000_000_000_000_000, &leader, 42_000_000_000)
             .genesis_config;
+    // This test isolates the E1003 commission change. Later builds also
+    // register SIMD-0357, which would exclude this legacy vote account.
+    config.accounts.remove(&Pubkey::from_str_const(
+        "VAT9huvhPjRN9cyrPytq9rwvEJ3J4ADtjdncgZRyANJ",
+    ));
     let schedule = &mut config.epoch_schedule;
     schedule.warmup = false;
     schedule.first_normal_epoch = 0;

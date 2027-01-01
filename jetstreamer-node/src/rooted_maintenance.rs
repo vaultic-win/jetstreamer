@@ -129,8 +129,8 @@ pub(super) fn advance(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live_rooted::manifest::pre_admission_genesis;
     use solana_pubkey::Pubkey;
-    use solana_runtime::genesis_utils::create_genesis_config_with_leader;
     use std::sync::{RwLock, atomic::AtomicBool};
 
     #[test]
@@ -178,7 +178,7 @@ mod tests {
     fn synthetic_forks() -> (Pubkey, Arc<RwLock<BankForks>>) {
         let leader = Pubkey::new_unique();
         let mut config =
-            create_genesis_config_with_leader(1_000_000_000, &leader, 1_000_000_000).genesis_config;
+            pre_admission_genesis(1_000_000_000, &leader, 1_000_000_000).genesis_config;
         let schedule = &mut config.epoch_schedule;
         schedule.warmup = false;
         schedule.first_normal_epoch = 0;

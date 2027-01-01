@@ -1,0 +1,117 @@
+--- a/solana-runtime/src/bank.rs
++++ b/solana-runtime/src/bank.rs
+@@ -1177,7 +1177,7 @@
+         // genesis needs stakes for all epochs up to the epoch implied by
+         //  slot = 0 and genesis configuration
+         {
+-            let stakes = bank.stakes_cache.stakes().clone();
++            let stakes = bank.stakes_for_epoch_snapshot();
+             let stakes = SerdeStakesToStakeFormat::from(stakes);
+             for epoch in 0..=bank.get_leader_schedule_epoch(bank.slot) {
+                 bank.epoch_stakes
+@@ -1652,12 +1652,16 @@
+                 self.new_warmup_cooldown_rate_epoch(),
+                 &stake_delegations
+             ));
+-        // Apply stake rewards and commission using new snapshots.
++        // SIMD-0357 applies to the distribution epoch. Both the points denominator
++        // and payouts use the admitted votes. Keep all votes in the live cache.
++        let distribution_votes = self
++            .vat_minimum_balance()
++            .map(|minimum| crate::stakes::admitted_vote_accounts(&vote_accounts, minimum));
+         let (rewards_calculation, update_rewards_with_thread_pool_time_us) = measure_us!(self
+             .calculate_rewards(
+                 &stake_history,
+                 stake_delegations,
+-                &vote_accounts,
++                distribution_votes.as_ref().unwrap_or(&vote_accounts),
+                 parent_epoch,
+                 reward_calc_tracer,
+                 thread_pool,
+@@ -2244,6 +2248,30 @@
+         from_account(&self.get_account(&sysvar::slot_history::id()).unwrap()).unwrap()
+     }
+
++    fn vat_minimum_balance(&self) -> Option<u64> {
++        if !self
++            .feature_set
++            .is_active(&feature_set::validator_admission_ticket::id())
++        {
++            return None;
++        }
++        // This producer only covers admission before Alpenglow.
++        assert!(!self.feature_set.is_active(&feature_set::alpenglow::id()));
++        Some(
++            self.rent_collector
++                .rent
++                .minimum_balance(solana_vote_interface::state::VoteStateV4::size_of()),
++        )
++    }
++
++    fn stakes_for_epoch_snapshot(&self) -> Stakes<StakeAccount<Delegation>> {
++        let stakes = self.stakes_cache.stakes();
++        match self.vat_minimum_balance() {
++            Some(minimum) => stakes.admitted_epoch_stakes(minimum),
++            None => stakes.clone(),
++        }
++    }
++
+     fn update_epoch_stakes(&mut self, leader_schedule_epoch: Epoch) {
+         // update epoch_stakes cache
+         //  if my parent didn't populate for this staker's epoch, we've
+@@ -2254,7 +2282,7 @@
+                 // to ensure we retain the oldest epoch, if that epoch is 0.
+                 epoch >= leader_schedule_epoch.saturating_sub(MAX_LEADER_SCHEDULE_STAKES - 1)
+             });
+-            let stakes = self.stakes_cache.stakes().clone();
++            let stakes = self.stakes_for_epoch_snapshot();
+             let stakes = SerdeStakesToStakeFormat::from(stakes);
+             let new_epoch_stakes = VersionedEpochStakes::new(stakes, leader_schedule_epoch);
+             info!(
+--- a/solana-runtime/src/stakes.rs
++++ b/solana-runtime/src/stakes.rs
+@@ -179,7 +179,44 @@
+     stake_history: StakeHistory,
+ }
+
++/// SIMD-0357 ranks individual vote accounts by effective stake. A tie with
++/// the first excluded account excludes the entire tied group.
++pub(crate) fn admitted_vote_accounts(votes: &VoteAccounts, minimum_balance: u64) -> VoteAccounts {
++    const LIMIT: usize = 2_000;
++    let mut eligible: Vec<_> = votes
++        .as_ref()
++        .iter()
++        .filter_map(|(&key, (stake, vote))| {
++            (*stake != 0
++                && vote.lamports() >= minimum_balance
++                && vote.vote_state_view().bls_pubkey_compressed().is_some())
++            .then_some((key, *stake, vote))
++        })
++        .collect();
++    if eligible.len() > LIMIT {
++        let (_, first_excluded, _) = eligible.select_nth_unstable_by(LIMIT, |a, b| b.1.cmp(&a.1));
++        let cutoff = first_excluded.1;
++        eligible.retain(|&(_, stake, _)| stake > cutoff);
++    }
++    eligible
++        .into_iter()
++        .map(|(key, stake, vote)| (key, (stake, vote.clone())))
++        .collect()
++}
++
+ impl<T: Clone> Stakes<T> {
++    pub(crate) fn admitted_epoch_stakes(&self, minimum_balance: u64) -> Self {
++        // Only the epoch and vote table belong to this snapshot. Live
++        // delegations and stake history remain in StakesCache.
++        Self {
++            vote_accounts: admitted_vote_accounts(&self.vote_accounts, minimum_balance),
++            stake_delegations: ImHashMap::new(),
++            unused: 0,
++            epoch: self.epoch,
++            stake_history: StakeHistory::default(),
++        }
++    }
++
+     pub fn vote_accounts(&self) -> &VoteAccounts {
+         &self.vote_accounts
+     }

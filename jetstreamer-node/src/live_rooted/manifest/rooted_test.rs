@@ -6,7 +6,6 @@ use solana_accounts_db::accounts_db::AccountsDbConfig;
 use solana_pubkey::Pubkey;
 use solana_runtime::{
     bank::Bank,
-    genesis_utils::create_genesis_config_with_leader,
     runtime_config::RuntimeConfig,
     serde_snapshot::rooted::with_full_archive,
     snapshot_bank_utils::{bank_from_snapshot_archives, bank_to_full_snapshot_archive},
@@ -70,8 +69,7 @@ fn retire(fields: &mut BankPrefix) {
 fn full_archive_restores_rooted_bank_and_rejects_inconsistent_fields() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let leader = Pubkey::new_unique();
-    let mut config =
-        create_genesis_config_with_leader(1_000_000_000, &leader, 1_000_000_000).genesis_config;
+    let mut config = pre_admission_genesis(1_000_000_000, &leader, 1_000_000_000).genesis_config;
     config.rent = Default::default();
     config.epoch_schedule.warmup = false;
     config.epoch_schedule.first_normal_epoch = 0;
@@ -231,7 +229,7 @@ fn malformed_rooted_sysvars_cannot_supply_cache_fields() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let leader = Pubkey::new_unique();
         let mut config =
-            create_genesis_config_with_leader(1_000_000_000, &leader, 1_000_000_000).genesis_config;
+            pre_admission_genesis(1_000_000_000, &leader, 1_000_000_000).genesis_config;
         config.rent = Default::default();
         let parent = Bank::new_for_tests(&config);
         parent.fill_bank_with_ticks_for_tests();

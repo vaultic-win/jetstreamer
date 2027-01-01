@@ -1,0 +1,24 @@
+--- a/agave-feature-set/src/lib.rs
++++ b/agave-feature-set/src/lib.rs
+@@ -1171,6 +1171,10 @@
+     solana_pubkey::declare_id!("disCA4efguFL6Wqa4pGdG7jpjC7C5uiKzKnhEBqchBe");
+ }
+
++pub mod validator_admission_ticket {
++    solana_pubkey::declare_id!("VAT9huvhPjRN9cyrPytq9rwvEJ3J4ADtjdncgZRyANJ");
++}
++
+ pub mod bls_pubkey_management_in_vote_account {
+     solana_pubkey::declare_id!("AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo");
+ }
+@@ -2164,6 +2168,10 @@
+             discard_unexpected_data_complete_shreds::id(),
+             "SIMD-0337: Markers for Alpenglow Fast Leader Handover, DATA_COMPLETE_SHRED placement \
+              rules",
++        ),
++        (
++            validator_admission_ticket::id(),
++            "SIMD-0357: Alpenglow VAT implementation",
+         ),
+         (
+             bls_pubkey_management_in_vote_account::id(),

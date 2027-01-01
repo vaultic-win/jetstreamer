@@ -329,19 +329,37 @@ pub(crate) fn probe(args: &[String]) -> Result<()> {
     header.require_v3()
 }
 
+// These synthetic leaders have no BLS key. Keep their genesis before
+// SIMD-0357. The boundary tests install the pending request themselves.
+#[cfg(test)]
+pub(crate) fn pre_admission_genesis(
+    mint: u64,
+    leader: &solana_pubkey::Pubkey,
+    stake: u64,
+) -> solana_runtime::genesis_utils::GenesisConfigInfo {
+    let genesis =
+        solana_runtime::genesis_utils::create_genesis_config_with_leader(mint, leader, stake);
+    #[cfg(rooted_e1006)]
+    let genesis = {
+        let mut genesis = genesis;
+        let id =
+            solana_pubkey::Pubkey::from_str_const("VAT9huvhPjRN9cyrPytq9rwvEJ3J4ADtjdncgZRyANJ");
+        assert!(genesis.genesis_config.accounts.remove(&id).is_some());
+        genesis
+    };
+    genesis
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use agave_snapshots::ArchiveFormat;
-    use solana_runtime::{
-        bank::Bank, genesis_utils::create_genesis_config_with_leader,
-        snapshot_bank_utils::bank_to_full_snapshot_archive,
-    };
+    use solana_runtime::{bank::Bank, snapshot_bank_utils::bank_to_full_snapshot_archive};
 
     #[test]
     fn pinned_agave_full_archive_with_votes_and_accounts() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let genesis = create_genesis_config_with_leader(
+        let genesis = pre_admission_genesis(
             1_000_000_000,
             &solana_pubkey::Pubkey::new_unique(),
             1_000_000_000,
@@ -479,7 +497,9 @@ mod tests {
             assert_eq!(observed["bank_verified"], false);
             assert_eq!(observed["storage_slots"], 1);
             assert!(observed["generation_profile"].as_str().unwrap().contains(
-                if cfg!(rooted_e1005) {
+                if cfg!(rooted_e1006) {
+                    "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1006@"
+                } else if cfg!(rooted_e1005) {
                     "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1005@"
                 } else if cfg!(rooted_e1004) {
                     "-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1004@"

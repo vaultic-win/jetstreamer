@@ -201,7 +201,7 @@ fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [out, cache, vm, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004|--e1005]]]".into(),
+            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004|--e1005|--e1006]]]".into(),
         );
     };
     // Each successor requires the E1002 loader on the pinned proof overlay.
@@ -210,6 +210,7 @@ fn main() -> Result<()> {
         Some("--e1003") => Some(1003),
         Some("--e1004") => Some(1004),
         Some("--e1005") => Some(1005),
+        Some("--e1006") => Some(1006),
         _ => None,
     };
     let rest = if successor.is_some() {
@@ -306,7 +307,7 @@ fn main() -> Result<()> {
             ]),
             include_bytes!("../extend/loader.patch"),
         )?;
-        if matches!(epoch, 1003..=1005) {
+        if epoch >= 1003 {
             run(
                 Command::new("/usr/bin/git").current_dir(dir).args([
                     "apply",
@@ -316,7 +317,7 @@ fn main() -> Result<()> {
                 include_bytes!("../commission/commission.patch"),
             )?;
         }
-        if epoch == 1005 {
+        if epoch >= 1005 {
             // SIMD-0337 already has a registry entry. Use its mainnet key so
             // Bank processes the pending account when it opens the epoch.
             let registry = dir.join("agave-feature-set/src/lib.rs");
@@ -329,6 +330,25 @@ fn main() -> Result<()> {
             check(
                 &fs::read(registry)?,
                 "ca8b0386790f37174629856dda63d05183e66ce7861d278ac4431dd1a48901ed",
+            )?;
+        }
+        if epoch == 1006 {
+            for patch in [
+                include_bytes!("../admission/registry.patch").as_slice(),
+                include_bytes!("../admission/runtime.patch").as_slice(),
+            ] {
+                run(
+                    Command::new("/usr/bin/git").current_dir(dir).args([
+                        "apply",
+                        "--whitespace=error",
+                        "-",
+                    ]),
+                    patch,
+                )?;
+            }
+            check(
+                &fs::read(dir.join("agave-feature-set/src/lib.rs"))?,
+                "f90aad9b0d8ec057a8a5413114a87c7a2437729cb115280ffcace383fce4be82",
             )?;
         }
         let selector = format!("JETSTREAMER_ROOTED_E{epoch} = \"1\"\n");
