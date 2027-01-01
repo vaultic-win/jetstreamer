@@ -562,3 +562,24 @@ Run all six suites against the new build. The producer checks the stored
 LTDS activation at 435456000 and the pending block limit request on the
 final frozen Bank. Preserve the V5 history through E1007 and add E1008
 alone. E1009 requires its own runtime review.
+
+### Qualify the E1009 producer
+
+Use `--e1009` and the [E1009 recipe](../tools/compare-tip/PROVENANCE.md#e1009-block-limits).
+Check both generations and their checksums against authenticated SDK metadata.
+
+| Checkpoint | Slot | Generation | Bytes |
+| --- | ---: | ---: | ---: |
+| E1008 bootstrap for E1009 | 435841528 | 1785493349213869 | 108485662072 |
+| E1009 terminal root | 436292889 | 1785675871768491 | 108675974215 |
+
+Require manifest fingerprint
+`sha256:7cca75a1832745addc34452642911555f7a734e19ee29385e1f88e5248189244`.
+Verify the finalized links from 435887999 to 435888000 and 436319999
+to 436320000. Parent heights 413946422 and 414376871 imply 430449
+blocks and 1551 skipped slots.
+
+Use `generation-supervisor-e1009-producer-v1`. Run all six E1008 suites
+against this producer and check the E1009 [Bank transition](../jetstreamer-node/snapshot-compat/block_limit/README.md).
+Keep the V5 history through E1008 and add only E1009. The closing link
+does not authorize E1010.

@@ -186,6 +186,16 @@ checksums. Verify the pending LTDS request on the frozen parent and its
 activation on the first Bank at 435456000. At 435887999 verify the pending
 request to raise the block limit in the next epoch.
 
+### E1009 block limits
+
+Use `"kind":"car-rooted-e1009"`, epoch 1009, the exact producer revision
+and profile suffix `-e1009`. Verify the E1008 snapshot at 435841528 against
+accounts hash `HzQEGE39ndnbfD9vqrd6vnXn9GoSPpHdnWM8eHmRmiNr`,
+generation `1785493349213869`, 108485662072 bytes and the source checksums.
+Require the pending SIMD-0286 request at 435887999 and the stored activation
+at 435888000. Check the [Bank limits](../../jetstreamer-node/snapshot-compat/block_limit/README.md)
+through the final freeze.
+
 ### Historical backfill after E1000
 
 For E1001 through E1034, use `"kind":"car-rooted-build"` only if the

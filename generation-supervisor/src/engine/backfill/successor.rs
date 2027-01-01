@@ -61,6 +61,13 @@ const ROUTE_1008: &str =
     "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1008";
 const MANIFEST_1008: &str =
     "sha256:1fb508b35f7a07f68c04ec6f3f8fd64ad6f52580f9d638f9bd8fbd3ca5001779";
+const E1009: u64 = E1008 + 1;
+const HASH_1009: &str = "HzQEGE39ndnbfD9vqrd6vnXn9GoSPpHdnWM8eHmRmiNr";
+const SLOT_1009: u64 = 435_841_528;
+const ROUTE_1009: &str =
+    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1009";
+const MANIFEST_1009: &str =
+    "sha256:7cca75a1832745addc34452642911555f7a734e19ee29385e1f88e5248189244";
 const RUSTC: &str = "rustc 1.98.0 (88d9e12ae 2026-08-18); commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea; host: x86_64-unknown-linux-gnu";
 
 fn digest(s: &str, n: usize) -> bool {
@@ -81,7 +88,7 @@ pub(super) fn replacement(
             || (n == E1004
                 && active.exclusive.last() == Some(&E1003)
                 && proposed.exclusive.last() == Some(&E1004))
-            || (matches!(n, E1005..=E1008)
+            || (matches!(n, E1005..=E1009)
                 && active.exclusive.iter().copied().eq(FIRST..n)
                 && proposed.exclusive.iter().copied().eq(FIRST..=n)))
             && digest(&active.source_revision, 40)
@@ -199,6 +206,12 @@ const LTDS_ACTIVATION: [&str; 3] = [
     "manifest::successor::tests::e1008_activates_ltds_and_requires_pending_block_limit_at_the_frozen_terminal",
 ];
 
+const BLOCK_LIMIT_ACTIVATION: [&str; 3] = [
+    "manifest::successor::tests::e1009_restore_accepts_absent_or_pending_request_only",
+    "manifest::successor::tests::e1009_requires_exactly_one_canonical_request_on_the_frozen_parent",
+    "manifest::successor::tests::e1009_checks_cost_limits_from_restore_through_the_frozen_terminal",
+];
+
 fn transcript(raw: &[u8]) -> Result<()> {
     node_transcript(raw, NEXT)
 }
@@ -211,6 +224,7 @@ fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
         E1006 => &ADMISSION_ACTIVATION,
         E1007 => &RETAINED_ADMISSION,
         E1008 => &LTDS_ACTIVATION,
+        E1009 => &BLOCK_LIMIT_ACTIVATION,
         NEXT..=E1003 => &[],
         _ => bail!("unknown node test policy for E{epoch}"),
     };
@@ -439,6 +453,14 @@ fn enrollment(
             ROUTE_1008,
             Some(MANIFEST_1008),
         ),
+        E1009 => (
+            SLOT_1009,
+            HASH_1009,
+            108_485_662_072,
+            "1785493349213869",
+            ROUTE_1009,
+            Some(MANIFEST_1009),
+        ),
         _ => bail!("unsupported producer qualification for E{n}"),
     };
     if let Some(manifest) = manifest {
@@ -488,6 +510,7 @@ fn enrollment(
     let heights = match n {
         E1007 => Some((413_083_304, 413_514_974)),
         E1008 => Some((413_514_974, 413_946_422)),
+        E1009 => Some((413_946_422, 414_376_871)),
         _ => None,
     };
     if let Some((opening, closing)) = heights {
@@ -505,7 +528,7 @@ fn enrollment(
             && q.vote_transcript.is_some() == (n >= E1003)
             && q.rewards_transcript.is_some() == (n >= E1003)
             && q.admission_transcript.is_some() == (n >= E1006)
-            && q.ltds_transcript.is_some() == (n == E1008)
+            && q.ltds_transcript.is_some() == (n >= E1008)
             && q.source_revision == *revision
             && digest(revision, 40)
             && q.generation_profile == format!("jetstreamer-node/0.9.0/{route}@{revision}")

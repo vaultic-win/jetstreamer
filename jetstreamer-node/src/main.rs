@@ -1163,7 +1163,9 @@ impl BankReplay {
                 .unwrap_or_else(|| *parent.collector_id());
             self.cursor.update_inflight_stage("new_from_parent");
             #[cfg(rooted_vote)]
-            let gates = if cfg!(rooted_e1008) {
+            let gates = if cfg!(rooted_e1009) {
+                "0406/0431/0291/0337/0357/0186/0286"
+            } else if cfg!(rooted_e1008) {
                 "0406/0431/0291/0337/0357/0186"
             } else if cfg!(any(rooted_e1006, rooted_e1007)) {
                 "0406/0431/0291/0337/0357"
@@ -2620,6 +2622,8 @@ impl BankReplay {
         live_rooted::manifest::check_e1007_terminal(&bank)?;
         #[cfg(rooted_e1008)]
         live_rooted::manifest::check_e1008_terminal(&bank)?;
+        #[cfg(rooted_e1009)]
+        live_rooted::manifest::check_e1009_terminal(&bank)?;
         Ok(())
     }
 
@@ -14368,7 +14372,7 @@ async fn run_geyser_replay(
     }
 
     let recording = horizon::recorder().is_some();
-    #[cfg(any(rooted_e1007, rooted_e1008))]
+    #[cfg(any(rooted_e1007, rooted_e1008, rooted_e1009))]
     if !recording || agave_bank_replay.is_none() {
         return Err(format!(
             "E{} requires an Agave Bank and an active archive recorder",

@@ -86,6 +86,10 @@ enum Origin {
         slot: u64,
         snapshot_hash: String,
     },
+    CarRootedE1009 {
+        slot: u64,
+        snapshot_hash: String,
+    },
     // Same labeled binary as E1000, ordinary loader on a later Bank.
     CarRootedBuild {
         slot: u64,
@@ -347,6 +351,20 @@ impl Approval {
                     "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1008",
                     BootstrapStateKind::SnapshotArchive,
                     435_441_013,
+                    snapshot_hash,
+                )
+            }
+            Origin::CarRootedE1009 {
+                slot: 435_841_528,
+                snapshot_hash,
+            } if self.epoch == 1009
+                && snapshot_hash == "HzQEGE39ndnbfD9vqrd6vnXn9GoSPpHdnWM8eHmRmiNr"
+                && hex(&self.build_revision, 40) =>
+            {
+                (
+                    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1009",
+                    BootstrapStateKind::SnapshotArchive,
+                    435_841_528,
                     snapshot_hash,
                 )
             }
