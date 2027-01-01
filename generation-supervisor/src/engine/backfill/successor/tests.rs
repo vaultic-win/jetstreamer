@@ -146,6 +146,13 @@ fn exercise(real: Option<(&[u8], &[u8])>) -> Result<()> {
     changed("physically_drained", json!(false))?;
     changed("other", json!(true))?;
     changed("epoch", json!(1002))?;
+    for (field, tests) in [
+        ("vote_transcript", VOTE_TESTS.as_slice()),
+        ("rewards_transcript", REWARDS_TESTS.as_slice()),
+    ] {
+        changed(field, json!(write(field, suite_log(tests).as_bytes())?))?;
+        changed(field, Value::Null)?;
+    }
     let mut other = recipe.clone();
     other["origin"]["kind"] = json!("car-rooted-build");
     changed("provenance_input", json!(save(d, "other", &other)?))?;
@@ -200,16 +207,64 @@ fn v3_replaces_the_e1001_producer_and_no_other() -> Result<()> {
     Ok(())
 }
 
-fn loader_log() -> String {
-    let mut log = String::from("\nrunning 6 tests\n");
-    for test in LOADER_TESTS {
+#[test]
+fn v4_replaces_only_the_terminal_e1002_image() -> Result<()> {
+    let (_, _, _, mut active) = configs()?;
+    let prior = replay::Bound {
+        path: "/e1002".into(),
+        sha256: sha("e1002"),
+    };
+    let node = replay::Bound {
+        path: "/e1003".into(),
+        sha256: sha("e1003"),
+    };
+    let mut grant = active.clone();
+    grant.source_revision = "d".repeat(40);
+    grant.exclusive.extend([E1002, E1003]);
+    let check = |release: &Release, replacement_node: &replay::Bound| {
+        replacement(E1003, release, &grant, &prior, replacement_node)
+    };
+    assert!(check(&active, &node).is_err());
+    active.exclusive.insert(E1002);
+    check(&active, &node)?;
+    assert!(
+        check(
+            &active,
+            &replay::Bound {
+                path: prior.path.clone(),
+                ..node.clone()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        check(
+            &active,
+            &replay::Bound {
+                sha256: prior.sha256.clone(),
+                ..node.clone()
+            }
+        )
+        .is_err()
+    );
+    assert!(replacement(E1003, &active, &active, &prior, &node).is_err());
+    active.exclusive.insert(E1003);
+    assert!(check(&active, &node).is_err());
+    assert!(replacement(E1003 + 1, &active, &grant, &prior, &node).is_err());
+    Ok(())
+}
+
+fn suite_log(tests: &[&str]) -> String {
+    let count = tests.len();
+    let mut log = format!("\nrunning {count} tests\n");
+    for test in tests {
         log.push_str(&format!("test {test} ... ok\n"));
     }
-    log.push_str("\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n");
+    log.push_str(&format!("\ntest result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n"));
     log
 }
 
-fn node_log() -> String {
+fn node_log(epoch: u64) -> String {
     let mut log = String::from("\nrunning 10 tests\n");
     log.push_str("test live_rooted::manifest::rooted_test::directory_loader_child ... ignored, invoked in a child by the full archive test\n");
     log.push_str("test live_rooted::manifest::rooted_test::full_archive_restores_rooted_bank_and_rejects_inconsistent_fields ... \nrunning 1 test\n");
@@ -218,7 +273,7 @@ fn node_log() -> String {
     for test in &SELECTORS[1..] {
         log.push_str(&format!(
             "test live_rooted::{} ... ok\n",
-            test.replace("e1001", "e1002")
+            test.replace("e1001", &format!("e{epoch}"))
         ));
     }
     log.push_str("\ntest result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.77s\n\n");
@@ -227,30 +282,52 @@ fn node_log() -> String {
 
 #[test]
 fn v3_requires_both_complete_suites_with_exact_test_names() -> Result<()> {
-    let loader = loader_log();
-    loader_transcript(loader.as_bytes())?;
-    for name in LOADER_TESTS {
-        assert!(loader_transcript(loader.replace(name, "extra").as_bytes()).is_err());
+    check_suite("loader", &LOADER_TESTS)?;
+    check_node(E1002)
+}
+
+#[test]
+fn v4_requires_the_activated_node_and_independent_vote_and_reward_suites() -> Result<()> {
+    check_suite("vote", &VOTE_TESTS)?;
+    check_suite("rewards", &REWARDS_TESTS)?;
+    check_node(E1003)?;
+    assert!(node_transcript(node_log(E1002).as_bytes(), E1003).is_err());
+    assert!(node_transcript(node_log(E1003).as_bytes(), E1002).is_err());
+    Ok(())
+}
+
+fn check_suite(name: &str, tests: &[&str]) -> Result<()> {
+    let log = suite_log(tests);
+    let check = |s: &str| standalone_transcript(s.as_bytes(), name, tests);
+    check(&log)?;
+    for test in tests {
+        assert!(check(&log.replace(*test, "extra")).is_err(), "{test}");
     }
     for bad in [
-        loader.replace("running 6 tests", "running 7 tests"),
-        loader.replace(LOADER_TESTS[0], LOADER_TESTS[1]),
-        loader.replace(" ... ok", " ... ignored"),
-        loader.replace("6 passed", "5 passed"),
-        loader.replace("0 failed", "1 failed"),
-        loader.replace("0 filtered", "1 filtered"),
-        loader.repeat(2),
-        format!("{loader}changed"),
+        log.replace("running ", "running 1"),
+        log.replace(tests[0], tests[1]),
+        log.replace(" ... ok", " ... ignored"),
+        log.replace(" ... ok", " ... FAILED"),
+        log.replace(&format!("{} passed", tests.len()), "0 passed"),
+        log.replace("0 failed", "1 failed"),
+        log.replace("0 ignored", "1 ignored"),
+        log.replace("0 filtered", "1 filtered"),
+        log.repeat(2),
+        format!("{log}changed"),
     ] {
-        assert!(loader_transcript(bad.as_bytes()).is_err());
+        assert!(check(&bad).is_err(), "{name}");
     }
-    let node = node_log();
-    node_transcript(node.as_bytes(), E1002)?;
+    Ok(())
+}
+
+fn check_node(epoch: u64) -> Result<()> {
+    let node = node_log(epoch);
+    node_transcript(node.as_bytes(), epoch)?;
     assert!(transcript(node.as_bytes()).is_err());
-    assert!(node_transcript(log().as_bytes(), E1002).is_err());
+    assert!(node_transcript(log().as_bytes(), epoch).is_err());
     for name in SELECTORS {
-        let bad = node.replace(&name.replace("e1001", "e1002"), "foreign");
-        assert!(node_transcript(bad.as_bytes(), E1002).is_err(), "{name}");
+        let bad = node.replace(&name.replace("e1001", &format!("e{epoch}")), "foreign");
+        assert!(node_transcript(bad.as_bytes(), epoch).is_err(), "{name}");
     }
     for bad in [
         node.replace("running 10 tests", "running 9 tests"),
@@ -262,74 +339,114 @@ fn v3_requires_both_complete_suites_with_exact_test_names() -> Result<()> {
         node.repeat(2),
         format!("{node}changed"),
     ] {
-        assert!(node_transcript(bad.as_bytes(), E1002).is_err());
+        assert!(node_transcript(bad.as_bytes(), epoch).is_err());
     }
     Ok(())
 }
 
 #[test]
 fn v3_checks_prior_root_and_independent_loader_evidence() -> Result<()> {
-    exercise_v3(None)
+    exercise_later(E1002, false)
 }
 
 #[test]
 #[ignore = "requires the E1002 node and standalone loader stdout and private Proof overlay lock"]
 fn real_e1002_transcripts_and_overlay_in_a_synthetic_enrollment() -> Result<()> {
-    let lock = fs::read(std::env::var("E1002_TEST_OVERLAY_LOCK")?)?;
-    let node = fs::read(std::env::var("E1002_TEST_NODE_LOG")?)?;
-    let loader = fs::read(std::env::var("E1002_TEST_LOADER_LOG")?)?;
-    exercise_v3(Some((&lock, &node, &loader)))
+    exercise_later(E1002, true)
 }
 
-fn exercise_v3(real: Option<(&[u8], &[u8], &[u8])>) -> Result<()> {
+#[test]
+fn v4_checks_the_e1002_terminal_root_and_all_four_transcripts() -> Result<()> {
+    exercise_later(E1003, false)
+}
+
+#[test]
+#[ignore = "requires the E1003 node, loader, vote and rewards stdout and private Proof overlay lock"]
+fn real_e1003_transcripts_and_overlay_in_a_synthetic_enrollment() -> Result<()> {
+    exercise_later(E1003, true)
+}
+
+fn exercise_later(n: u64, real: bool) -> Result<()> {
     let t = tempfile::tempdir()?;
     let d = t.path();
     let (first, mut prior, mut grant) = inputs(d)?;
     let different = prior.clone();
+    let (slot, accounts_hash, generation, size, manifest, route) = match n {
+        E1002 => (
+            SLOT_1002,
+            HASH_1002,
+            1784222594075132u64,
+            108524744355u64,
+            MANIFEST_1002,
+            ROUTE_1002,
+        ),
+        E1003 => (
+            433_284_232,
+            "N63s7D2MsJPEc3s8uPwDGBLEjRBZ1yor9yZs3jDhBYb",
+            1784401069322364,
+            108284812129,
+            MANIFEST_1003,
+            ROUTE_1003,
+        ),
+        _ => unreachable!(),
+    };
     // Recompute the prior manifest, including the exact terminal object.
     let mut previous: Value = serde_json::from_slice(&fs::read(&prior.manifest)?)?;
     let m = &mut previous["manifest"];
-    let uri = format!(
-        "gs://mainnet-beta-ledger-us-ny5/{SLOT_1002}/snapshot-{SLOT_1002}-{HASH_1002}.tar.zst"
-    );
-    m["verification_cohorts"][0]["root_checkpoints"][0] = json!({
-        "slot":SLOT_1002,"anchor_slot":SLOT_1002,"source":"root","accounts_hash":HASH_1002,
-        "generation":1784222594075132u64,"size":108524744355u64,"uri":uri,
-        "versioned_uri":format!("{uri}#1784222594075132"),"crc32c":"AQIDBA==",
-        "md5_hash":null,"extension":".tar.zst"
-    });
+    let object = |slot: u64, hash: &str, generation: u64, size: u64| {
+        let uri = format!("gs://mainnet-beta-ledger-us-ny5/{slot}/snapshot-{slot}-{hash}.tar.zst");
+        json!({
+            "slot":slot,"anchor_slot":slot,"source":"root","accounts_hash":hash,
+            "generation":generation,"size":size,"uri":uri,
+            "versioned_uri":format!("{uri}#{generation}"),"crc32c":"AQIDBA==",
+            "md5_hash":null,"extension":".tar.zst"
+        })
+    };
+    if n == E1003 {
+        prior.epoch = E1002;
+        prior.snapshot.name = format!("{SLOT_1002}/snapshot-{SLOT_1002}-{HASH_1002}.tar.zst");
+        prior.snapshot.generation = "1784222594075132".into();
+        prior.snapshot.size = 108524744355;
+        for field in ["first_epoch", "last_epoch"] {
+            m[field] = json!(E1002);
+            m["verification_cohorts"][0][field] = json!(E1002);
+        }
+        m["verification_cohorts"][0]["bootstrap"] =
+            object(SLOT_1002, HASH_1002, 1784222594075132, 108524744355);
+    }
+    m["verification_cohorts"][0]["root_checkpoints"][0] =
+        object(slot, accounts_hash, generation, size);
     m.sort_all_objects();
     prior.manifest_fingerprint = format!("sha256:{}", sha(serde_json::to_vec(m)?));
     previous["manifest_fingerprint"] = json!(prior.manifest_fingerprint);
     prior.manifest = save(d, "previous", &previous)?.path;
-    // This unit exercises the fields of the already selected E1002 plan.
-    // Selection of the actual E1002 report remains a separate input check.
+    // Selection of the current manifest is an independent input check.
     let mut plan = prior.clone();
-    plan.epoch = E1002;
+    plan.epoch = n;
     plan.snapshot = prior.last_agave_root()?;
     plan.manifest = d.join("current");
-    plan.manifest_fingerprint = MANIFEST_1002.to_owned();
+    plan.manifest_fingerprint = manifest.to_owned();
     plan.node = replay::Bound {
-        path: "/e1002".into(),
-        sha256: sha("e1002"),
+        path: format!("/e{n}").into(),
+        sha256: sha(format!("e{n}")),
     };
     plan.worker = plan.node.clone();
     plan.reader = Some(replay::Bound {
-        path: "/reader-1002".into(),
-        sha256: sha("reader-1002"),
+        path: format!("/reader-{n}").into(),
+        sha256: sha(format!("reader-{n}")),
     });
     grant.source_revision = "c".repeat(40);
-    grant.exclusive.insert(E1002);
+    grant.exclusive.extend(E1002..=n);
     let revision = &grant.source_revision;
-    let mut edge = edges(d, E1002, 10, 4)?;
-    let hash = sha("e1002 provenance");
+    let mut edge = edges(d, n, 10, 4)?;
+    let hash = sha(format!("e{n} provenance"));
     edge["provenance_sha256"] = json!(hash);
     let mut metadata = json!(plan.snapshot);
     metadata["storage_url"] = json!(plan.snapshot.uri());
-    let mut recipe = json!({"schema":"tip-provenance-v1","epoch":1002,"node_version":"0.9.0",
+    let mut recipe = json!({"schema":"tip-provenance-v1","epoch":n,"node_version":"0.9.0",
         "genesis_hash":"5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
         "build_revision":revision,"build_rustc":RUSTC,"build_target":"x86_64-unknown-linux-gnu",
-        "origin":{"kind":"car-rooted-e1002","slot":SLOT_1002,"snapshot_hash":HASH_1002}});
+        "origin":{"kind":format!("car-rooted-e{n}"),"slot":slot,"snapshot_hash":accounts_hash}});
     let write = |name: &str, bytes: &[u8]| -> Result<r2::Bound> {
         let path = d.join(name);
         publish(&path, bytes)?;
@@ -338,24 +455,38 @@ fn exercise_v3(real: Option<(&[u8], &[u8], &[u8])>) -> Result<()> {
             sha256: sha(bytes),
         })
     };
-    let node = node_log();
-    let loader = loader_log();
-    let (lock, unit, standalone) =
-        real.unwrap_or((b"stand-in", node.as_bytes(), loader.as_bytes()));
-    let lock = write("overlay", lock)?;
-    let q = json!({"schema":"generation-supervisor-e1002-producer-v1","source_revision":revision,
-        "node_sha256":plan.node.sha256,"epoch":E1002,"manifest_fingerprint":plan.manifest_fingerprint,
-        "generation_profile":format!("jetstreamer-node/0.9.0/{ROUTE_1002}@{revision}"),
+    let receipt = |name: &str, env: &str, fallback: &str| -> Result<r2::Bound> {
+        if real {
+            let file = std::env::var(format!("E{n}_TEST_{env}"))?;
+            write(name, &fs::read(file)?)
+        } else {
+            write(name, fallback.as_bytes())
+        }
+    };
+    let loader = suite_log(&LOADER_TESTS);
+    let lock = receipt("overlay", "OVERLAY_LOCK", "stand-in")?;
+    let mut q = json!({"schema":format!("generation-supervisor-e{n}-producer-v1"),"source_revision":revision,
+        "node_sha256":plan.node.sha256,"epoch":n,"manifest_fingerprint":plan.manifest_fingerprint,
+        "generation_profile":format!("jetstreamer-node/0.9.0/{route}@{revision}"),
         "reader_plan_sha256":plan.reader.as_ref().unwrap().sha256,
         "bootstrap":plan.snapshot,"metadata":save(d,"sdk",&metadata)?,"overlay_lock":lock,
-        "transcript":write("unit",unit)?,"loader_transcript":write("standalone",standalone)?,
+        "transcript":receipt("unit","NODE_LOG",&node_log(n))?,
+        "loader_transcript":receipt("standalone","LOADER_LOG",&loader)?,
         "provenance_sha256":hash,"provenance_input":save(d,"input",&recipe)?,
         "provenance_output":write("output",format!("{hash}\n").as_bytes())?,
         "exit":0,"physically_drained":true,"production":false});
-    let pin = save(d, "v3", &q)?;
+    if n == E1003 {
+        q["vote_transcript"] = json!(receipt("vote", "VOTE_LOG", &suite_log(&VOTE_TESTS))?);
+        q["rewards_transcript"] = json!(receipt(
+            "rewards",
+            "REWARDS_LOG",
+            &suite_log(&REWARDS_TESTS)
+        )?);
+    }
+    let pin = save(d, "approval", &q)?;
     let read = |p: &r2::Bound| enrollment(p, &prior, &plan, &grant, &edge);
     assert_eq!(read(&pin)?, lock.sha256);
-    if real.is_some() {
+    if real {
         verify(&pin, &prior, &plan, &grant, &edge)?;
     } else {
         assert!(
@@ -389,11 +520,55 @@ fn exercise_v3(real: Option<(&[u8], &[u8], &[u8])>) -> Result<()> {
     bad["loader_transcript"] = q["transcript"].clone();
     bad["transcript"] = q["loader_transcript"].clone();
     assert!(read(&save(d, "swapped", &bad)?).is_err());
-    recipe["origin"]["kind"] = json!("car-rooted-e1001");
-    metadata["generation"] = json!("1784222594075133");
+    for (field, tests, other) in [
+        (
+            "vote_transcript",
+            VOTE_TESTS.as_slice(),
+            "rewards_transcript",
+        ),
+        (
+            "rewards_transcript",
+            REWARDS_TESTS.as_slice(),
+            "vote_transcript",
+        ),
+    ] {
+        let mut bad = q.clone();
+        let check = |obj: &Value| -> Result<()> {
+            assert!(
+                read(&save(d, &Uuid::new_v4().to_string(), obj)?).is_err(),
+                "{field}"
+            );
+            Ok(())
+        };
+        bad[field] = Value::Null;
+        check(&bad)?;
+        if n == E1002 {
+            bad[field] = json!(write(field, suite_log(tests).as_bytes())?);
+            check(&bad)?;
+        } else {
+            bad.as_object_mut().unwrap().remove(field);
+            check(&bad)?;
+            bad[field] = q[other].clone();
+            check(&bad)?;
+            bad[other] = q[field].clone();
+            check(&bad)?;
+            bad = q.clone();
+            let filtered = suite_log(tests).replace("0 filtered", "1 filtered");
+            bad[field] = json!(write(field, filtered.as_bytes())?);
+            check(&bad)?;
+            bad[field]["sha256"] = json!(sha("unbound"));
+            check(&bad)?;
+        }
+    }
+    let old = n - 1;
+    recipe["origin"]["kind"] = json!(format!("car-rooted-e{old}"));
+    metadata["generation"] = json!((generation + 1).to_string());
     for (field, value) in [
-        ("schema", json!("generation-supervisor-e1001-producer-v1")),
-        ("epoch", json!(1001)),
+        (
+            "schema",
+            json!(format!("generation-supervisor-e{old}-producer-v1")),
+        ),
+        ("epoch", json!(old)),
         ("loader_transcript", Value::Null),
         ("loader_transcript", q["transcript"].clone()),
         (
@@ -403,7 +578,10 @@ fn exercise_v3(real: Option<(&[u8], &[u8], &[u8])>) -> Result<()> {
                 loader.replace("0 filtered", "1 filtered").as_bytes()
             )?),
         ),
-        ("transcript", json!(write("old-log", log().as_bytes())?)),
+        (
+            "transcript",
+            json!(write("old-log", node_log(old).as_bytes())?),
+        ),
         ("metadata", json!(save(d, "changed-sdk", &metadata)?)),
         (
             "provenance_input",
@@ -411,7 +589,10 @@ fn exercise_v3(real: Option<(&[u8], &[u8], &[u8])>) -> Result<()> {
         ),
         (
             "generation_profile",
-            json!(format!("jetstreamer-node/0.9.0/{ROUTE}@{revision}")),
+            json!(format!(
+                "jetstreamer-node/0.9.0/{}@{revision}",
+                if n == E1003 { ROUTE_1002 } else { ROUTE }
+            )),
         ),
     ] {
         let mut bad = q.clone();

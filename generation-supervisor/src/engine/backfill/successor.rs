@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) const SCHEMA: &str = "generation-supervisor-backfill-extension-v2";
 pub(super) const SCHEMA_V3: &str = "generation-supervisor-backfill-extension-v3";
+pub(super) const SCHEMA_V4: &str = "generation-supervisor-backfill-extension-v4";
 const LOCK: &str = "c3f363c0fe23e06f77303c27964200492e515573ca886d659fb5d53cf46ceee3";
 const HASH: &str = "4Sq4YNvRmGiMAFwPFMazvapEDv6bh5xjhp4VRHaxRVZC";
 const SLOT: u64 = 432_431_795;
@@ -16,6 +17,14 @@ const ROUTE_1002: &str =
     "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1002";
 const MANIFEST_1002: &str =
     "sha256:27f0ed074f4520f279e46977d76275104d7c8aa666e0635f077ad25763100b85";
+const E1003: u64 = E1002 + 1;
+const HASH_1003: &str = "N63s7D2MsJPEc3s8uPwDGBLEjRBZ1yor9yZs3jDhBYb";
+const SLOT_1003: u64 = 433_284_232;
+const ROUTE_1003: &str =
+    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1003";
+// Reviewed E1003 manifest, including the E1002 terminal snapshot as its bootstrap.
+const MANIFEST_1003: &str =
+    "sha256:c5bd63c7de22811dc337a299e1651426f024e9fb91f79a769fff397732befe05";
 const RUSTC: &str = "rustc 1.98.0 (88d9e12ae 2026-08-18); commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea; host: x86_64-unknown-linux-gnu";
 
 fn digest(s: &str, n: usize) -> bool {
@@ -30,7 +39,9 @@ pub(super) fn replacement(
     node: &replay::Bound,
 ) -> Result<()> {
     ensure!(
-        (n == NEXT || (n == E1002 && active.exclusive.last() == Some(&NEXT)))
+        (n == NEXT
+            || (n == E1002 && active.exclusive.last() == Some(&NEXT))
+            || (n == E1003 && active.exclusive.last() == Some(&E1002)))
             && digest(&active.source_revision, 40)
             && digest(&proposed.source_revision, 40)
             && active.source_revision != proposed.source_revision
@@ -91,15 +102,19 @@ struct Qualification {
     provenance_input: r2::Bound,
     provenance_output: r2::Bound,
     transcript: r2::Bound,
-    #[serde(default, deserialize_with = "loader_pin")]
+    #[serde(default, deserialize_with = "transcript_pin")]
     loader_transcript: Option<r2::Bound>,
+    #[serde(default, deserialize_with = "transcript_pin")]
+    vote_transcript: Option<r2::Bound>,
+    #[serde(default, deserialize_with = "transcript_pin")]
+    rewards_transcript: Option<r2::Bound>,
     exit: i32,
     physically_drained: bool,
     production: bool,
 }
 
-// Only the V3 shape has this field. An explicit null is invalid in both.
-fn loader_pin<'de, D: serde::Deserializer<'de>>(
+// Earlier producers omit later suites. An explicit null is never a receipt.
+fn transcript_pin<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<r2::Bound>, D::Error> {
     r2::Bound::deserialize(d).map(Some)
@@ -146,7 +161,7 @@ fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
             && !log.lines().any(|l| l.ends_with(" ... FAILED")),
         "expected a complete passing node unit test transcript"
     );
-    if epoch == E1002 {
+    if matches!(epoch, E1002 | E1003) {
         complete_node_suite(log, results[0], results[1])?;
     }
     Ok(())
@@ -204,13 +219,37 @@ const LOADER_TESTS: [&str; 6] = [
     "minimum_precedes_clock_and_authority_checks",
 ];
 
-fn loader_transcript(raw: &[u8]) -> Result<()> {
+const VOTE_TESTS: [&str; 8] = [
+    "accepts_all_rates_and_only_changes_inflation_commission",
+    "bounded_decoder_matches_fixed_enum_widths_and_trailing_byte_policy",
+    "feature_registry_and_all_three_execution_gates",
+    "legacy_percentage_getter_saturates_and_legacy_updates_still_multiply_by_100",
+    "one_signature_bank_fee_and_default_vote_budget_are_unchanged",
+    "owner_then_gates_then_vote_state_then_signer",
+    "requires_authorized_withdrawer_anywhere_in_instruction_signers",
+    "v3_conversion_uses_the_existing_v4_upgrade_and_collectors",
+];
+
+const REWARDS_TESTS: [&str; 9] = [
+    "before_activation_preserve_legacy_percentages",
+    "both_shares_round_down_independently",
+    "first_active_bank_pays_previous_epoch_in_basis_points",
+    "fractional_voter_payment_skips_credits_and_both_rewards",
+    "missing_both_keys_uses_distribution_epoch",
+    "missing_snapshot_key_uses_rewarded_epoch",
+    "only_the_payout_is_capped",
+    "recalculation_uses_the_same_historical_rate_and_distribution_credits",
+    "without_delay_use_current_rate_at_full_precision",
+];
+
+fn standalone_transcript(raw: &[u8], suite: &str, tests: &[&str]) -> Result<()> {
     let mut lines = std::str::from_utf8(raw)?.lines().filter(|s| !s.is_empty());
-    let count = LOADER_TESTS.len();
-    let mut remaining = BTreeSet::from(LOADER_TESTS);
+    let count = tests.len();
+    let mut remaining: BTreeSet<_> = tests.iter().copied().collect();
+    let header = format!("running {count} tests");
     ensure!(
-        lines.next() == Some("running 6 tests"),
-        "expected loader suite"
+        lines.next() == Some(header.as_str()),
+        "expected {suite} suite"
     );
     for line in lines.by_ref().take(count) {
         let test = line
@@ -218,7 +257,7 @@ fn loader_transcript(raw: &[u8]) -> Result<()> {
             .and_then(|s| s.strip_suffix(" ... ok"));
         ensure!(
             test.is_some_and(|name| remaining.remove(name)),
-            "unexpected loader test"
+            "unexpected {suite} test"
         );
     }
     ensure!(
@@ -227,7 +266,7 @@ fn loader_transcript(raw: &[u8]) -> Result<()> {
                 .next()
                 .is_some_and(|line| passing_result(line, count, 0, 0))
             && lines.next().is_none(),
-        "expected a complete passing loader test transcript"
+        "expected a complete passing {suite} test transcript"
     );
     Ok(())
 }
@@ -270,6 +309,19 @@ fn enrollment(
                 ROUTE_1002,
             )
         }
+        E1003 => {
+            ensure!(
+                plan.manifest_fingerprint == MANIFEST_1003,
+                "unexpected E1003 snapshot manifest"
+            );
+            (
+                SLOT_1003,
+                HASH_1003,
+                108_284_812_129,
+                "1784401069322364",
+                ROUTE_1003,
+            )
+        }
         _ => bail!("unsupported producer qualification for E{n}"),
     };
     ensure!(
@@ -300,7 +352,9 @@ fn enrollment(
     ensure!(
         q.schema == format!("generation-supervisor-e{n}-producer-v1")
             && q.epoch == n
-            && q.loader_transcript.is_some() == (n == E1002)
+            && q.loader_transcript.is_some() == matches!(n, E1002 | E1003)
+            && q.vote_transcript.is_some() == (n == E1003)
+            && q.rewards_transcript.is_some() == (n == E1003)
             && q.source_revision == *revision
             && digest(revision, 40)
             && q.generation_profile == format!("jetstreamer-node/0.9.0/{route}@{revision}")
@@ -335,6 +389,8 @@ fn enrollment(
     ]
     .into_iter()
     .chain(q.loader_transcript.as_ref())
+    .chain(q.vote_transcript.as_ref())
+    .chain(q.rewards_transcript.as_ref())
     {
         ensure!(
             seen.insert(part.sha256.clone()),
@@ -345,10 +401,16 @@ fn enrollment(
     plan.snapshot.accept_metadata(&q.metadata.read()?)?;
     let node = q.transcript.read()?;
     if let Some(loader) = q.loader_transcript {
-        node_transcript(&node, E1002)?;
-        loader_transcript(&loader.read()?)?;
+        node_transcript(&node, n)?;
+        standalone_transcript(&loader.read()?, "loader", &LOADER_TESTS)?;
     } else {
         transcript(&node)?;
+    }
+    if let Some(vote) = q.vote_transcript {
+        standalone_transcript(&vote.read()?, "vote", &VOTE_TESTS)?;
+    }
+    if let Some(rewards) = q.rewards_transcript {
+        standalone_transcript(&rewards.read()?, "rewards", &REWARDS_TESTS)?;
     }
     let raw = q.provenance_input.read()?;
     ensure!(

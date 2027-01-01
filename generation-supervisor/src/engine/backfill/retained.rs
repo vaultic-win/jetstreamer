@@ -1,11 +1,11 @@
-//! A stopped controller can leave this one signed E1001 effect running.
+//! A stopped follower can leave earlier signed replay effects running.
 //! Keep the controller's durable claim separate from live child observations.
 //! Only the follower can collect a terminal receipt or change the claim.
 use super::*;
 
 mod artifacts;
 #[cfg(test)]
-mod recovery_test;
+pub(super) mod recovery_test;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -13,28 +13,81 @@ mod tests;
 const N: u64 = FIRST + 1;
 
 pub(super) fn pin(db: &State, old: &Config, review_generation: i64, live: bool) -> Result<String> {
+    // V3 has just one retained replay. Its issuing controller is also
+    // the last follower, even after an interrupted offline review.
+    review(db, old, review_generation, live, None)
+}
+
+struct Peer {
+    epoch: u64,
+    issuer: i64,
+    active_count: u64,
+}
+
+pub(super) fn peer(
+    db: &State,
+    old: &Config,
+    review_generation: i64,
+    live: bool,
+    epoch: u64,
+    expected_issuer: i64,
+    active_count: u64,
+) -> Result<String> {
+    ensure!(
+        (N..=N + 1).contains(&epoch) && old.assigned == BTreeSet::from([FIRST, N, N + 1]),
+        "unexpected predecessor assignment"
+    );
+    review(
+        db,
+        old,
+        review_generation,
+        live,
+        Some(Peer {
+            epoch,
+            issuer: expected_issuer,
+            active_count,
+        }),
+    )
+}
+
+fn review(
+    db: &State,
+    old: &Config,
+    review_generation: i64,
+    live: bool,
+    peer: Option<Peer>,
+) -> Result<String> {
     let c = &db.conn;
-    // An offline reviewer can exit after opening the writer but before
-    // recording approval. Only a follower can issue a replay. Its generation
-    // must still match every original claim, even on a fresh review.
-    let original_generation = get::<i64>(c, "follow")?.context("missing E1001 issuer")?;
+    // The original issuer owns the replay, effect and artifact rows.
+    // The last follower owns the storage fence and current publication.
+    let follower = get::<i64>(c, "follow")?.context("missing replay follower")?;
+    let (n, original_generation, active_count) = match &peer {
+        Some(p) => (p.epoch, p.issuer, p.active_count),
+        None => {
+            ensure!(
+                old.assigned == BTreeSet::from([FIRST, N]),
+                "expected E1001 assignment"
+            );
+            (N, follower, 1)
+        }
+    };
     let (version, raw): (u64, String) =
-        c.query_row("SELECT version,data FROM epochs WHERE epoch=?", [N], |r| {
+        c.query_row("SELECT version,data FROM epochs WHERE epoch=?", [n], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
     let e: Epoch = serde_json::from_str(&raw)?;
-    let grant = get::<String>(c, &key(N))?.context("missing E1001 approval")?;
+    let grant = get::<String>(c, &key(n))?.with_context(|| format!("missing E{n} approval"))?;
     ensure!(
         original_generation > 0
-            && original_generation <= review_generation
+            && original_generation <= follower
+            && follower <= review_generation
             && review_generation <= db.generation
             && get::<i64>(c, "generation")? == Some(db.generation)
             && repair::digest(&grant, 64)
-            && old.assigned == BTreeSet::from([FIRST, N])
             && e.version == version
-            && e.epoch == N
+            && e.epoch == n
             && e.attempt == 1
-            && e.profile == replay::runtime(N)?
+            && e.profile == replay::runtime(n)?
             && matches!(e.phase, Phase::Warmup | Phase::Generate)
             && !e.imported
             && !e.held
@@ -44,18 +97,18 @@ pub(super) fn pin(db: &State, old: &Config, review_generation: i64, live: bool) 
             && e.archive_bytes == 0
             && e.private_tail.is_none()
             && e.landed.is_none()
-            && !status_pending(c, N)?
-            && repair::pending_retry(c, N)?.is_none()
-            && !handoff::reserved(db, N)?
+            && !status_pending(c, n)?
+            && repair::pending_retry(c, n)?.is_none()
+            && !handoff::reserved(db, n)?
             && c.query_row::<bool, _, _>(
-                "SELECT (SELECT count(*) FROM effects WHERE result IS NULL)=1
+                "SELECT (SELECT count(*) FROM effects WHERE result IS NULL)=?2
                  AND (SELECT count(*) FROM effects WHERE epoch=?1 AND kind='warmup')=1
                  AND NOT EXISTS(SELECT 1 FROM landings WHERE epoch=?1)
                  AND NOT EXISTS(SELECT 1 FROM tickets WHERE epoch=?1)",
-                [N],
+                [n, active_count],
                 |r| r.get(0)
             )?,
-        "expected only the original E1001 production replay"
+        "expected original E{n} production replay"
     );
     let id = e.operation.context("missing retained operation")?;
     let owner = e.owner.as_ref().context("missing retained guardian")?;
@@ -66,7 +119,7 @@ pub(super) fn pin(db: &State, old: &Config, review_generation: i64, live: bool) 
             "SELECT EXISTS(SELECT 1 FROM effects WHERE epoch=? AND id=? AND generation=?
               AND kind='warmup' AND result IS NULL AND started=? AND spec=?)",
             params![
-                N,
+                n,
                 id.to_string(),
                 original_generation,
                 o.issued,
@@ -78,18 +131,18 @@ pub(super) fn pin(db: &State, old: &Config, review_generation: i64, live: bool) 
              WHERE epoch=? AND kind='nonresumable_replay'",
             params![
                 json!({"operation": id, "order": order, "artifacts": e.artifacts}).to_string(),
-                N
+                n
             ],
             |r| r.get(0),
         )?,
-        "E1001 replay reservation changed"
+        "E{n} replay reservation changed"
     );
     let plan = artifacts::assignment(db, old, &e)?;
     ensure!(
         o.plan == plan && o.boot == boot()? && o.node == db.config.node,
-        "different E1001 replay, boot or host"
+        "different E{n} replay, boot or host"
     );
-    binding(&o, owner, original_generation, &old.limits)?;
+    binding(&o, owner, n, original_generation, &old.limits)?;
     storage::local::private_root(&o.dir)?;
     let spawn: Value = executor::read(&o.dir.join("spawn.json"))?;
     check_spawn(&spawn, owner)?;
@@ -102,7 +155,7 @@ pub(super) fn pin(db: &State, old: &Config, review_generation: i64, live: bool) 
         let m = path.symlink_metadata()?;
         ensure!(
             m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0,
-            "untrusted E1001 receipt"
+            "untrusted E{n} receipt"
         );
         r2::Bound {
             path,
@@ -110,19 +163,40 @@ pub(super) fn pin(db: &State, old: &Config, review_generation: i64, live: bool) 
         }
         .verify()?;
     }
-    let storage = artifacts::claims(db, &e, &o)?;
-    status::check(db, &old.destination, &e, &o, owner)?;
+    let storage = artifacts::claims(db, &e, &o, follower)?;
+    status::check(db, &old.destination, &e, &o, owner, follower)?;
     // Preserve the old issuer independently of the image used for review.
     r2::Bound {
         path: owner.exe.clone().into(),
         sha256: o.image.clone(),
     }
     .verify()?;
+    if peer.is_some() {
+        o.plan.node.executable()?;
+    }
     if live {
         running(&o, owner)?;
     }
     // No progress.json, running process state or growing file sizes belong
     // in the commitment. The stopped epoch row includes the exact publication.
+    if peer.is_some() {
+        return Ok(sha(serde_json::to_vec(&(
+            "e1003-retained-peer-v1",
+            db.config.id,
+            n,
+            original_generation,
+            follower,
+            active_count,
+            old,
+            grant,
+            sha(raw),
+            order,
+            owner,
+            spawn,
+            storage,
+        ))?));
+    }
+    // Keep the exact V3 byte sequence on recovery.
     Ok(sha(serde_json::to_vec(&(
         "e1001-retained-replay-v1",
         db.config.id,
@@ -137,7 +211,7 @@ pub(super) fn pin(db: &State, old: &Config, review_generation: i64, live: bool) 
     ))?))
 }
 
-fn binding(o: &Order, owner: &Owner, generation: i64, limits: &Limits) -> Result<()> {
+fn binding(o: &Order, owner: &Owner, n: u64, generation: i64, limits: &Limits) -> Result<()> {
     let cpus = o
         .cpus
         .iter()
@@ -147,7 +221,7 @@ fn binding(o: &Order, owner: &Owner, generation: i64, limits: &Limits) -> Result
     ensure!(
         o.generation == generation
             && o.attempt == 1
-            && o.plan.epoch == N
+            && o.plan.epoch == n
             && matches!(o.action, Action::Replay)
             && o.trace_sender.is_none()
             && o.plan.private_tail.is_none()
@@ -176,7 +250,7 @@ fn binding(o: &Order, owner: &Owner, generation: i64, limits: &Limits) -> Result
             && owner.iid.bytes().any(|v| v != b'0')
             && o.issued > 0
             && (o.issued..=now()).contains(&owner.observed),
-        "changed E1001 replay budget or guardian"
+        "changed E{n} replay budget or guardian"
     );
     Ok(())
 }
@@ -191,7 +265,7 @@ fn check_spawn(s: &Value, owner: &Owner) -> Result<()> {
             && s["ticks"]
                 .as_u64()
                 .is_some_and(|v| (1..=owner.ticks).contains(&v)),
-        "wrong E1001 launcher"
+        "wrong replay launcher"
     );
     Ok(())
 }
@@ -199,7 +273,8 @@ fn check_spawn(s: &Value, owner: &Owner) -> Result<()> {
 // Order::check may persist a scope fault and also returns cached progress
 // after its child exits. Inspection must do neither.
 fn running(o: &Order, owner: &Owner) -> Result<()> {
-    ensure!(executor::is_live(owner), "E1001 guardian is no longer live");
+    let n = o.plan.epoch;
+    ensure!(executor::is_live(owner), "E{n} guardian is no longer live");
     let p: executor::Progress = executor::read(&o.dir.join("progress.json"))?;
     ensure!(
         matches!(p.phase, Phase::Warmup | Phase::Generate)
@@ -208,7 +283,7 @@ fn running(o: &Order, owner: &Owner) -> Result<()> {
             && p.sample.fresh_through(now()).is_some()
             && p.exe == o.plan.node.path
             && p.live_child(owner)?,
-        "no fresh E1001 node observation"
+        "no fresh E{n} node observation"
     );
     o.verify_system_scope(&owner.cgroup)?;
     for (pid, exe) in [
@@ -219,7 +294,7 @@ fn running(o: &Order, owner: &Owner) -> Result<()> {
         let pinned = exe.symlink_metadata()?;
         ensure!(
             pinned.is_file() && (actual.dev(), actual.ino()) == (pinned.dev(), pinned.ino()),
-            "E1001 process image changed"
+            "E{n} process image changed"
         );
     }
     ensure!(
@@ -228,7 +303,7 @@ fn running(o: &Order, owner: &Owner) -> Result<()> {
             && !o.dir.join("drain.json").try_exists()?
             && executor::is_live(owner)
             && p.live_child(owner)?,
-        "E1001 replay exited or changed during review"
+        "E{n} replay exited or changed during review"
     );
     Ok(())
 }

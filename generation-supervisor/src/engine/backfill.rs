@@ -5,7 +5,9 @@ use super::*;
 use crate::tip;
 mod parallel;
 mod retained;
+mod settled;
 mod successor;
+mod third;
 
 const FIRST: u64 = 1000;
 const SCHEMA: &str = "generation-supervisor-backfill-extension-v1";
@@ -50,15 +52,10 @@ struct Review {
 impl Review {
     fn schema_matches(&self) -> bool {
         let x = &self.extension;
-        if self.schema == successor::SCHEMA_V3 {
-            return x.epoch == FIRST + 2
-                && x.producer_qualification.is_some()
-                && x.previous_review
-                    .as_ref()
-                    .is_some_and(|h| repair::digest(h, 64))
-                && x.retained_replay
-                    .as_ref()
-                    .is_none_or(|h| repair::digest(h, 64));
+        match self.schema.as_str() {
+            successor::SCHEMA_V3 => return x.epoch == FIRST + 2 && self.parallel_pins(),
+            successor::SCHEMA_V4 => return x.epoch == FIRST + 3 && self.parallel_pins(),
+            _ => (),
         }
         x.retained_replay.is_none()
             && x.previous_review.is_none()
@@ -66,6 +63,17 @@ impl Review {
                 None => self.schema == SCHEMA,
                 Some(_) => self.schema == successor::SCHEMA && x.epoch == FIRST + 1,
             }
+    }
+
+    fn parallel_pins(&self) -> bool {
+        let x = &self.extension;
+        x.producer_qualification.is_some()
+            && x.previous_review
+                .as_ref()
+                .is_some_and(|h| repair::digest(h, 64))
+            && x.retained_replay
+                .as_ref()
+                .is_none_or(|h| repair::digest(h, 64))
     }
 
     fn check(&self, current: &Extension, at: i64) -> Result<()> {
@@ -118,7 +126,7 @@ fn policy(
         old.assigned.iter().copied().eq(FIRST..=last)
             && !old.repairs.enabled
             && old.limits.system_scope.is_some()
-            && old.limits.max_lanes == 1
+            && old.limits.max_lanes == if qualified && n == FIRST + 3 { 2 } else { 1 }
             && active.exclusive == old.assigned
             && active.offload.is_none()
             && active.tip.is_none()
@@ -135,6 +143,15 @@ fn policy(
     let node = extension_node(next, n)?;
     if qualified {
         successor::replacement(n, active, proposed, prior, node)?;
+        if n == third::NEW {
+            for epoch in FIRST..last {
+                let earlier = old.replay.nodes.get(&epoch).unwrap_or(&old.replay.node);
+                ensure!(
+                    earlier.path != node.path && earlier.sha256 != node.sha256,
+                    "E{n} cannot reuse the E{epoch} producer"
+                );
+            }
+        }
         grant.source_revision.clone_from(&proposed.source_revision);
     } else {
         ensure!(node == prior, "V1 requires the predecessor's executable");
@@ -147,8 +164,8 @@ fn policy(
     let mut allowed = old.clone();
     allowed.ownership.clone_from(&next.ownership);
     allowed.assigned.insert(n);
-    if qualified && n == FIRST + 2 {
-        parallel::budget(&mut allowed, next)?;
+    if qualified && n >= FIRST + 2 {
+        parallel::budget(&mut allowed, next, n)?;
     }
     let t = &mut allowed.replay;
     let add = &next.replay;
@@ -451,9 +468,18 @@ fn observe(
     let proposed = next.validate(db)?;
     let n = policy(&old, &active, &next, &proposed, producer.is_some())?;
     let v3 = n == FIRST + 2 && producer.is_some();
-    let keep = v3 && next.limits.max_lanes == 2 && db.epoch(FIRST + 1)?.operation.is_some();
-    parallel::settled(db, None, keep)?;
-    if n > FIRST + 1 && !v3 {
+    let v4 = n == FIRST + 3 && producer.is_some();
+    let keep = if v4 {
+        db.epoch(FIRST + 1)?.operation.is_some() || db.epoch(FIRST + 2)?.operation.is_some()
+    } else {
+        v3 && next.limits.max_lanes == 2 && db.epoch(FIRST + 1)?.operation.is_some()
+    };
+    if v4 {
+        settled::check(db, None, keep)?;
+    } else {
+        parallel::settled(db, None, keep)?;
+    }
+    if n > FIRST + 1 && !v3 && !v4 {
         successor::check_prior(db)?;
     }
     let c = &db.conn;
@@ -477,20 +503,24 @@ fn observe(
                 >= i64::try_from(next.limits.runtime(Phase::Warmup))?.saturating_add(125),
         "missing current runtime approval, inventory, personal login, CAR coverage or lease"
     );
-    let previous_review = if v3 {
-        Some(parallel::previous(
-            db,
-            &old,
-            &active,
-            &approved_config,
-            generation,
-        )?)
+    let (previous_review, retained_replay) = if v4 {
+        let (id, peers) = third::review(db, &old, &approved_config, generation, true)?;
+        (Some(id), peers)
+    } else if v3 {
+        (
+            Some(parallel::previous(
+                db,
+                &old,
+                &active,
+                &approved_config,
+                generation,
+            )?),
+            keep.then(|| retained::pin(db, &old, generation, true))
+                .transpose()?,
+        )
     } else {
-        None
+        (None, None)
     };
-    let retained_replay = keep
-        .then(|| retained::pin(db, &old, generation, true))
-        .transpose()?;
     let (inventory_sha256, predecessor, done) =
         parallel::prefix(db, &next.destination, n, retained_replay.as_deref())?;
     for &epoch in &old.assigned {
@@ -617,7 +647,12 @@ fn record_approval(db: &State, pin: &r2::Bound, doc: &Review) -> Result<()> {
 }
 
 fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<()> {
-    parallel::settled(db, Some(pin), doc.extension.retained_replay.is_some())?;
+    let keep = doc.extension.retained_replay.is_some();
+    if doc.schema == successor::SCHEMA_V4 {
+        settled::check(db, Some(pin), keep)?;
+    } else {
+        parallel::settled(db, Some(pin), keep)?;
+    }
     let c = &db.conn;
     let x = &doc.extension;
     let raw = serde_json::to_string(doc)?;
@@ -644,6 +679,8 @@ fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<
     );
     if doc.schema == successor::SCHEMA_V3 {
         parallel::recover(db, x, cfg)?;
+    } else if doc.schema == successor::SCHEMA_V4 {
+        third::recover(db, x, cfg)?;
     }
     let (cut, predecessor, _) =
         parallel::prefix(db, &cfg.destination, x.epoch, x.retained_replay.as_deref())?;
@@ -688,7 +725,9 @@ pub fn approve_backfill_extension(path: &Path, pin: &r2::Bound, finish_only: boo
             doc.check(&actual, now())?;
         }
         locks = leases(db, &cfg.destination)?;
-        if !finish_only && x.retained_replay.is_some() {
+        if !finish_only && doc.schema == successor::SCHEMA_V4 {
+            third::remote(db, &cfg)?;
+        } else if !finish_only && x.retained_replay.is_some() {
             parallel::remote(db, &cfg)?;
         }
         pin.verify()

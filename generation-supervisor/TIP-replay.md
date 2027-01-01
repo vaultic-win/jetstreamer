@@ -221,8 +221,8 @@ images used on E1000 attempts 4 through 7 accept only E1000. The
 supervisor rejects these images for later epochs, including when
 finishing an interrupted binding. Use [V2](#qualify-the-e1001-producer)
 to qualify a distinct E1001 image. Use [V3](#qualify-the-e1002-producer)
-for E1002. Only V3 permits keeping the original E1001 replay active
-under the conditions below.
+for E1002 and [V4](#qualify-the-e1003-producer) for E1003. V3 and V4
+allow specific earlier production replays to keep running during review.
 
 1. Keep the current assignment in force through delivery, authenticated R2
    readback, public playback, marker confirmation and status retirement.
@@ -235,12 +235,12 @@ under the conditions below.
    retirement. The dispatcher checks the remaining lease at each step.
 3. Create a separate owner release that preserves all fields except for
    adding this epoch to `exclusive` and optionally extending `valid_until`.
-   For V2 or V3, also set `source_revision` to the new qualified commit.
+   For V2 through V4, also set `source_revision` to the new qualified commit.
    In a copy of the current config, bind this release, add the epoch to
    `assigned` and pin its new singleton report in `replay.manifests` and
    `replay.manifest_for[N]`. Set `replay.nodes[N]` explicitly to the
    predecessor's effective executable for V1 or the separate, qualified
-   executable for V2 or V3. Preserve all older inputs.
+   executable for V2 through V4. Preserve all older inputs.
 4. Independently qualify the new snapshot against the actual executable.
    The [E1000 compatibility change](E1000-restore.md) applies only to its
    pinned Bank. Each new retired-field layout needs independent
@@ -270,7 +270,8 @@ generation, runtime hashes, inventory, compact predecessor and independent
 reader link. Put the exact output object under `extension` in a private
 JSON file with schema `generation-supervisor-backfill-extension-v1` for
 an unchanged image or `generation-supervisor-backfill-extension-v2` for
-the qualified E1001 producer. For V3 use the schema below. Include `approve_one_epoch` set to true and integer UTC Unix seconds `issued_at`
+the qualified E1001 producer. For E1002 and E1003 use the corresponding
+schema below. Include `approve_one_epoch` set to true and integer Unix seconds `issued_at`
 and `valid_until` no more than 1800 seconds apart. Independently pin the
 file SHA-256. The command rechecks the evidence under the writer and
 destination locks before committing the change.
@@ -398,3 +399,48 @@ The controller rechecks storage identity around the measurement and the
 execution release before publication. Admission, takeover and cleanup
 still wait for the usual maintenance turns. Interrupted removal, offload
 and concurrent active writers get no extra reporting permission.
+
+### Qualify the E1003 producer
+
+Start with the two-lane V3 release. Build the independent E1003
+[overlay](../jetstreamer-node/snapshot-compat/extend/README.md)
+with `--vote --proof --e1003`. Verify the E1002 terminal root at slot
+433284232, generation 1784401069322364, size 108284812129 bytes. Check
+the current SDK metadata against the signed release inputs. Require the
+singleton manifest fingerprint
+`sha256:c5bd63c7de22811dc337a299e1651426f024e9fb91f79a769fff397732befe05`.
+Capture the finalized links from 433295999 to 433296000 and from
+433727999 to 433728000. Check the first link against E1002.
+
+Use qualification schema `generation-supervisor-e1003-producer-v1`,
+epoch 1003 and the generation profile ending in `-e1003@<revision>`.
+Keep all the E1002 qualification fields with fresh pins. Include
+`vote_transcript` and `rewards_transcript` in addition to
+`loader_transcript`. Save each complete test stdout separately.
+The supervisor requires all six loader, eight Vote and nine rewards
+tests from the qualified build along with the node suite.
+
+Use review schema `generation-supervisor-backfill-extension-v4`. Apply
+the V3 pause and recovery procedure with these additional checks.
+
+* Preserve the V2 and V3 reviews, original bindings, executables,
+  qualifications and receipts. The supervisor reopens both decisions
+  in order. The original controller generation identifies each replay
+  order and its artifacts. The most recent follower owns the current
+  publication and storage lock.
+* Require compact E1000 and vacant E1003. E1001 and E1002 each need a
+  retired landing or their original first replay in warmup or generation
+  with an authenticated STATUS. For active producers the inspector
+  binds both predecessor states in `retained_replay`. Recheck disjoint
+  CPUs, process identities and artifact claims. Approval checks the
+  live remote state of all four epochs under lease.
+* Set `limits.max_lanes` to 3. Require exactly three copies of the
+  original CPU quota and device rates in the aggregate budget. Keep
+  the per-lane memory limit, host reserve and I/O pause policy unchanged.
+  Check host capacity before the upgrade and again before resuming.
+  Normal admission decides when another job fits.
+* After adoption verify both retained workers against the original
+  orders and a fresh matched inventory. During an eligible local hash,
+  up to two other owners can refresh STATUS. A pending source write,
+  overlapping assignment or unrelated effect blocks that exception.
+  Live capture stays disabled. Only verified delivery counts as a landing.

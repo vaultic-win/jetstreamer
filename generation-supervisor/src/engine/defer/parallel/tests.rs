@@ -1,6 +1,6 @@
 use super::*;
 
-fn limits() -> Limits {
+fn limits(lanes: u32) -> Limits {
     let scope = |n: u32| executor::SystemLimits {
         cpu_quota_percent: n * 100,
         snapshot_io_pause_bp: None,
@@ -16,9 +16,9 @@ fn limits() -> Limits {
         floor: 11,
         guard_margin: 9,
         staging: 5,
-        max_lanes: 2,
+        max_lanes: lanes as usize,
         system_scope: Some(scope(1)),
-        system_scope_budget: Some(scope(2)),
+        system_scope_budget: Some(scope(lanes)),
         ..Default::default()
     }
 }
@@ -33,7 +33,7 @@ fn sample(at: i64) -> Result<planner::Plan> {
 
 #[test]
 fn counts_live_growth_remaining_reserve_and_new_staging_once() -> Result<()> {
-    let l = limits();
+    let l = limits(2);
     let mut plan = sample(100)?;
     let mut cost = Cost::default();
     cost.add(10, 80, true);
@@ -55,8 +55,11 @@ fn counts_live_growth_remaining_reserve_and_new_staging_once() -> Result<()> {
 
 #[test]
 fn only_two_budgeted_delivery_peers_qualify() {
+    let eligible = |l: &Limits, assigned: &BTreeSet<u64>, e: &Epoch| {
+        Cohort::configured(l, assigned).is_some_and(|group| group.eligible(e))
+    };
     let assigned = BTreeSet::from([1000, 1001, 1002]);
-    let mut l = limits();
+    let mut l = limits(2);
     let mut e = Epoch::new(1001, now());
     e.attempt = 1;
     e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
@@ -84,8 +87,22 @@ fn only_two_budgeted_delivery_peers_qualify() {
 
 #[test]
 fn queued_delivery_checks_v3_grant_fresh_cut_and_unstarted_cache() -> Result<()> {
+    queued_delivery(Cohort::V3)
+}
+
+#[test]
+fn queued_delivery_prices_both_peers_under_the_v4_grant() -> Result<()> {
+    queued_delivery(Cohort::V4)
+}
+
+fn queued_delivery(group: Cohort) -> Result<()> {
+    let n = group.last();
+    let (schema, lanes) = match group {
+        Cohort::V3 => ("generation-supervisor-backfill-extension-v3", 2),
+        Cohort::V4 => ("generation-supervisor-backfill-extension-v4", 3),
+    };
     let tmp = tempfile::tempdir()?;
-    let mut campaign = Campaign::new(node()?, 1000, 1002, tmp.path().join("data"))?;
+    let mut campaign = Campaign::new(node()?, 1000, n, tmp.path().join("data"))?;
     campaign.track_tip = true;
     let db = State::open(&tmp.path().join("state"), Some(campaign), true)?;
     let c = &db.conn;
@@ -101,24 +118,25 @@ fn queued_delivery_checks_v3_grant_fresh_cut_and_unstarted_cache() -> Result<()>
     let snapshot = rows.iter_mut().find(|r| r.kind == Kind::Snapshot).unwrap();
     snapshot.phase = storage::Phase::Retained;
     snapshot.consumers = vec!["replay-1001-1".into()];
-    let l = limits();
-    let assigned = BTreeSet::from([1000, 1001, 1002]);
+    let l = limits(lanes);
+    let assigned = (1000..=n).collect::<BTreeSet<_>>();
     let check = || cache(&db, &l, &assigned, &rows, &e);
-    let previous = sha("v2");
+    let previous = sha("previous");
     let runtime = sha("runtime");
     let config = sha("config");
     let approval = evidence(
         c,
         0,
         "backfill_extension",
-        &json!({"schema":"generation-supervisor-backfill-extension-v3",
-        "approve_one_epoch":true,"extension":{"epoch":1002,"campaign":db.config.id,"boot":boot()?,
+        &json!({"schema":schema,
+        "approve_one_epoch":true,"extension":{"epoch":n,"campaign":db.config.id,"boot":boot()?,
         "next_runtime":runtime,"previous_review":previous,"replacement":{"sha256":config}}}),
     )?;
     put(c, "approved_config", &config)?;
     put(c, "approved_runtime", &runtime)?;
-    put(c, "approved-backfill:1001", &previous)?;
-    put(c, "approved-backfill:1002", &approval)?;
+    let prior_key = format!("approved-backfill:{}", n - 1);
+    put(c, &prior_key, &previous)?;
+    put(c, &format!("approved-backfill:{n}"), &approval)?;
     let id = Uuid::new_v4();
     let drain = evidence(
         c,
@@ -138,8 +156,15 @@ fn queued_delivery_checks_v3_grant_fresh_cut_and_unstarted_cache() -> Result<()>
     assert!(!check()?);
     event(c, None, "backfill_extension_bound", &config)?;
     assert!(!check()?);
+    assert!(group.approved(&db)?);
+    put(c, &prior_key, &sha("other review"))?;
+    assert!(!group.approved(&db)?);
+    put(c, &prior_key, &previous)?;
+    put(c, routes::RESTORE_PENDING, &approval)?;
+    assert!(!group.approved(&db)?);
+    c.execute("DELETE FROM settings WHERE k=?", [routes::RESTORE_PENDING])?;
     let mut p = sample(now())?;
-    for n in 1000..=1002 {
+    for n in 1000..=n {
         p.epochs.push(planner::Forecast {
             epoch: n,
             host: db.config.node.clone(),
@@ -195,6 +220,7 @@ fn queued_delivery_checks_v3_grant_fresh_cut_and_unstarted_cache() -> Result<()>
     peer.profile = replay::AGAVE_V3.into();
     peer.phase = Phase::Generate;
     peer.attempt = job.attempt;
+    peer.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
     peer.operation = Some(id);
     crate::state::record(c, &mut peer, "generating")?;
     c.execute(
@@ -207,6 +233,60 @@ fn queued_delivery_checks_v3_grant_fresh_cut_and_unstarted_cache() -> Result<()>
         ],
     )?;
     assert!(check()?);
+    if group == Cohort::V4 {
+        c.execute_batch("SAVEPOINT two_peers")?;
+        let mut third = db.epoch(1003)?;
+        third.attempt = 1;
+        third.profile = replay::AGAVE_V3.into();
+        third.phase = Phase::Warmup;
+        third.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
+        let mut next = job.clone();
+        next.plan.epoch = third.epoch;
+        next.id = Uuid::new_v4();
+        next.dir = db.dir.join("ops").join(next.id.to_string());
+        next.cpus = vec![2];
+        next.budget = 82;
+        third.operation = Some(next.id);
+        crate::state::record(c, &mut third, "warmup")?;
+        let key = next.id.to_string();
+        c.execute(
+            "INSERT INTO effects VALUES(?,1003,?,?,'warmup',?,NULL)",
+            params![
+                key,
+                next.generation,
+                next.issued,
+                serde_json::to_string(&next)?
+            ],
+        )?;
+        // floor 20 + growth 30 + two remaining reserves (71 + 73)
+        // + the queued delivery's 5 = 199 of 200. At 200, refuse.
+        assert!(check()?);
+        let write = |o: &Order| -> Result<()> {
+            c.execute(
+                "UPDATE effects SET spec=? WHERE id=?",
+                params![serde_json::to_string(o)?, key],
+            )?;
+            Ok(())
+        };
+        let mut high = next.clone();
+        high.budget += 1;
+        write(&high)?;
+        assert!(!check()?);
+        let mut wrong = next.clone();
+        wrong.system_scope = None;
+        write(&wrong)?;
+        assert!(!check()?);
+        write(&next)?;
+        assert!(check()?);
+        c.execute("UPDATE effects SET kind='acquire' WHERE id=?", [&key])?;
+        assert!(!check()?);
+        c.execute("UPDATE effects SET kind='warmup' WHERE id=?", [&key])?;
+        third.artifacts[2] = peer.artifacts[0];
+        crate::state::record(c, &mut third, "bad assignment")?;
+        assert!(!check()?);
+        c.execute_batch("ROLLBACK TO two_peers; RELEASE two_peers")?;
+        assert!(check()?);
+    }
     let update = |job: &Order| -> Result<()> {
         c.execute(
             "UPDATE effects SET spec=? WHERE id=?",
@@ -236,4 +316,46 @@ fn queued_delivery_checks_v3_grant_fresh_cut_and_unstarted_cache() -> Result<()>
     )?;
     assert!(!check()?);
     Ok(())
+}
+
+#[test]
+fn three_lanes_require_the_complete_v4_prefix_and_exact_aggregate() {
+    let assigned = BTreeSet::from([1000, 1001, 1002, 1003]);
+    let l = limits(3);
+    let fits = |l: &Limits| Cohort::configured(l, &assigned);
+    assert_eq!(fits(&l), Some(Cohort::V4));
+    assert_eq!(fits(&limits(2)), None);
+    for prefix in [
+        BTreeSet::from([1000, 1001, 1002]),
+        BTreeSet::from([1000, 1001, 1003]),
+        BTreeSet::from([1000, 1001, 1002, 1003, 1004]),
+    ] {
+        assert!(Cohort::configured(&l, &prefix).is_none());
+    }
+    for change in [
+        (|l: &mut Limits| l.max_lanes = 4) as fn(&mut Limits),
+        |l| l.system_scope = None,
+        |l| l.system_scope_budget = None,
+        |l| l.system_scope_budget.as_mut().unwrap().cpu_quota_percent += 1,
+        |l| l.system_scope_budget.as_mut().unwrap().cpu_quota_percent -= 1,
+        |l| l.system_scope_budget.as_mut().unwrap().devices[0].read_bps += 1,
+        |l| l.system_scope_budget.as_mut().unwrap().devices[0].write_bps -= 1,
+        |l| l.system_scope_budget.as_mut().unwrap().devices[0].major += 1,
+        |l| l.system_scope_budget.as_mut().unwrap().snapshot_io_pause_bp = Some(10),
+        |l| l.system_scope.as_mut().unwrap().devices[0].write_bps = u64::MAX / 2,
+    ] {
+        let mut bad = l.clone();
+        change(&mut bad);
+        assert_eq!(fits(&bad), None);
+    }
+    let mut last = Epoch::new(1003, now());
+    last.attempt = 1;
+    last.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
+    last.profile = replay::AGAVE_V3.into();
+    last.phase = Phase::LocalChecks;
+    last.archive_bytes = 1;
+    assert!(Cohort::V4.eligible(&last));
+    assert!(!Cohort::V3.eligible(&last));
+    last.epoch += 1;
+    assert!(!Cohort::V4.eligible(&last));
 }

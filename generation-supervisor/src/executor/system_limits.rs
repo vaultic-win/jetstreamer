@@ -212,6 +212,28 @@ impl SystemLimits {
         Ok(())
     }
 
+    /// Exact aggregate of identical historical scopes. Only the rate and
+    /// CPU allowances scale. The pause threshold applies to the host.
+    pub(crate) fn aggregate(&self, lanes: u32) -> Result<Self> {
+        let mut total = self.clone();
+        total.cpu_quota_percent = total
+            .cpu_quota_percent
+            .checked_mul(lanes)
+            .context("CPU quota overflow")?;
+        for d in &mut total.devices {
+            d.read_bps = d
+                .read_bps
+                .checked_mul(u64::from(lanes))
+                .context("read budget overflow")?;
+            d.write_bps = d
+                .write_bps
+                .checked_mul(u64::from(lanes))
+                .context("write budget overflow")?;
+        }
+        self.check_budget(usize::try_from(lanes)?, &total)?;
+        Ok(total)
+    }
+
     /// Check the worst case with every lane using its full scope allowance.
     /// Each mapper and backing device has its own aggregate ceiling.
     pub fn check_budget(&self, lanes: usize, budget: &Self) -> Result<()> {

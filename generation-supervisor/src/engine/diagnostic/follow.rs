@@ -87,7 +87,7 @@ pub(in crate::engine) fn settled_for(
     pending: Option<&r2::Bound>,
     retry: Option<&str>,
 ) -> Result<()> {
-    settled_except(db, pending, retry, None)
+    settled_except(db, pending, retry, &BTreeMap::new())
 }
 
 // The E1002 review authenticates this one existing E1001 production
@@ -97,14 +97,50 @@ pub(in crate::engine) fn with_predecessor(
     pending: Option<&r2::Bound>,
     op: Uuid,
 ) -> Result<()> {
-    settled_except(db, pending, None, Some(op))
+    settled_except(db, pending, None, &BTreeMap::from([(N + 1, op)]))
+}
+
+// V4 may retain either earlier producer or both. Each publication must
+// belong to the same operation. The caller verifies their full receipts.
+pub(in crate::engine) fn with_predecessors(
+    db: &State,
+    pending: Option<&r2::Bound>,
+    peers: &BTreeMap<u64, Uuid>,
+) -> Result<()> {
+    ensure!(
+        (1..=2).contains(&peers.len())
+            && peers.keys().all(|n| (N + 1..=N + 2).contains(n))
+            && peers.values().all(|op| !op.is_nil())
+            && peers.values().collect::<BTreeSet<_>>().len() == peers.len()
+            && !db.conn.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM tickets WHERE result IS NULL)",
+                [],
+                |r| r.get(0)
+            )?,
+        "expected distinct E1001 or E1002 replays with no open tickets"
+    );
+    for (&n, &op) in peers {
+        let e = db.epoch(n)?;
+        let owner = e.owner.context("missing retained owner")?;
+        ensure!(
+            e.epoch == n
+                && matches!(e.phase, Phase::Warmup | Phase::Generate)
+                && owner.matched
+                && !owner.remote
+                && e.status.as_ref().is_none_or(|s| {
+                    s["operation_id"] == json!(op) && s["owner_iid"] == owner.iid
+                }),
+            "different retained E{n} owner or status"
+        );
+    }
+    settled_except(db, pending, None, peers)
 }
 
 fn settled_except(
     db: &State,
     pending: Option<&r2::Bound>,
     retry: Option<&str>,
-    retained: Option<Uuid>,
+    retained: &BTreeMap<u64, Uuid>,
 ) -> Result<()> {
     let c = &db.conn;
     ensure!(
@@ -118,14 +154,24 @@ fn settled_except(
                 .unwrap_or_default()
                 .is_empty()
             && repair::active(db) == 0
-            && corroborate::pending(c)?.is_none()
-            && !c.query_row::<bool, _, _>(
-                "SELECT EXISTS(SELECT 1 FROM effects WHERE result IS NULL AND (?1 IS NULL OR epoch != 1001 OR id != ?1))",
-                [retained.map(|op|op.to_string())],
-                |r| r.get(0)
-            )?,
+            && corroborate::pending(c)?.is_none(),
         "expected the settled E1000 execute controller"
     );
+    // Compare sorted rows directly so a second effect for one epoch
+    // cannot overwrite the expected entry in a collected map.
+    let mut query =
+        c.prepare("SELECT epoch,id,kind FROM effects WHERE result IS NULL ORDER BY epoch")?;
+    let mut rows = query.query([])?;
+    for (&n, op) in retained {
+        let row = rows.next()?.context("missing retained replay")?;
+        ensure!(
+            row.get::<_, u64>(0)? == n
+                && row.get::<_, String>(1)? == op.to_string()
+                && row.get::<_, String>(2)? == "warmup",
+            "unexpected unfinished effect for E{n}"
+        );
+    }
+    ensure!(rows.next()?.is_none(), "unrelated unfinished effect");
     for key in [
         "capture_binding",
         "capture_range",
@@ -140,10 +186,12 @@ fn settled_except(
     }
     for e in db.epochs()? {
         ensure!(
-            (if e.epoch == 1001 && retained.is_some() {
-                e.owner.is_some() && e.operation == retained
+            (if let Some(&op) = retained.get(&e.epoch) {
+                e.owner.is_some() && e.operation == Some(op)
             } else {
-                e.owner.is_none() && e.operation.is_none()
+                e.owner.is_none()
+                    && e.operation.is_none()
+                    && (retained.is_empty() || e.status.is_none())
             }) && !status_pending(c, e.epoch)?
                 && !handoff::reserved(db, e.epoch)?
                 && repair::pending_retry(c, e.epoch)?.as_deref() == retry.filter(|_| e.epoch == N),

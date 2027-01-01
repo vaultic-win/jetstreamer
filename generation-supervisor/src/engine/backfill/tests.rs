@@ -122,7 +122,7 @@ fn same_agave_only_and_one_new_assignment() -> Result<()> {
     Ok(())
 }
 
-fn stopped_state() -> Result<(tempfile::TempDir, State)> {
+pub(super) fn stopped_state() -> Result<(tempfile::TempDir, State)> {
     let t = tempfile::tempdir()?;
     let mut cfg = Campaign::new(node()?, FIRST, NEXT, t.path().join("epochs"))?;
     cfg.track_tip = true;
@@ -133,7 +133,7 @@ fn stopped_state() -> Result<(tempfile::TempDir, State)> {
     Ok((t, db))
 }
 
-fn pair(n: u64) -> Result<r2::Observation> {
+pub(super) fn pair(n: u64) -> Result<r2::Observation> {
     Ok(r2::Observation {
         destination: configs()?.0.destination,
         status: None,
@@ -193,7 +193,7 @@ fn successor_requires_actual_absence_no_attempt_or_claim() -> Result<()> {
     Ok(())
 }
 
-fn retire(db: &State) -> Result<(r2::Observation, Value)> {
+pub(super) fn retire(db: &State) -> Result<(r2::Observation, Value)> {
     let mut obs = pair(FIRST)?;
     obs.pair.archive = Some(r2::ArchiveHead {
         length: 321,
@@ -423,7 +423,7 @@ fn renewed_lease_does_not_allow_policy_or_runtime_drift() -> Result<()> {
     Ok(())
 }
 
-fn review(db: &State, cfg: &Config) -> Result<Review> {
+pub(super) fn review(db: &State, cfg: &Config) -> Result<Review> {
     let at = now();
     let (row, _) = retire(db)?;
     let mut e = db.epoch(NEXT)?;

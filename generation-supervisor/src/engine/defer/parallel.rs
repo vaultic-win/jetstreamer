@@ -6,48 +6,136 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-fn eligible(l: &Limits, assigned: &BTreeSet<u64>, e: &Epoch) -> bool {
-    matches!(e.epoch, 1001 | 1002)
-        && e.attempt == 1
-        && e.artifacts.len() == 3
-        && !e.held
-        && !e.imported
-        && !e.audit
-        && !e.prior_verified
-        && e.profile == replay::AGAVE_V3
-        && e.private_tail.is_none()
-        && e.archive_bytes > 0
-        && e.landed.is_none()
-        && (e.phase == Phase::LocalChecks
-            || (e.operation.is_some()
-                && matches!(
-                    e.phase,
-                    Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
-                )))
-        && assigned.iter().copied().eq(1000..=1002)
-        && l.max_lanes == 2
-        && l.system_scope
-            .as_ref()
-            .zip(l.system_scope_budget.as_ref())
-            .is_some_and(|(one, total)| one.check_budget(2, total).is_ok())
+// Use the same reviewed prefix for pricing and concurrent reporting. The
+// number of live operations can fall without changing the approved budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Cohort {
+    V3,
+    V4,
 }
 
-pub(super) fn approved(db: &State) -> Result<bool> {
-    let c = &db.conn;
-    let (Some(id), Some(previous), Some(runtime), Some(config)) = (
-        get::<String>(c, "approved-backfill:1002")?,
-        get::<String>(c, "approved-backfill:1001")?,
-        get::<String>(c, "approved_runtime")?,
-        get::<String>(c, "approved_config")?,
-    ) else {
-        return Ok(false);
-    };
-    let proof = diagnostic::receipt(c, 0, "backfill_extension", &id)?;
-    let x = &proof["extension"];
-    Ok(
-        proof["schema"] == "generation-supervisor-backfill-extension-v3"
+impl Cohort {
+    pub(super) fn configured(l: &Limits, assigned: &BTreeSet<u64>) -> Option<Self> {
+        let group = match l.max_lanes {
+            2 => Self::V3,
+            3 => Self::V4,
+            _ => return None,
+        };
+        let one = l.system_scope.as_ref()?;
+        let total = l.system_scope_budget.as_ref()?;
+        if !assigned.iter().copied().eq(1000..=group.last()) {
+            return None;
+        }
+        if group == Self::V4 {
+            if one.aggregate(3).ok()?.ne(total) {
+                return None;
+            }
+        } else {
+            one.check_budget(l.max_lanes, total).ok()?;
+        }
+        Some(group)
+    }
+
+    pub(super) fn last(self) -> u64 {
+        match self {
+            Self::V3 => 1002,
+            Self::V4 => 1003,
+        }
+    }
+
+    pub(super) fn contains(self, n: u64) -> bool {
+        (1001..=self.last()).contains(&n)
+    }
+
+    // Every V4 order must still be the original reservation. The guardian
+    // may predate the current writer, as it can survive two handovers.
+    pub(super) fn valid_order(self, db: &State, e: &Epoch, job: &Order) -> Result<bool> {
+        if self == Self::V3 {
+            return Ok(true);
+        }
+        let initial = job.action.initial();
+        Ok(e.attempt == 1
+            && !e.audit
+            && !e.prior_verified
+            && e.landed.is_none()
+            && (1..=db.generation).contains(&job.generation)
+            && job.boot == boot()?
+            && job.trace_sender.is_none()
+            && matches!(
+                (&job.action, e.phase),
+                (Action::Replay, Phase::Warmup | Phase::Generate)
+                    | (Action::Probe(_), Phase::Preflight)
+                    | (Action::Download(..), Phase::Acquire)
+                    | (
+                        Action::Deliver { verify: false, .. },
+                        Phase::LocalChecks
+                            | Phase::Upload
+                            | Phase::Readback
+                            | Phase::Playback
+                            | Phase::Commit
+                    )
+            )
+            && e.owner.as_ref().is_none_or(|o| {
+                o.host == job.node
+                    && o.boot == job.boot
+                    && o.phase == initial.name()
+                    && o.unit == job.unit()
+                    && job.matches_group(&o.cgroup)
+            })
+            && db.conn.query_row::<bool, _, _>(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE id=? AND epoch=? AND generation=?
+                    AND started=? AND kind=? AND result IS NULL)",
+                params![
+                    job.id.to_string(),
+                    e.epoch,
+                    job.generation,
+                    job.issued,
+                    serde_json::to_value(initial)?.as_str()
+                ],
+                |r| r.get(0),
+            )?)
+    }
+
+    fn eligible(self, e: &Epoch) -> bool {
+        self.contains(e.epoch)
+            && e.attempt == 1
+            && e.artifacts.len() == 3
+            && !e.held
+            && !e.imported
+            && !e.audit
+            && !e.prior_verified
+            && e.profile == replay::AGAVE_V3
+            && e.private_tail.is_none()
+            && e.archive_bytes > 0
+            && e.landed.is_none()
+            && (e.phase == Phase::LocalChecks
+                || (e.operation.is_some()
+                    && matches!(
+                        e.phase,
+                        Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
+                    )))
+    }
+
+    pub(super) fn approved(self, db: &State) -> Result<bool> {
+        let c = &db.conn;
+        let n = self.last();
+        let schema = match self {
+            Self::V3 => "generation-supervisor-backfill-extension-v3",
+            Self::V4 => "generation-supervisor-backfill-extension-v4",
+        };
+        let (Some(id), Some(previous), Some(runtime), Some(config)) = (
+            get::<String>(c, &format!("approved-backfill:{n}"))?,
+            get::<String>(c, &format!("approved-backfill:{}", n - 1))?,
+            get::<String>(c, "approved_runtime")?,
+            get::<String>(c, "approved_config")?,
+        ) else {
+            return Ok(false);
+        };
+        let proof = diagnostic::receipt(c, 0, "backfill_extension", &id)?;
+        let x = &proof["extension"];
+        Ok(proof["schema"] == schema
             && proof["approve_one_epoch"] == true
-            && x["epoch"] == 1002
+            && x["epoch"] == n
             && x["campaign"] == json!(db.config.id)
             && x["boot"] == boot()?
             && x["previous_review"] == previous
@@ -59,8 +147,8 @@ pub(super) fn approved(db: &State) -> Result<bool> {
              WHERE epoch IS NULL AND kind='backfill_extension_bound' AND data=?",
                 [serde_json::to_string(&config)?],
                 |r| r.get(0),
-            )?,
-    )
+            )?)
+    }
 }
 
 // No alias normalization, relinquished pin or partial removal can be
@@ -152,10 +240,13 @@ pub(super) fn delivery(
     e: &Epoch,
 ) -> Result<bool> {
     let c = &db.conn;
-    if !eligible(l, assigned, e)
+    let Some(group) = Cohort::configured(l, assigned) else {
+        return Ok(false);
+    };
+    if !group.eligible(e)
         || !db.config.track_tip
         || db.config.first != 1000
-        || db.config.last < 1002
+        || db.config.last < group.last()
         || db.paused()?
         || get::<bool>(c, "drain")?.unwrap_or(false)
         || get::<bool>(c, "pressure")?.unwrap_or(false)
@@ -163,7 +254,7 @@ pub(super) fn delivery(
             .flatten()
             .is_some()
         || repair::active(db) != 0
-        || !approved(db)?
+        || !group.approved(db)?
         || !untouched(db, e, rows)?
     {
         return Ok(false);
@@ -182,6 +273,7 @@ pub(super) fn delivery(
     }
     let mut price = Cost::default();
     let mut count = 0;
+    let mut artifacts = BTreeSet::new();
     for (row, f) in epochs.iter().zip(&plan.epochs) {
         if row.epoch == e.epoch
             && (row.artifacts != e.artifacts
@@ -197,7 +289,7 @@ pub(super) fn delivery(
         }
         if row.epoch != e.epoch
             && row.operation.is_none()
-            && !(matches!(row.epoch, 1001 | 1002)
+            && !(group.contains(row.epoch)
                 && matches!(
                     row.phase,
                     Phase::Planned
@@ -209,7 +301,7 @@ pub(super) fn delivery(
         {
             continue;
         }
-        if !matches!(row.epoch, 1001 | 1002)
+        if !group.contains(row.epoch)
             || row.held
             || row.imported
             || row.private_tail.is_some()
@@ -223,6 +315,16 @@ pub(super) fn delivery(
         {
             return Ok(false);
         }
+        if group == Cohort::V4
+            && (row.operation.is_some() || row.epoch == e.epoch)
+            && (row.artifacts.len() != 3
+                || row
+                    .artifacts
+                    .iter()
+                    .any(|id| id.is_nil() || !artifacts.insert(*id)))
+        {
+            return Ok(false);
+        }
         let mut reserve = f.reserve;
         if let Some(id) = row.operation {
             let job = effect(db, id)?;
@@ -231,6 +333,7 @@ pub(super) fn delivery(
                 || job.attempt != row.attempt
                 || job.system_scope != l.system_scope
                 || job.budget == 0
+                || !group.valid_order(db, row, &job)?
                 || matches!(job.action, Action::DiagnosticReplay { .. })
                 || (row.epoch == e.epoch && !matches!(job.action, Action::Deliver { .. }))
                 || !c.query_row::<bool, _, _>(

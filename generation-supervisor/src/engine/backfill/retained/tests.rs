@@ -49,7 +49,7 @@ pub(super) fn replay_order() -> Result<(Config, Order, Owner)> {
 #[test]
 fn only_original_replay_order_and_scope_can_survive() -> Result<()> {
     let (cfg, o, owner) = replay_order()?;
-    let check = |o: &Order, owner: &Owner| binding(o, owner, 36, &cfg.limits);
+    let check = |o: &Order, owner: &Owner| binding(o, owner, N, 36, &cfg.limits);
     check(&o, &owner)?;
     for change in [
         |o: &mut Order| o.generation += 1,
@@ -124,7 +124,7 @@ fn every_managed_tree_stays_on_its_only_original_claim() -> Result<()> {
             a["consumers"] = json!(["replay-1001-1"]);
             a["released"] = json!(["e1001-a1"]);
         }
-        let check = |a: &Value| artifacts::member(a, kind, id, 3, 36, &epoch, &dir);
+        let check = |a: &Value| artifacts::member(a, kind, id, 3, (N, 36), &epoch, &dir);
         check(&a)?;
         for (field, value) in [
             ("epoch", json!(N + 1)),
@@ -194,7 +194,17 @@ fn publication_uses_guardian_origin_and_exact_forecast() -> Result<()> {
     let result = json!({"schema":"generation-supervisor-status-publication-v1",
         "destination":cfg.destination,"marker_observed":false,"authenticated_readback":true,"request_journaled":true});
     let check = |last: &Value, result: &Value, op: &r2::StatusOperation| {
-        status::publication(last, op, &owned, &sample, result, &cfg.destination, &o, &p)
+        status::publication(
+            last,
+            op,
+            &owned,
+            &sample,
+            result,
+            &cfg.destination,
+            &o,
+            &p,
+            36,
+        )
     };
     check(&last, &result, &op)?;
     for key in [

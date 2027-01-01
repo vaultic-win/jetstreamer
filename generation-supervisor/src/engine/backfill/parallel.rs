@@ -5,34 +5,28 @@ use super::*;
 const PRIOR: u64 = FIRST + 1;
 const NEW: u64 = PRIOR + 1;
 
-pub(super) fn budget(allowed: &mut Config, next: &Config) -> Result<()> {
-    if next.limits.max_lanes == 1 {
+pub(super) fn budget(allowed: &mut Config, next: &Config, n: u64) -> Result<()> {
+    if n == NEW && next.limits.max_lanes == 1 {
         return Ok(());
     }
     let l = &mut allowed.limits;
-    ensure!(
-        next.limits.max_lanes == 2 && l.max_lanes == 1 && l.system_scope_budget.is_none(),
-        "expected the first parallel historical extension"
-    );
     let lane = l.system_scope.as_ref().context("missing original scope")?;
-    let mut total = lane.clone();
-    total.cpu_quota_percent = total
-        .cpu_quota_percent
-        .checked_mul(2)
-        .context("CPU quota overflow")?;
-    for d in &mut total.devices {
-        d.read_bps = d.read_bps.checked_mul(2).context("read budget overflow")?;
-        d.write_bps = d
-            .write_bps
-            .checked_mul(2)
-            .context("write budget overflow")?;
-    }
-    lane.check_budget(2, &total)?;
+    let count = match n {
+        NEW if l.max_lanes == 1 && l.system_scope_budget.is_none() => 2,
+        third::NEW
+            if l.max_lanes == 2 && l.system_scope_budget.as_ref() == Some(&lane.aggregate(2)?) =>
+        {
+            3
+        }
+        _ => bail!("changed previous historical scope budget"),
+    };
+    let total = lane.aggregate(count)?;
     ensure!(
-        next.limits.system_scope_budget.as_ref() == Some(&total),
-        "expected exactly two original scope allowances"
+        next.limits.max_lanes == count as usize
+            && next.limits.system_scope_budget.as_ref() == Some(&total),
+        "expected exactly {count} original scope allowances"
     );
-    l.max_lanes = 2;
+    l.max_lanes = count as usize;
     l.system_scope_budget = Some(total);
     Ok(())
 }
@@ -63,21 +57,40 @@ pub(super) fn prior_review(
     approved: &r2::Bound,
     generation: i64,
 ) -> Result<(String, Review)> {
+    let prior = prior_at(db, approved, generation, PRIOR, successor::SCHEMA)?;
+    Ok((prior.id, prior.doc))
+}
+
+pub(super) struct Approval {
+    pub(super) id: String,
+    pub(super) doc: Review,
+    pub(super) decision: i64,
+    pub(super) bound: i64,
+}
+
+pub(super) fn prior_at(
+    db: &State,
+    approved: &r2::Bound,
+    generation: i64,
+    n: u64,
+    schema: &str,
+) -> Result<Approval> {
     let c = &db.conn;
     let (id, raw, count): (String, String, u64) = c.query_row(
         "SELECT sha,data,count(*) OVER() FROM evidence WHERE epoch=0 AND kind='backfill_extension'
-         AND json_extract(data,'$.extension.epoch')=1001",
-        [],
+         AND json_extract(data,'$.extension.epoch')=?",
+        [n],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let doc: Review = serde_json::from_str(&raw)?;
     let p = &doc.extension;
     ensure!(
         count == 1
-            && get::<String>(c, &key(PRIOR))?.as_ref() == Some(&id)
+            && get::<String>(c, &key(n))?.as_ref() == Some(&id)
             && sha(&raw) == id
             && serde_json::to_string(&doc)? == raw
-            && doc.schema == successor::SCHEMA
+            && doc.schema == schema
+            && p.epoch == n
             && doc.schema_matches()
             && doc.approve_one_epoch
             && p.campaign == db.config.id
@@ -85,28 +98,40 @@ pub(super) fn prior_review(
             && p.generation > 0
             && p.generation < generation
             && &p.replacement == approved,
-        "missing or changed E1001 producer approval"
+        "missing or changed E{n} producer approval"
     );
     doc.check(p, doc.issued_at)?;
     let mut stmt = c.prepare(
         "SELECT seq,kind,data FROM events WHERE epoch IS NULL AND
-         ((kind='backfill_extension_approved' AND json_extract(data,'$.epoch')=1001)
+         ((kind='backfill_extension_approved' AND json_extract(data,'$.epoch')=?)
           OR (kind='backfill_extension_bound' AND data=?)) ORDER BY seq",
     )?;
-    let mut rows = stmt.query([serde_json::to_string(&approved.sha256)?])?;
-    let request = rows.next()?.context("missing E1001 authorization")?;
+    let mut rows = stmt.query(params![n, serde_json::to_string(&approved.sha256)?])?;
+    let request = rows
+        .next()?
+        .with_context(|| format!("missing E{n} authorization"))?;
+    let decision = request.get::<_, i64>(0)?;
     let kind: String = request.get(1)?;
     let event: Value = serde_json::from_str(&request.get::<_, String>(2)?)?;
     ensure!(
-        kind == "backfill_extension_approved"
-            && event["review"] == id
-            && rows.next()?.is_some_and(|r| r
-                .get::<_, String>(1)
-                .is_ok_and(|k| k == "backfill_extension_bound"))
-            && rows.next()?.is_none(),
-        "E1001 approval was not bound exactly once"
+        kind == "backfill_extension_approved" && event["review"] == id && event["epoch"] == n,
+        "E{n} approval event differs"
     );
-    Ok((id, doc))
+    let binding = rows.next()?.context("missing binding")?;
+    let bound = binding.get::<_, i64>(0)?;
+    ensure!(
+        decision > 0
+            && decision < bound
+            && binding.get::<_, String>(1)? == "backfill_extension_bound"
+            && rows.next()?.is_none(),
+        "E{n} approval was not bound exactly once"
+    );
+    Ok(Approval {
+        id,
+        doc,
+        decision,
+        bound,
+    })
 }
 
 pub(super) fn previous(
@@ -159,6 +184,9 @@ pub(super) fn prefix(
         let (cut, digest, done) = retired_prefix(db, destination, n)?;
         return Ok((cut, digest, Some(done)));
     };
+    if n == third::NEW {
+        return third::prefix(db, destination, pin);
+    }
     let cut = get::<Vec<r2::Observation>>(&db.conn, "inventory")?.context("missing paired cut")?;
     ensure!(
         n == NEW
@@ -218,6 +246,19 @@ pub(super) fn same_publication(
 // Binding recovery reopens the approval and exact frozen controller state.
 // The same guardian may have advanced or exited since the commit.
 pub(super) fn recover(db: &State, x: &Extension, cfg: &Config) -> Result<()> {
+    let old = lineage(db, x, cfg)?;
+    if let Some(pin) = &x.retained_replay {
+        ensure!(
+            cfg.limits.max_lanes == 2 && &retained::pin(db, &old, x.generation, false)? == pin,
+            "changed retained E1001 execution"
+        );
+    }
+    Ok(())
+}
+
+// The old STATUS can advance after adoption. Reopen the immutable review,
+// plans and qualifications separately from the stopped producer observation.
+pub(super) fn lineage(db: &State, x: &Extension, cfg: &Config) -> Result<Config> {
     let old: Config = serde_json::from_slice(&x.original.read()?)?;
     let active: Release = serde_json::from_slice(&old.ownership.read()?)?;
     let proposed: Release = serde_json::from_slice(&cfg.ownership.read()?)?;
@@ -235,12 +276,6 @@ pub(super) fn recover(db: &State, x: &Extension, cfg: &Config) -> Result<()> {
             )?) == x.previous_review,
         "different V3 handback"
     );
-    if let Some(pin) = &x.retained_replay {
-        ensure!(
-            cfg.limits.max_lanes == 2 && &retained::pin(db, &old, x.generation, false)? == pin,
-            "changed retained E1001 execution"
-        );
-    }
     let plan = cfg.plan(NEW)?;
     let (a, prev) = reader(&old.plan(PRIOR)?)?;
     let (b, edge) = reader(&plan)?;
@@ -251,5 +286,5 @@ pub(super) fn recover(db: &State, x: &Extension, cfg: &Config) -> Result<()> {
             && edge["provenance_sha256"] == x.provenance_sha256,
         "changed V3 producer plan"
     );
-    Ok(())
+    Ok(old)
 }

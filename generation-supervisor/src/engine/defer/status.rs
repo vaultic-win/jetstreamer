@@ -1,9 +1,10 @@
-//! A peer may report during a V3 snapshot, archive or cache hash.
+//! One V3 peer or up to two V4 peers may report during one local hash.
 //! No idle-turn work (admission, takeover, recovery) runs on this path.
 use super::*;
+use parallel::Cohort;
 use storage::scans::peer::Peer;
 
-fn pair(source: &Epoch, active: &Epoch, id: Uuid, kind: Kind, at: i64) -> bool {
+fn pair(group: Cohort, source: &Epoch, active: &Epoch, id: Uuid, kind: Kind, at: i64) -> bool {
     let slot = match kind {
         Kind::Snapshot => 0,
         Kind::Cache => 1,
@@ -11,7 +12,7 @@ fn pair(source: &Epoch, active: &Epoch, id: Uuid, kind: Kind, at: i64) -> bool {
         _ => return false,
     };
     [source, active].into_iter().all(|e| {
-        matches!(e.epoch, 1001 | 1002)
+        group.contains(e.epoch)
             && e.attempt == 1
             && e.profile == replay::AGAVE_V3
             && !e.imported
@@ -61,33 +62,35 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
     let cfg = &r.cfg;
     let c = &db.conn;
     let (n, id, kind) = window.source();
+    let Some(group) = Cohort::configured(&cfg.limits, &cfg.assigned) else {
+        return Ok(false);
+    };
     if !db.config.track_tip
         || db.config.first != 1000
-        || db.config.last < 1002
-        || !matches!(n, 1001 | 1002)
-        || !cfg.assigned.iter().copied().eq(1000..=1002)
-        || cfg.limits.max_lanes != 2
-        || !cfg
-            .limits
-            .system_scope
-            .as_ref()
-            .zip(cfg.limits.system_scope_budget.as_ref())
-            .is_some_and(|(one, total)| one.check_budget(2, total).is_ok())
+        || db.config.last < group.last()
+        || !group.contains(n)
         || db.paused()?
         || get::<bool>(c, "drain")?.unwrap_or(false)
         || get::<i64>(c, "follow")? != Some(db.generation)
-        || !parallel::approved(db)?
+        || !group.approved(db)?
     {
         return Ok(false);
     }
     let source = db.epoch(n)?;
-    let active = db.epoch(if n == 1001 { 1002 } else { 1001 })?;
-    if !pair(&source, &active, id, kind, now()) {
-        return Ok(false);
+    let mut peers = Vec::new();
+    for &m in &cfg.assigned {
+        if m != n && group.contains(m) {
+            let e = db.epoch(m)?;
+            if e.operation.is_some() {
+                peers.push(e);
+            }
+        }
     }
-    if (source.phase == Phase::LocalChecks
-        && get::<String>(c, &format!("cleanup:{n}:1"))?.is_none())
-        || !isolated(c, &source, &active)?
+    let at = now();
+    if !peers.iter().all(|e| pair(group, &source, e, id, kind, at))
+        || (source.phase == Phase::LocalChecks
+            && get::<String>(c, &format!("cleanup:{n}:1"))?.is_none())
+        || !isolated(c, &source, &peers)?
     {
         return Ok(false);
     }
@@ -99,41 +102,66 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
     {
         return Ok(false);
     }
-    let job = effect(db, active.operation.context("missing peer operation")?)?;
-    if job.system_scope != cfg.limits.system_scope
-        || !matches!(
-            job.action,
-            Action::Replay | Action::Deliver { verify: false, .. }
-        )
-    {
-        return Ok(false);
+    for active in &peers {
+        let job = effect(db, active.operation.context("missing peer operation")?)?;
+        if job.system_scope != cfg.limits.system_scope
+            || !group.valid_order(db, active, &job)?
+            || !matches!(
+                job.action,
+                Action::Replay | Action::Deliver { verify: false, .. }
+            )
+        {
+            return Ok(false);
+        }
+        window.check(db, active, &job)?;
     }
-    window.check(db, &active, &job)?;
-    Ok(active.sample.fresh_through(now()).is_some())
+    let at = now();
+    Ok(peers.iter().all(|e| e.sample.fresh_through(at).is_some()))
 }
 
-// A queued source can still have its previous download or replay STATUS.
-// Audit that object with the rest of the range. No writes for it, another
-// owner, or a pending retirement may compete with the active publication.
-fn isolated(c: &Connection, source: &Epoch, active: &Epoch) -> Result<bool> {
-    let Some(id) = active.operation else {
+// The full inventory audit can see a queued source's earlier STATUS. Only
+// these peers may write, including retries of pending publications. Match
+// every open effect by both epoch and operation before the first write.
+fn isolated(c: &Connection, source: &Epoch, peers: &[Epoch]) -> Result<bool> {
+    match peers {
+        [_] => {}
+        [a, b] => {
+            let (Some(x), Some(y)) = (&a.owner, &b.owner) else {
+                return Ok(false);
+            };
+            if a.epoch == b.epoch
+                || a.operation == b.operation
+                || x.pid == y.pid
+                || x.iid == y.iid
+                || x.unit == y.unit
+                || x.cgroup == y.cgroup
+                || a.artifacts.iter().any(|id| b.artifacts.contains(id))
+            {
+                return Ok(false);
+            }
+        }
+        _ => return Ok(false),
+    }
+    let live = peers
+        .iter()
+        .filter_map(|e| e.operation.map(|id| (e.epoch, id)))
+        .collect::<BTreeMap<_, _>>();
+    if live.len() != peers.len() || live.contains_key(&source.epoch) {
         return Ok(false);
-    };
+    }
     Ok(c.query_row(
-        "SELECT (SELECT count(*) FROM effects WHERE result IS NULL)=1
-           AND EXISTS(SELECT 1 FROM effects WHERE epoch=?1 AND id=?2 AND result IS NULL)
-           AND NOT EXISTS(SELECT 1 FROM epochs WHERE epoch!=?1 AND (
+        "WITH peers(epoch,id) AS (SELECT CAST(key AS INTEGER),value FROM json_each(?1))
+        SELECT (SELECT count(*) FROM effects WHERE result IS NULL)=(SELECT count(*) FROM peers)
+           AND NOT EXISTS(SELECT 1 FROM peers p WHERE NOT EXISTS(
+             SELECT 1 FROM effects e WHERE e.epoch=p.epoch AND e.id=p.id AND e.result IS NULL))
+           AND NOT EXISTS(SELECT 1 FROM epochs WHERE epoch NOT IN (SELECT epoch FROM peers) AND (
              json_extract(data,'$.operation') IS NOT NULL OR
              json_extract(data,'$.owner') IS NOT NULL OR
-             (epoch!=?3 AND json_extract(data,'$.status') IS NOT NULL)))
-           AND NOT EXISTS(SELECT 1 FROM settings WHERE
-              ((k GLOB 'pending_status_*' AND k!=?4) OR k GLOB 'orphan_status:*') AND v!='null')",
-        params![
-            active.epoch,
-            id.to_string(),
-            source.epoch,
-            format!("pending_status_{}", active.epoch)
-        ],
+             (epoch!=?2 AND json_extract(data,'$.status') IS NOT NULL)))
+           AND NOT EXISTS(SELECT 1 FROM settings WHERE v!='null' AND (
+              k GLOB 'orphan_status:*' OR (k GLOB 'pending_status_*'
+               AND k NOT IN (SELECT 'pending_status_' || epoch FROM peers))))",
+        params![serde_json::to_string(&live)?, source.epoch],
         |row| row.get(0),
     )?)
 }

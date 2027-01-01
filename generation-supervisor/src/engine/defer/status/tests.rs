@@ -39,13 +39,13 @@ fn only_a_different_live_first_attempt_may_report() {
         let mut source = attempt(n);
         let active = live(m);
         let id = source.artifacts[0];
-        let check = |e: &Epoch| pair(&source, e, id, Kind::Snapshot, 120);
+        let check = |e: &Epoch| pair(Cohort::V3, &source, e, id, Kind::Snapshot, 120);
         assert!(check(&active));
         assert!(!check(&live(n)));
         assert!(!check(&live(1003)));
-        assert!(!pair(&source, &active, id, Kind::Snapshot, 121));
-        assert!(!pair(&source, &active, id, Kind::Snapshot, 99));
-        assert!(!pair(&source, &active, id, Kind::Cache, 100));
+        assert!(!pair(Cohort::V3, &source, &active, id, Kind::Snapshot, 121));
+        assert!(!pair(Cohort::V3, &source, &active, id, Kind::Snapshot, 99));
+        assert!(!pair(Cohort::V3, &source, &active, id, Kind::Cache, 100));
         for phase in [
             Phase::Warmup,
             Phase::Generate,
@@ -82,7 +82,7 @@ fn only_a_different_live_first_attempt_may_report() {
             assert!(!check(&other));
         }
         source.artifacts[2] = active.artifacts[0];
-        assert!(!pair(&source, &active, id, Kind::Snapshot, 100));
+        assert!(!pair(Cohort::V3, &source, &active, id, Kind::Snapshot, 100));
     }
 }
 
@@ -94,20 +94,20 @@ fn archive_and_cache_hashes_require_a_settled_source() {
         (source.artifacts[1], Kind::Cache),
         (source.artifacts[2], Kind::Archive),
     ] {
-        assert!(!pair(&source, &active, id, kind, 110));
+        assert!(!pair(Cohort::V3, &source, &active, id, kind, 110));
         let mut landed = source.clone();
         landed.phase = Phase::Landed;
-        assert!(!pair(&landed, &active, id, kind, 110));
+        assert!(!pair(Cohort::V3, &landed, &active, id, kind, 110));
         landed.landed = Some(101);
-        assert!(pair(&landed, &active, id, kind, 110));
+        assert!(pair(Cohort::V3, &landed, &active, id, kind, 110));
         landed.status = Some(json!({"operation_id":Uuid::new_v4()}));
-        assert!(!pair(&landed, &active, id, kind, 110));
+        assert!(!pair(Cohort::V3, &landed, &active, id, kind, 110));
         landed.status = None;
         landed.owner = active.owner.clone();
-        assert!(!pair(&landed, &active, id, kind, 110));
+        assert!(!pair(Cohort::V3, &landed, &active, id, kind, 110));
     }
     source.phase = Phase::LocalChecks;
-    let queued = |e: &Epoch| pair(e, &active, e.artifacts[1], Kind::Cache, 110);
+    let queued = |e: &Epoch| pair(Cohort::V3, e, &active, e.artifacts[1], Kind::Cache, 110);
     assert!(!queued(&source));
     source.archive_bytes = 10;
     assert!(queued(&source));
@@ -115,6 +115,7 @@ fn archive_and_cache_hashes_require_a_settled_source() {
     assert!(!queued(&source));
     source.phase = Phase::Warmup;
     assert!(!pair(
+        Cohort::V3,
         &source,
         &active,
         source.artifacts[0],
@@ -137,8 +138,9 @@ fn a_prior_download_status_can_be_audited_but_never_replaced_during_a_hash() -> 
         e.version = db.epoch(e.epoch)?.version;
         db.save(e, "fixture")?;
     }
-    let check = || isolated(c, &source, &active);
+    let check = || isolated(c, &source, std::slice::from_ref(&active));
     assert!(pair(
+        Cohort::V3,
         &source,
         &active,
         source.artifacts[0],
@@ -184,5 +186,137 @@ fn a_prior_download_status_can_be_audited_but_never_replaced_during_a_hash() -> 
     c.execute("UPDATE effects SET result='{}' WHERE epoch=1001", [])?;
     assert!(!check()?);
     assert_eq!(db.epoch(1002)?.status, source.status);
+    Ok(())
+}
+
+#[test]
+fn v4_requires_fresh_disjoint_first_attempts_in_every_direction() {
+    for n in 1001..=1003 {
+        let mut source = attempt(n);
+        for m in 1001..=1003 {
+            let peer = live(m);
+            let check = |s: &Epoch, e: &Epoch, slot: usize, kind, at| {
+                pair(Cohort::V4, s, e, s.artifacts[slot], kind, at)
+            };
+            assert_eq!(check(&source, &peer, 0, Kind::Snapshot, 120), n != m);
+            assert!(!check(&source, &peer, 0, Kind::Snapshot, 121));
+            if n == m {
+                continue;
+            }
+            let mut queued = source.clone();
+            queued.phase = Phase::LocalChecks;
+            queued.archive_bytes = 1;
+            assert!(check(&queued, &peer, 1, Kind::Cache, 120));
+            assert!(!check(&queued, &peer, 2, Kind::Archive, 120));
+            queued.phase = Phase::Landed;
+            queued.landed = Some(90);
+            assert!(check(&queued, &peer, 2, Kind::Archive, 120));
+            let mut collision = peer.clone();
+            collision.artifacts[2] = source.artifacts[1];
+            assert!(!check(&source, &collision, 0, Kind::Snapshot, 120));
+        }
+        source.operation = Some(Uuid::new_v4());
+        assert!(!pair(
+            Cohort::V4,
+            &source,
+            &live(1001),
+            source.artifacts[0],
+            Kind::Snapshot,
+            120
+        ));
+    }
+}
+
+#[test]
+fn v4_matches_one_or_two_open_effects_and_only_their_pending_writes() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let config = Campaign::new("test".into(), 1000, 1004, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(config), true)?;
+    let c = &db.conn;
+    let mut source = attempt(1003);
+    source.status = Some(json!({"operation_id":Uuid::new_v4(),"origin_attempt":1}));
+    source.version = db.epoch(1003)?.version;
+    db.save(&mut source, "source")?;
+    let mut peers = [live(1001), live(1002)];
+    let b = peers[1].owner.as_mut().unwrap();
+    b.unit = "second.scope".into();
+    b.cgroup = "/second.scope".into();
+    b.pid += 1;
+    b.iid = "c".repeat(32);
+    let open = |e: &mut Epoch| -> Result<()> {
+        e.version = db.epoch(e.epoch)?.version;
+        db.save(e, "peer")?;
+        c.execute(
+            "INSERT INTO effects VALUES(?,?,1,1,'warmup','{}',NULL)",
+            params![e.operation.unwrap().to_string(), e.epoch],
+        )?;
+        Ok(())
+    };
+    let check = |peers: &[Epoch]| isolated(c, &source, peers);
+    assert!(!check(&[])?);
+    open(&mut peers[0])?;
+    assert!(check(&peers[..1])?);
+    assert!(!check(&peers)?);
+    open(&mut peers[1])?;
+    assert!(!check(&peers[..1])?);
+    assert!(check(&peers)?);
+    for key in ["pending_status_1001", "pending_status_1002"] {
+        put(c, key, &json!(["retry"]))?;
+        assert!(check(&peers)?);
+    }
+    for key in [
+        "orphan_status:1001",
+        "orphan_status:1002",
+        "orphan_status:1003",
+        "pending_status_1000",
+        "pending_status_1003",
+        "pending_status_1004",
+    ] {
+        put(c, key, &"unsettled")?;
+        assert!(!check(&peers)?);
+        put(c, key, &Value::Null)?;
+    }
+    assert!(check(&peers)?);
+    for field in ["status", "operation", "owner"] {
+        c.execute(
+            "UPDATE epochs SET data=json_set(data,?1,1) WHERE epoch=1004",
+            [format!("$.{field}")],
+        )?;
+        assert!(!check(&peers)?);
+        c.execute(
+            "UPDATE epochs SET data=json_set(data,?1,NULL) WHERE epoch=1004",
+            [format!("$.{field}")],
+        )?;
+    }
+    for change in [
+        (|e: &mut Epoch| e.operation = None) as fn(&mut Epoch),
+        |e| e.owner = None,
+        |e| e.owner.as_mut().unwrap().pid = 123,
+        |e| e.owner.as_mut().unwrap().iid = "b".repeat(32),
+        |e| e.owner.as_mut().unwrap().unit = "guardian.service".into(),
+        |e| e.owner.as_mut().unwrap().cgroup = "test".into(),
+    ] {
+        let mut bad = peers.clone();
+        change(&mut bad[1]);
+        assert!(!check(&bad)?);
+    }
+    let mut alias = peers.clone();
+    alias[1].artifacts[1] = peers[0].artifacts[2];
+    assert!(!check(&alias)?);
+    let mut swapped = peers.clone();
+    swapped[0].operation = peers[1].operation;
+    swapped[1].operation = peers[0].operation;
+    assert!(!check(&swapped)?);
+    assert!(check(&peers)?);
+    c.execute("UPDATE effects SET result='{}' WHERE epoch=1002", [])?;
+    assert!(!check(&peers)?);
+    assert!(!check(&peers[..1])?);
+    peers[1].operation = None;
+    peers[1].owner = None;
+    db.save(&mut peers[1], "retired")?;
+    assert!(!check(&peers[..1])?);
+    put(c, "pending_status_1002", &Value::Null)?;
+    assert!(check(&peers[..1])?);
+    assert_eq!(db.epoch(1003)?.status, source.status);
     Ok(())
 }
