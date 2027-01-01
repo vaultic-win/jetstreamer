@@ -389,37 +389,20 @@ fn main() {
         println!("cargo:rustc-cfg=rooted_proof");
     }
     println!("cargo:rustc-check-cfg=cfg(rooted_successor)");
-    println!("cargo:rustc-check-cfg=cfg(rooted_e1003)");
-    println!("cargo:rerun-if-env-changed=JETSTREAMER_ROOTED_E1003");
-    if let Some(mode) = env::var_os("JETSTREAMER_ROOTED_E1003") {
-        assert_eq!(mode, "1", "unexpected E1003 compatibility build mode");
-        assert!(env::var_os("JETSTREAMER_ROOTED_PROOF").is_some());
-        assert!(
-            env::var_os("JETSTREAMER_ROOTED_E1001").is_none()
-                && env::var_os("JETSTREAMER_ROOTED_E1002").is_none(),
-            "select only one historical producer"
-        );
-        println!("cargo:rustc-cfg=rooted_e1003");
-        println!("cargo:rustc-cfg=rooted_successor");
+    let mut successor = None;
+    for epoch in [1001, 1002, 1003, 1004] {
+        let key = format!("JETSTREAMER_ROOTED_E{epoch}");
+        println!("cargo:rustc-check-cfg=cfg(rooted_e{epoch})");
+        println!("cargo:rerun-if-env-changed={key}");
+        if let Some(mode) = env::var_os(key) {
+            assert_eq!(mode, "1", "unexpected E{epoch} compatibility build mode");
+            assert!(successor.is_none(), "select only one historical producer");
+            successor = Some(epoch);
+        }
     }
-    println!("cargo:rustc-check-cfg=cfg(rooted_e1002)");
-    println!("cargo:rerun-if-env-changed=JETSTREAMER_ROOTED_E1002");
-    if let Some(mode) = env::var_os("JETSTREAMER_ROOTED_E1002") {
-        assert_eq!(mode, "1", "unexpected E1002 compatibility build mode");
+    if let Some(epoch) = successor {
         assert!(env::var_os("JETSTREAMER_ROOTED_PROOF").is_some());
-        assert!(
-            env::var_os("JETSTREAMER_ROOTED_E1001").is_none(),
-            "select only one historical producer"
-        );
-        println!("cargo:rustc-cfg=rooted_e1002");
-        println!("cargo:rustc-cfg=rooted_successor");
-    }
-    println!("cargo:rustc-check-cfg=cfg(rooted_e1001)");
-    println!("cargo:rerun-if-env-changed=JETSTREAMER_ROOTED_E1001");
-    if let Some(mode) = env::var_os("JETSTREAMER_ROOTED_E1001") {
-        assert_eq!(mode, "1", "unexpected E1001 compatibility build mode");
-        assert!(env::var_os("JETSTREAMER_ROOTED_PROOF").is_some());
-        println!("cargo:rustc-cfg=rooted_e1001");
+        println!("cargo:rustc-cfg=rooted_e{epoch}");
         println!("cargo:rustc-cfg=rooted_successor");
     }
     println!("cargo:rerun-if-env-changed=RUSTC");

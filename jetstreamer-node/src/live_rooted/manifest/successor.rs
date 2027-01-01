@@ -28,7 +28,15 @@ pub(super) const ACCOUNTS_HASH: &str = "N63s7D2MsJPEc3s8uPwDGBLEjRBZ1yor9yZs3jDh
 #[cfg(rooted_e1003)]
 pub(super) const ARCHIVE_BYTES: u64 = 108_284_812_129;
 
-#[cfg(any(rooted_e1002, rooted_e1003))]
+// The E1003 terminal archive is acquired at GCS generation 1784581536008652.
+#[cfg(rooted_e1004)]
+pub(crate) const BOOTSTRAP: u64 = 433_688_166;
+#[cfg(rooted_e1004)]
+pub(super) const ACCOUNTS_HASH: &str = "2YatncGhiVfcAAVCit2z1svuVNwtMg3Uidv2Ghs3bxsS";
+#[cfg(rooted_e1004)]
+pub(super) const ARCHIVE_BYTES: u64 = 107_786_131_830;
+
+#[cfg(any(rooted_e1002, rooted_e1003, rooted_e1004))]
 const EXTEND: Pubkey = Pubkey::from_str_const("YbbRLkvenrocjGPGyoQE4wjnvYzTgfsk38NFmcYK7a5");
 
 const EPOCH: u64 = super::JOB_EPOCH;
@@ -59,14 +67,18 @@ fn loader_matches(bank: &Bank) -> bool {
         && !flags.enable_extend_program_checked
 }
 
-#[cfg(rooted_e1003)]
+#[cfg(any(rooted_e1003, rooted_e1004))]
 mod commission {
     use super::*;
 
-    const _: () = assert!(FIRST == 433_296_000);
+    pub(super) const BPS_SINCE: u64 = 433_296_000;
+    #[cfg(rooted_e1003)]
+    const _: () = assert!(FIRST == BPS_SINCE);
+    #[cfg(rooted_e1004)]
+    const _: () = assert!(BPS_SINCE < BOOTSTRAP && FIRST == 433_728_000 && END == 434_160_000);
     pub(super) const BPS: Pubkey =
         Pubkey::from_str_const("Eg7tXEwMZzS98xaZ1YHUbdRHsaYZiCsSaR6sKgxreoaj");
-    pub(super) const PRIOR: [(Pubkey, u64); 3] = [
+    pub(super) const PRIOR: &[(Pubkey, u64)] = &[
         (EXTEND, 432_864_000),
         (
             Pubkey::from_str_const("76dHtohc2s5dR3ahJyBxs7eJJVipFkaPdih9CLgTTb4B"),
@@ -75,6 +87,33 @@ mod commission {
         (
             Pubkey::from_str_const("Gx4XFcrVMt4HUvPzTpTSVkdDVgcDSjKhDN1RqRS6KDuZ"),
             409_968_000,
+        ),
+        // E1004 also checks the stored accounts behind each earlier
+        // sBPF, Vote and Proof runtime flag at restore and the crossing.
+        #[cfg(rooted_e1004)]
+        (
+            Pubkey::from_str_const("5cC3foj77CWun58pC51ebHFUWavHWKarWyR5UUik7dnC"),
+            428_976_000,
+        ),
+        #[cfg(rooted_e1004)]
+        (
+            Pubkey::from_str_const("6sPDzwyARRExKH52LECxcGoqziH8G7SZofwuxi8Ja331"),
+            422_928_004,
+        ),
+        #[cfg(rooted_e1004)]
+        (
+            Pubkey::from_str_const("AnAP9zPV4KL7czAPQbFhpDKV2tx7g4UGNbK9wvXwjaRo"),
+            431_568_000,
+        ),
+        #[cfg(rooted_e1004)]
+        (
+            Pubkey::from_str_const("zkdoVwnSFnSLtGJG7irJPEYUpmb4i7sGMGcnN6T9rnC"),
+            347_760_000,
+        ),
+        #[cfg(rooted_e1004)]
+        (
+            Pubkey::from_str_const("zkexuyPRdyTVbZqEAREueqL2xvvoBhRgth9xGSc1tMN"),
+            424_224_000,
         ),
     ];
     // These are Agave 4.1 placeholder IDs. The E1003 overlay implements
@@ -88,7 +127,7 @@ mod commission {
     pub(super) fn matches(bank: &Bank) -> bool {
         let set = &bank.feature_set;
         let flags = set.runtime_features();
-        let active = bank.slot() >= FIRST;
+        let active = bank.slot() >= BPS_SINCE;
         PRIOR
             .iter()
             .all(|(id, slot)| set.activated_slot(id) == Some(*slot))
@@ -96,7 +135,7 @@ mod commission {
             && !flags.enable_extend_program_checked
             && flags.delay_commission_updates
             && flags.vote_state_v4
-            && set.activated_slot(&BPS) == active.then_some(FIRST)
+            && set.activated_slot(&BPS) == active.then_some(BPS_SINCE)
             && set.inactive().contains(&BPS) != active
             && flags.commission_rate_in_basis_points == active
             && EXCLUDED.iter().all(|id| !set.is_active(id))
@@ -111,9 +150,10 @@ mod commission {
                 bank.get_account(id)
                     .is_none_or(|a| a.owner() != &FEATURE_PROGRAM)
             })
-            && (bank.slot() < FIRST || activation_stored(bank, &BPS, FIRST))
+            && (bank.slot() < BPS_SINCE || activation_stored(bank, &BPS, BPS_SINCE))
     }
 
+    #[cfg(rooted_e1003)]
     pub(super) fn pending(bank: &Bank) -> bool {
         bank.compute_pending_activation_slot(&BPS) == Some(FIRST)
             && bank.get_account(&BPS).is_some_and(|a| {
@@ -147,12 +187,17 @@ fn check_activations(bank: &Bank) -> Result<(), String> {
             bank.slot()
         ));
     }
-    #[cfg(rooted_e1003)]
+    #[cfg(any(rooted_e1003, rooted_e1004))]
     if !commission::matches(bank) || !commission::accounts_match(bank) {
         return Err(format!(
-            "unexpected E1003 feature state at slot {}",
+            "unexpected E{EPOCH} feature state at slot {}",
             bank.slot()
         ));
+    }
+    // No registered feature activates between this archive and E1004's end.
+    #[cfg(rooted_e1004)]
+    if set.active().values().any(|slot| *slot > BOOTSTRAP) {
+        return Err(format!("unexpected feature activation after {BOOTSTRAP}"));
     }
     Ok(())
 }
@@ -185,7 +230,7 @@ fn valid_bank(bank: &Bank) -> bool {
     if !loader_matches(bank) {
         return false;
     }
-    #[cfg(rooted_e1003)]
+    #[cfg(any(rooted_e1003, rooted_e1004))]
     if !commission::matches(bank) {
         return false;
     }
@@ -208,6 +253,18 @@ pub(crate) fn historical_parent(parent: &Bank, slot: u64) -> bool {
     {
         return false;
     }
+    #[cfg(rooted_e1004)]
+    if slot == FIRST
+        && (!parent.is_frozen()
+            || check_activations(parent).is_err()
+            || parent
+                .feature_set
+                .inactive()
+                .iter()
+                .any(|id| parent.compute_pending_activation_slot(id).is_some()))
+    {
+        return false;
+    }
     valid_step(parent.slot(), slot) && valid_bank(parent)
 }
 
@@ -222,8 +279,8 @@ mod tests {
     use super::*;
     use crate::live_rooted::manifest::historical_invocation;
     use solana_account::WritableAccount;
-    use solana_runtime::genesis_utils::create_genesis_config_with_leader;
-    use std::sync::Arc;
+    use solana_runtime::{bank_forks::BankForks, genesis_utils::create_genesis_config_with_leader};
+    use std::sync::{Arc, RwLock};
 
     #[test]
     #[cfg(rooted_e1001)]
@@ -247,6 +304,16 @@ mod tests {
         check_singleton();
     }
 
+    #[test]
+    #[cfg(rooted_e1004)]
+    fn only_the_e1004_singleton_uses_the_successor_profile() {
+        assert_eq!(
+            (BOOTSTRAP, FIRST - 1, FIRST, END),
+            (433_688_166, 433_727_999, 433_728_000, 434_160_000)
+        );
+        check_singleton();
+    }
+
     fn check_singleton() {
         #[cfg(rooted_e1001)]
         let (epoch, archive, bytes) = (
@@ -265,6 +332,12 @@ mod tests {
             1003,
             "snapshot-433284232-N63s7D2MsJPEc3s8uPwDGBLEjRBZ1yor9yZs3jDhBYb.tar.zst",
             108_284_812_129_u64,
+        );
+        #[cfg(rooted_e1004)]
+        let (epoch, archive, bytes) = (
+            1004,
+            "snapshot-433688166-2YatncGhiVfcAAVCit2z1svuVNwtMg3Uidv2Ghs3bxsS.tar.zst",
+            107_786_131_830_u64,
         );
         assert_eq!(EPOCH, epoch);
         assert_eq!(
@@ -288,11 +361,12 @@ mod tests {
         ]
         .map(String::from);
         assert!(historical_invocation(&job));
+        for other in 1000..=1005 {
+            let mut changed = job.clone();
+            changed[0] = other.to_string();
+            assert_eq!(historical_invocation(&changed), other == EPOCH);
+        }
         for (index, value) in [
-            (0, "1000"),
-            (0, if EPOCH == 1001 { "1002" } else { "1001" }),
-            (0, if EPOCH == 1003 { "1002" } else { "1003" }),
-            (0, "1004"),
             (0, "1001-1001"),
             (1, "--live-rooted"),
             (2, "--no-verify"),
@@ -359,14 +433,13 @@ mod tests {
         assert_eq!(error, "unexpected SIMD-0406 parent at slot 1");
         #[cfg(rooted_e1002)]
         assert_eq!(error, "unexpected SIMD-0406/0431 parent at slot 1");
-        #[cfg(rooted_e1003)]
+        #[cfg(any(rooted_e1003, rooted_e1004))]
         assert_eq!(error, "unexpected SIMD-0406/0431/0291 parent at slot 1");
         assert_eq!(replay.failure.error_message(), Some(error));
         assert!(replay.failure.shutdown_requested());
     }
 
-    #[test]
-    fn check_the_stored_feature_and_bank_view_at_both_edges() {
+    fn synthetic_snapshot() -> (Pubkey, Bank, Arc<RwLock<BankForks>>) {
         let leader = Pubkey::new_unique();
         let mut config =
             create_genesis_config_with_leader(1_000_000_000_000_000, &leader, 42_000_000_000)
@@ -385,13 +458,13 @@ mod tests {
         {
             config.accounts.remove(&commission::BPS);
         }
-        #[cfg(any(rooted_e1002, rooted_e1003))]
+        #[cfg(any(rooted_e1002, rooted_e1003, rooted_e1004))]
         {
             config.accounts.remove(&Pubkey::from_str_const(
                 "2oMRZEDWT2tqtYMofhmmfQ8SsjqUFzT6sYXppQDavxwz",
             ));
         }
-        let (genesis, _forks) = Bank::new_with_bank_forks_for_tests(&config);
+        let (genesis, forks) = Bank::new_with_bank_forks_for_tests(&config);
         // Build the prior epoch's stake map before the bootstrap epoch.
         let prior = Arc::new(Bank::new_from_parent(genesis, &leader, FIRST - SLOTS - 1));
         let mut snapshot = Bank::new_from_parent(prior, &leader, BOOTSTRAP);
@@ -411,25 +484,118 @@ mod tests {
             features.activate(&id.parse().unwrap(), slot);
         }
         features.activate(&LIMIT, ACTIVATED);
-        #[cfg(rooted_e1003)]
+        #[cfg(any(rooted_e1003, rooted_e1004))]
         features.activate(&EXTEND, 432_864_000);
+        #[cfg(rooted_e1004)]
+        features.activate(&commission::BPS, 433_296_000);
         assert!(check_restored_bank(&snapshot).is_err());
         let mut account = snapshot.get_account(&LIMIT).unwrap();
         account.data_as_mut_slice()[1..].copy_from_slice(&ACTIVATED.to_le_bytes());
         snapshot.store_account(&LIMIT, &account);
-        #[cfg(rooted_e1003)]
+        #[cfg(any(rooted_e1003, rooted_e1004))]
         {
-            for (id, slot) in commission::PRIOR {
+            for &(id, slot) in commission::PRIOR {
                 assert!(check_restored_bank(&snapshot).is_err());
                 let mut prior = snapshot.get_account(&id).unwrap();
                 prior.data_as_mut_slice()[1..].copy_from_slice(&slot.to_le_bytes());
                 snapshot.store_account(&id, &prior);
             }
+        }
+        #[cfg(rooted_e1003)]
+        {
             snapshot.activate_feature(&commission::BPS);
             assert!(check_restored_bank(&snapshot).is_err());
             snapshot.deactivate_feature(&commission::BPS);
         }
+        #[cfg(rooted_e1004)]
+        {
+            // No activation or request at this crossing. The archived
+            // commission account must already contain the E1003 slot.
+            assert!(check_restored_bank(&snapshot).is_err());
+            let mut bps = snapshot.get_account(&commission::BPS).unwrap();
+            bps.data_as_mut_slice()[1..].copy_from_slice(&433_296_000_u64.to_le_bytes());
+            snapshot.store_account(&commission::BPS, &bps);
+        }
         check_restored_bank(&snapshot).unwrap();
+        (leader, snapshot, forks)
+    }
+
+    #[cfg(rooted_e1004)]
+    fn check_e1004_history(bank: &mut Bank, accepts: impl Fn(&Bank) -> bool) {
+        use commission::{BPS, BPS_SINCE, PRIOR};
+        assert_eq!(PRIOR.len(), 8);
+        for (id, slot) in PRIOR
+            .iter()
+            .copied()
+            .chain([(LIMIT, ACTIVATED), (BPS, BPS_SINCE)])
+        {
+            assert!(activation_stored(bank, &id, slot));
+            let good = bank.get_account(&id).unwrap();
+            for kind in [
+                "pending",
+                "wrong slot",
+                "truncated",
+                "trailing",
+                "owner",
+                "executable",
+                "empty",
+            ] {
+                let mut bad = good.clone();
+                match kind {
+                    "pending" => bad.data_as_mut_slice().fill(0),
+                    "wrong slot" => bad.data_as_mut_slice()[1] ^= 1,
+                    "truncated" => bad.set_data_from_slice(&good.data()[..8]),
+                    "trailing" => bad.set_data_from_slice(&[good.data(), &[0]].concat()),
+                    "owner" => bad.set_owner(Pubkey::new_unique()),
+                    "executable" => bad.set_executable(true),
+                    "empty" => bad.set_lamports(0),
+                    _ => unreachable!(),
+                }
+                bank.store_account(&id, &bad);
+                assert!(!accepts(bank), "{id} {kind}");
+            }
+            bank.store_account(&id, &good);
+            assert!(accepts(bank));
+            bank.deactivate_feature(&id);
+            assert!(!accepts(bank));
+            let features = Arc::make_mut(&mut bank.feature_set);
+            features.activate(&id, slot + 1);
+            assert!(!accepts(bank));
+            Arc::make_mut(&mut bank.feature_set).activate(&id, slot);
+            assert!(accepts(bank));
+        }
+        // An unrelated feature activated at the crossing must also refuse.
+        let original = bank.feature_set.clone();
+        Arc::make_mut(&mut bank.feature_set).activate(&Pubkey::new_unique(), FIRST);
+        assert!(!accepts(bank));
+        bank.feature_set = original;
+    }
+
+    #[cfg(rooted_e1004)]
+    #[test]
+    fn e1004_refuses_pending_commission_or_new_features_on_the_frozen_parent() {
+        let checked_extend = Pubkey::from_str_const("2oMRZEDWT2tqtYMofhmmfQ8SsjqUFzT6sYXppQDavxwz");
+        for id in [commission::BPS, checked_extend] {
+            let (leader, snapshot, _forks) = synthetic_snapshot();
+            let parent = Bank::new_from_parent(Arc::new(snapshot), &leader, FIRST - 1);
+            let mut pending = parent.get_account(&commission::BPS).unwrap();
+            pending.data_as_mut_slice().fill(0);
+            parent.store_account(&id, &pending);
+            parent.freeze();
+            assert_eq!(parent.compute_pending_activation_slot(&id), Some(FIRST));
+            assert!(commission::matches(&parent));
+            assert!(!historical_parent(&parent, FIRST));
+        }
+    }
+
+    #[test]
+    fn check_the_stored_feature_and_bank_view_at_both_edges() {
+        let (leader, snapshot, _forks) = synthetic_snapshot();
+        #[cfg(any(rooted_e1002, rooted_e1004))]
+        let mut snapshot = snapshot;
+        #[cfg(rooted_e1004)]
+        check_e1004_history(&mut snapshot, |bank| check_restored_bank(bank).is_ok());
+        let account = snapshot.get_account(&LIMIT).unwrap();
         assert!(!historical_parent(&snapshot, FIRST));
         #[cfg(rooted_e1002)]
         {
@@ -470,6 +636,15 @@ mod tests {
             assert!(!historical_parent(&parent, FIRST));
             parent.freeze();
         }
+        #[cfg(rooted_e1004)]
+        {
+            assert!(!historical_parent(&parent, FIRST));
+            assert_eq!(
+                parent.compute_pending_activation_slot(&commission::BPS),
+                None
+            );
+            parent.freeze();
+        }
         assert!(historical_parent(&parent, FIRST));
         assert!(!historical_parent(&parent, FIRST + 1));
         let mut first = Bank::new_from_parent(parent, &leader, FIRST);
@@ -507,11 +682,14 @@ mod tests {
             Arc::make_mut(&mut first.feature_set).activate(&EXTEND, FIRST);
             assert!(historical_child(&first));
         }
+        #[cfg(rooted_e1004)]
+        check_e1004_history(&mut first, historical_child);
         #[cfg(rooted_e1003)]
         {
             assert!(activation_stored(&first, &commission::BPS, FIRST));
             for (id, slot) in commission::PRIOR
-                .into_iter()
+                .iter()
+                .copied()
                 .chain([(commission::BPS, FIRST)])
             {
                 let good = first.get_account(&id).unwrap();
@@ -526,6 +704,9 @@ mod tests {
                 Arc::make_mut(&mut first.feature_set).activate(&id, slot);
                 assert!(historical_child(&first));
             }
+        }
+        #[cfg(any(rooted_e1003, rooted_e1004))]
+        {
             for id in commission::EXCLUDED {
                 first.activate_feature(&id);
                 assert!(!historical_child(&first));
@@ -540,11 +721,23 @@ mod tests {
             first.deactivate_feature(&commission::BPS);
             assert!(!historical_child(&first));
             assert!(!historical_parent(&first, FIRST + 1));
-            Arc::make_mut(&mut first.feature_set).activate(&commission::BPS, FIRST);
+            Arc::make_mut(&mut first.feature_set).activate(&commission::BPS, commission::BPS_SINCE);
             assert!(historical_parent(&first, FIRST + 1));
         }
         first.deactivate_feature(&LIMIT);
         assert!(!historical_child(&first));
         assert!(!historical_parent(&first, FIRST + 1));
+        #[cfg(rooted_e1004)]
+        {
+            Arc::make_mut(&mut first.feature_set).activate(&LIMIT, ACTIVATED);
+            let mut last = Bank::new_from_parent(Arc::new(first), &leader, END - 1);
+            assert!(historical_child(&last));
+            assert!(!historical_parent(&last, END));
+            assert!(activation_stored(&last, &commission::BPS, 433_296_000));
+            Arc::make_mut(&mut last.feature_set).activate(&commission::BPS, FIRST);
+            assert!(!historical_child(&last));
+            last.deactivate_feature(&commission::BPS);
+            assert!(!historical_child(&last));
+        }
     }
 }

@@ -1163,7 +1163,7 @@ impl BankReplay {
                 .unwrap_or_else(|| *parent.collector_id());
             self.cursor.update_inflight_stage("new_from_parent");
             #[cfg(rooted_vote)]
-            let gates = if cfg!(rooted_e1003) {
+            let gates = if cfg!(any(rooted_e1003, rooted_e1004)) {
                 "0406/0431/0291"
             } else if cfg!(rooted_e1002) {
                 "0406/0431"

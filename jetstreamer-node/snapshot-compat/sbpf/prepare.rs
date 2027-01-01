@@ -201,13 +201,17 @@ fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let [out, cache, vm, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003]]]".into(),
+            "usage: prepare NEW_ABSOLUTE_DIRECTORY REGISTRY_CACHE SOLANA_SBPF_0_14_4_CRATE [--vote SOLANA_BLS_SIGNATURES_3_3_0_CRATE [--proof SDK_DIRECTORY [--e1002|--e1003|--e1004]]]".into(),
         );
     };
-    // Both successors require the E1002 loader on the pinned proof overlay.
-    let e1002 = rest.last().is_some_and(|flag| flag == "--e1002");
-    let e1003 = rest.last().is_some_and(|flag| flag == "--e1003");
-    let rest = if e1002 || e1003 {
+    // All three successors require the E1002 loader on the pinned proof overlay.
+    let successor = match rest.last().map(String::as_str) {
+        Some("--e1002") => Some(1002),
+        Some("--e1003") => Some(1003),
+        Some("--e1004") => Some(1004),
+        _ => None,
+    };
+    let rest = if successor.is_some() {
         if rest.len() != 5 {
             return Err("select one successor after both --vote and --proof".into());
         }
@@ -292,7 +296,7 @@ fn main() -> Result<()> {
     if let Some(sdk) = proof {
         proof::extend(dir, Path::new(cache), sdk, &mut config)?;
     }
-    if e1002 || e1003 {
+    if let Some(epoch) = successor {
         run(
             Command::new("/usr/bin/git").current_dir(dir).args([
                 "apply",
@@ -301,7 +305,7 @@ fn main() -> Result<()> {
             ]),
             include_bytes!("../extend/loader.patch"),
         )?;
-        let selector = if e1003 {
+        if matches!(epoch, 1003 | 1004) {
             run(
                 Command::new("/usr/bin/git").current_dir(dir).args([
                     "apply",
@@ -310,14 +314,12 @@ fn main() -> Result<()> {
                 ]),
                 include_bytes!("../commission/commission.patch"),
             )?;
-            "JETSTREAMER_ROOTED_E1003 = \"1\"\n"
-        } else {
-            "JETSTREAMER_ROOTED_E1002 = \"1\"\n"
-        };
+        }
+        let selector = format!("JETSTREAMER_ROOTED_E{epoch} = \"1\"\n");
         let env = config
             .find("[env]\n")
             .ok_or("missing overlay environment")?;
-        config.insert_str(env + "[env]\n".len(), selector);
+        config.insert_str(env + "[env]\n".len(), &selector);
     }
     // Publish the configuration last. Never reuse an incomplete build directory.
     fs::write(dir.join("overlay.toml"), config)?;
