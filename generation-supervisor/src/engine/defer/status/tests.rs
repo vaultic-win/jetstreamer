@@ -393,3 +393,90 @@ fn v5_checks_the_entire_set_of_live_peers_even_when_the_source_is_idle() -> Resu
     assert!(check(&peers)?);
     Ok(())
 }
+
+#[test]
+fn v5_delivery_and_three_replays_can_report_during_input_cleanup() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let cfg = Campaign::new("test".into(), 1000, 1005, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let c = &db.conn;
+    let group = Cohort::V5 {
+        last: 1005,
+        lanes: 4,
+    };
+    let mut peers = Vec::new();
+    for n in 1001..=1004 {
+        let mut e = live(n);
+        e.version = db.epoch(n)?.version;
+        let o = e.owner.as_mut().unwrap();
+        o.pid = n as u32;
+        o.iid = format!("{n:032x}");
+        o.unit = format!("guardian-{n}.scope");
+        o.cgroup = format!("/system.slice/{}", o.unit);
+        if n == 1001 {
+            e.phase = Phase::Upload;
+            o.phase = Phase::LocalChecks.name().into();
+            e.archive_bytes = 123;
+        }
+        db.save(&mut e, "peer")?;
+        c.execute(
+            "INSERT INTO effects VALUES(?,?,1,1,?,'{}',NULL)",
+            params![
+                e.operation.unwrap().to_string(),
+                n,
+                if n == 1001 { "local_checks" } else { "warmup" }
+            ],
+        )?;
+        peers.push(e);
+    }
+    let source = &peers[0];
+    let check = |p: &[Epoch]| isolated(c, group, source, p);
+    assert!(check(&peers)?);
+    assert!(!check(&peers[1..])?);
+    assert!(!check(&peers[..3])?);
+    for (slot, kind) in [(0, Kind::Snapshot), (1, Kind::Cache)] {
+        let id = source.artifacts[slot];
+        assert!(peers.iter().all(|e| pair(group, source, e, id, kind, 120)));
+        assert!(!pair(group, source, source, id, kind, 121));
+        assert!(!pair(group, source, source, source.artifacts[2], kind, 120));
+        for earlier in [Cohort::V3, Cohort::V4] {
+            assert!(!pair(earlier, source, source, id, kind, 120));
+            assert!(!pair(earlier, source, &peers[1], id, kind, 120));
+        }
+    }
+    assert!(!pair(
+        group,
+        source,
+        source,
+        source.artifacts[2],
+        Kind::Archive,
+        120
+    ));
+    for phase in [Phase::Warmup, Phase::Generate, Phase::Repair, Phase::Landed] {
+        let mut bad = source.clone();
+        bad.phase = phase;
+        assert!(!pair(group, &bad, &bad, bad.artifacts[1], Kind::Cache, 100));
+    }
+    let mut duplicate = peers.clone();
+    duplicate[3].owner.as_mut().unwrap().iid = source.owner.as_ref().unwrap().iid.clone();
+    assert!(!check(&duplicate)?);
+    let mut shared = peers.clone();
+    shared[1].artifacts[2] = source.artifacts[2];
+    assert!(!check(&shared)?);
+    // A live source may reconcile its own pending delivery. The reporter
+    // checks that request against the sealed output before using it.
+    put(c, "pending_status_1001", &json!(["retry"]))?;
+    assert!(check(&peers)?);
+    put(c, "pending_status_1001", &Value::Null)?;
+    for key in [
+        "pending_status_1005",
+        "orphan_status:1001",
+        "orphan_status:1003",
+    ] {
+        put(c, key, &"pending")?;
+        assert!(!check(&peers)?);
+        put(c, key, &Value::Null)?;
+    }
+    assert!(check(&peers)?);
+    Ok(())
+}

@@ -7,6 +7,8 @@ use crate::{
 };
 use std::{fs, os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
 
+mod sibling;
+
 const WAIT: Duration = Duration::from_secs(5);
 
 struct Fixture {

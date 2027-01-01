@@ -4,6 +4,20 @@ use super::*;
 use parallel::Cohort;
 use storage::scans::peer::Peer;
 
+// A V5 prefix may have to close inputs during delivery, even when no
+// additional lane fits. Its sole live operation reads only the archive.
+fn delivering(group: Cohort, e: &Epoch, kind: Kind) -> bool {
+    matches!(group, Cohort::V5 { .. })
+        && matches!(kind, Kind::Cache | Kind::Snapshot)
+        && e.operation.is_some()
+        && e.archive_bytes > 0
+        && e.landed.is_none()
+        && matches!(
+            e.phase,
+            Phase::LocalChecks | Phase::Upload | Phase::Readback | Phase::Playback | Phase::Commit
+        )
+}
+
 fn pair(group: Cohort, source: &Epoch, active: &Epoch, id: Uuid, kind: Kind, at: i64) -> bool {
     let slot = match kind {
         Kind::Snapshot => 0,
@@ -23,22 +37,16 @@ fn pair(group: Cohort, source: &Epoch, active: &Epoch, id: Uuid, kind: Kind, at:
             && e.artifacts.len() == 3
             && e.artifacts.iter().all(|id| !id.is_nil())
             && e.artifacts.iter().collect::<BTreeSet<_>>().len() == 3
-    }) && source.epoch != active.epoch
-        && source.artifacts[slot] == id
-        && source
-            .artifacts
-            .iter()
-            .all(|i| !active.artifacts.contains(i))
-        && source.owner.is_none()
-        && source.operation.is_none()
-        && ((source.phase == Phase::Warmup && kind == Kind::Snapshot && source.landed.is_none())
-            || (source.phase == Phase::LocalChecks
-                && matches!(kind, Kind::Cache | Kind::Snapshot)
-                && source.archive_bytes > 0
-                && source.landed.is_none())
-            || (source.phase == Phase::Landed
-                && source.landed.is_some()
-                && source.status.is_none()))
+    }) && source.artifacts[slot] == id
+        && (if source.epoch == active.epoch {
+            delivering(group, source, kind) && source == active
+        } else {
+            source
+                .artifacts
+                .iter()
+                .all(|i| !active.artifacts.contains(i))
+                && (delivering(group, source, kind) || idle_source(source, kind))
+        })
         && active.operation.is_some()
         && active.landed.is_none()
         && active.sample.fresh_through(at).is_some()
@@ -58,7 +66,24 @@ fn pair(group: Cohort, source: &Epoch, active: &Epoch, id: Uuid, kind: Kind, at:
         )
 }
 
-pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_>) -> Result<bool> {
+fn idle_source(source: &Epoch, kind: Kind) -> bool {
+    source.owner.is_none()
+        && source.operation.is_none()
+        && ((source.phase == Phase::Warmup && kind == Kind::Snapshot && source.landed.is_none())
+            || (source.phase == Phase::LocalChecks
+                && matches!(kind, Kind::Cache | Kind::Snapshot)
+                && source.archive_bytes > 0
+                && source.landed.is_none())
+            || (source.phase == Phase::Landed
+                && source.landed.is_some()
+                && source.status.is_none()))
+}
+
+pub(in crate::engine) fn ready(
+    db: &State,
+    r: &routes::Runtime,
+    window: &mut Peer<'_>,
+) -> Result<bool> {
     let cfg = &r.cfg;
     let c = &db.conn;
     let (n, id, kind) = window.source();
@@ -78,6 +103,12 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
     }
     let source = db.epoch(n)?;
     let mut peers = Vec::new();
+    if source.operation.is_some() {
+        if !delivering(group, &source, kind) {
+            return Ok(false);
+        }
+        peers.push(source.clone());
+    }
     for &m in &cfg.assigned {
         if m != n && group.contains(m) {
             let e = db.epoch(m)?;
@@ -97,6 +128,7 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
     let release = r.fence().release(db)?;
     if release.exclusive != cfg.assigned
         || release.destination != cfg.destination
+        || (source.operation.is_some() && release.offload.is_some())
         || !release.conditional_writes_verified
         || !release.prior_writer_drained
     {
@@ -113,7 +145,14 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
         {
             return Ok(false);
         }
-        window.check(db, active, &job)?;
+        if active.epoch == n {
+            let Some(drain) = landed::delivery_drain(db, active, &job, &cfg.destination)? else {
+                return Ok(false);
+            };
+            window.allow_delivery(db, active, &job, &drain)?;
+        } else {
+            window.check(db, active, &job)?;
+        }
     }
     let at = now();
     Ok(peers.iter().all(|e| e.sample.fresh_through(at).is_some()))
@@ -123,13 +162,17 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
 // these peers may write, including retries of pending publications. Match
 // every open effect by both epoch and operation before the first write.
 fn isolated(c: &Connection, group: Cohort, source: &Epoch, peers: &[Epoch]) -> Result<bool> {
-    // The hash source is idle. A longer prefix can have every lane busy
-    // elsewhere, so count active operations separately from assigned epochs.
+    // Count the source exactly once when its own delivery is live.
     if peers.is_empty() || peers.len() > group.lanes() || !group.contains(source.epoch) {
         return Ok(false);
     }
     let mut live = BTreeMap::new();
-    let mut ids = source.artifacts.iter().copied().collect::<BTreeSet<_>>();
+    let mut ids = BTreeSet::new();
+    if source.operation.is_none() {
+        ids.extend(source.artifacts.iter().copied());
+    } else if !matches!(group, Cohort::V5 { .. }) || !peers.contains(source) {
+        return Ok(false);
+    }
     let mut pids = BTreeSet::new();
     let mut iids = BTreeSet::new();
     let mut units = BTreeSet::new();
@@ -139,7 +182,7 @@ fn isolated(c: &Connection, group: Cohort, source: &Epoch, peers: &[Epoch]) -> R
             return Ok(false);
         };
         if !group.contains(e.epoch)
-            || e.epoch == source.epoch
+            || (e.epoch == source.epoch && e != source)
             || live.insert(e.epoch, id).is_some()
             || id.is_nil()
             || !ids.insert(id)

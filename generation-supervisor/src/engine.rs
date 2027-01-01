@@ -3913,8 +3913,8 @@ fn cycle(
     let can_audit = maintenance.is_none() && fresh;
     let peer = if fresh
         && takeover_allowed
-        && let Some(window) = maintenance.and_then(storage::scans::Batch::peer)
-        && defer::status::ready(db, runtime, &window)?
+        && let Some(mut window) = maintenance.and_then(storage::scans::Batch::peer)
+        && defer::status::ready(db, runtime, &mut window)?
     {
         Some(window)
     } else {

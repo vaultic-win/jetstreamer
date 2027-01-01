@@ -36,6 +36,37 @@ struct Pending {
 }
 
 impl Pending {
+    // A transient refusal during a long input hash must not stall every
+    // other producer. Limit reconciliation here to the same delivery and
+    // its sealed file. The ordinary mutation journal still governs retries.
+    fn check_delivery(
+        &self,
+        db: &State,
+        e: &Epoch,
+        file: &Option<Value>,
+        measured: &Measurement,
+    ) -> Result<()> {
+        let status = self.sample.as_ref().context("missing delivery sample")?;
+        let owner = e.owner.as_ref().context("missing delivery owner")?;
+        ensure!(
+            self.repair.is_none()
+                && self.landing.is_none()
+                && self.attempt == e.attempt
+                && e.operation == Some(self.operation_id)
+                && self.op.owner == owner.iid
+                && self.op.epoch == e.epoch
+                && self.op.generation == status_generation(db, e.epoch)?
+                && status.epoch == e.epoch
+                && status.phase != StatusPhase::Replay
+                && status.jet_size_bytes == e.archive_bytes
+                && measured.0 == e.archive_bytes
+                && file.is_some()
+                && *file == measured.1,
+            "pending status does not match active delivery"
+        );
+        Ok(())
+    }
+
     fn check_owner(&self) -> Result<()> {
         // Retirement retains the last reporter, even if the retry committed
         // before a live uploader could replace the repair estimate.
@@ -1563,6 +1594,13 @@ fn next(
     let pending_key = format!("pending_status_{epoch}");
     let saved = state::get::<Option<(Pending, Option<Value>)>>(&db.conn, &pending_key)?.flatten();
     let (p, file) = if let Some(saved) = saved {
+        if source.peer.is_some_and(|g| g.window.source().0 == epoch) {
+            let order = assert_current(db, e, e.owner.as_ref())?.context("missing delivery")?;
+            let measured = source
+                .measure(e, &order)?
+                .context("missing sealed output")?;
+            saved.0.check_delivery(db, e, &saved.1, &measured)?;
+        }
         saved
     } else if let Some(action) = propose(source, e, plan, cycle, gate)? {
         action
@@ -3020,6 +3058,78 @@ pub(super) mod tests {
         }));
         db.save(&mut e, "fixture")?;
         Ok(e)
+    }
+
+    #[test]
+    fn during_input_hash_only_the_live_delivery_can_reconcile_its_request() -> Result<()> {
+        let root = tmp();
+        let db = controller(root.path(), "source")?;
+        let mut e = db.epoch(253)?;
+        e.attempt = 1;
+        let (_, mut owner) = closed_effect(&db, &e)?;
+        owner.phase = Phase::LocalChecks.name().into();
+        let id = Uuid::new_v4();
+        owner.iid = id.simple().to_string();
+        let now = state::now();
+        e.owner = Some(owner.clone());
+        e.operation = Some(id);
+        e.phase = Phase::Upload;
+        e.archive_bytes = 123;
+        let file = Some(json!({"artifact":Uuid::new_v4(),"dev":1,"inode":42}));
+        let sample = EpochStatus::measured(
+            e.epoch,
+            e.archive_bytes,
+            timestamp(now)?,
+            timestamp(now)?,
+            timestamp(now + 300)?,
+            StatusPhase::Upload,
+        )?;
+        let pending = Pending {
+            op: StatusOperation {
+                epoch: e.epoch,
+                owner: owner.iid.clone(),
+                origin: owner.iid,
+                generation: status_generation(&db, e.epoch)?,
+                operation_id: Uuid::new_v4().to_string(),
+                evidence_sha256: state::sha("event"),
+                model_sha256: state::sha("model"),
+                plan_sha256: state::sha("plan"),
+                handoff_sha256: None,
+            },
+            attempt: 1,
+            operation_id: id,
+            origin_started: now,
+            producer_clock: false,
+            sample: Some(sample),
+            previous: None,
+            repair: None,
+            landing: None,
+        };
+        let measured = (e.archive_bytes, file.clone());
+        pending.check_delivery(&db, &e, &file, &measured)?;
+        for mutate in [
+            (|p: &mut Pending| p.op.generation += 1) as fn(&mut Pending),
+            |p| p.op.owner = Uuid::new_v4().simple().to_string(),
+            |p| p.operation_id = Uuid::new_v4(),
+            |p| p.attempt += 1,
+            |p| p.op.epoch += 1,
+            |p| p.landing = Some("landing.json".into()),
+            |p| p.sample.as_mut().unwrap().phase = StatusPhase::Replay,
+            |p| p.sample.as_mut().unwrap().jet_size_bytes += 1,
+            |p| p.sample = None,
+        ] {
+            let mut bad: Pending = serde_json::from_value(json!(pending))?;
+            mutate(&mut bad);
+            assert!(bad.check_delivery(&db, &e, &file, &measured).is_err());
+        }
+        for changed in [
+            (124, file.clone()),
+            (123, None),
+            (123, Some(json!({"inode":43}))),
+        ] {
+            assert!(pending.check_delivery(&db, &e, &file, &changed).is_err());
+        }
+        Ok(())
     }
 
     #[test]

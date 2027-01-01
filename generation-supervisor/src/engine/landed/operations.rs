@@ -483,9 +483,83 @@ pub(in crate::engine) fn prepare_agave_cache(
     drain: &str,
     until: i64,
 ) -> Result<()> {
+    let [snapshot, cache, output]: [Uuid; 3] = e.artifacts.as_slice().try_into()?;
+    let storage = replay::StorageDirs {
+        snapshot: store.recorded_path(snapshot)?,
+        cache: store.attempt_path(cache, Kind::Cache, e)?,
+        output: store.recorded_path(output)?,
+    };
+    let (order, _, slot) = agave_producer(db, e, drain, &storage)?;
+    let snapshot_path = order.plan.snapshot_path();
+    let basename = snapshot_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("bootstrap name")?;
+    store.normalize_agave_cache(e, basename, slot, drain, until)
+}
+
+// Concurrent reports need the immutable handoff from this replay to
+// this delivery. Recovered remote archives use ordinary reporting.
+pub(in crate::engine) fn delivery_drain(
+    db: &State,
+    e: &Epoch,
+    job: &Order,
+    destination: &r2::Destination,
+) -> Result<Option<String>> {
+    let Action::Deliver {
+        plan,
+        verify: false,
+        ..
+    } = &job.action
+    else {
+        return Ok(None);
+    };
+    let n = e.epoch;
+    let Some(drain) = get::<String>(&db.conn, &format!("cleanup:{n}:1"))? else {
+        return Ok(None);
+    };
+    if e.attempt != 1
+        || job.attempt != 1
+        || e.operation != Some(job.id)
+        || plan.epoch != n
+        || plan.delivery.epoch != n
+        || plan.attempt_id != format!("{n}-1")
+        || plan.operation_id != job.id.to_string()
+        || plan.generation != u64::try_from(job.generation)?
+        || &plan.destination != destination
+        || plan.delivery.directory != job.plan.output_dir()
+        || plan.archive_length != e.archive_bytes
+        || plan.staged_etag.is_some()
+        || plan.replace_archive.is_some()
+        || get::<String>(&db.conn, &format!("diagnostic_adopted:{n}"))?.is_some()
+    {
+        return Ok(None);
+    }
+    let paths = job
+        .plan
+        .storage
+        .as_ref()
+        .context("missing delivery directories")?;
+    let (producer, archive, _) = agave_producer(db, e, &drain, paths)?;
+    Ok((producer.plan == job.plan
+        && producer.boot == job.boot
+        && (1..=job.generation).contains(&producer.generation)
+        && producer.issued <= job.issued
+        && archive.bytes == plan.archive_length
+        && archive.sha256 == plan.archive_sha256)
+        .then_some(drain))
+}
+
+// Read only the original guardian's retained evidence. An active delivery
+// can verify the same handoff while maintenance holds the storage lock.
+fn agave_producer(
+    db: &State,
+    e: &Epoch,
+    drain: &str,
+    storage: &replay::StorageDirs,
+) -> Result<(Order, replay::Archive, u64)> {
     let c = &db.conn;
     let n = e.epoch;
-    let [snapshot, cache, output]: [Uuid; 3] = e.artifacts.as_slice().try_into()?;
     ensure!(
         replay::modern_epoch(n)
             && e.profile == replay::AGAVE_V3
@@ -511,11 +585,8 @@ pub(in crate::engine) fn prepare_agave_cache(
             && order.node == db.config.node
             && order.attempt == e.attempt
             && plan.epoch == n
-            && plan.storage.is_some()
+            && plan.storage.as_ref() == Some(storage)
             && plan.private_tail.is_none()
-            && plan.snapshot_dir() == store.recorded_path(snapshot)?
-            && plan.cache_path() == store.attempt_path(cache, Kind::Cache, e)?
-            && plan.output_dir() == store.recorded_path(output)?
             && result.exit == Some(0)
             && result.safe
             && result.error.is_none()
@@ -544,12 +615,7 @@ pub(in crate::engine) fn prepare_agave_cache(
             && proof["archive"] == json!(archive.identity),
         "Agave receipt does not match replay"
     );
-    let snapshot_path = plan.snapshot_path();
-    let basename = snapshot_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .context("bootstrap name")?;
-    store.normalize_agave_cache(e, basename, slot, drain, until)
+    Ok((order, archive, slot))
 }
 
 // A reader can pin arbitrary independent evidence, even if its basename
@@ -1331,6 +1397,83 @@ mod tests {
         let a = get::<replay::Archive>(&db.conn, &format!("archive:{n}"))?.unwrap();
         o.plan.revalidate_archive(&a)?;
         assert_eq!(fs::read(&a.receipt.path)?, bytes);
+        check_delivery_handoff(&db, &e, &o, &a, &drain)?;
+        Ok(())
+    }
+
+    // Run against the same genuine producer closure while the independent
+    // storage lock is still held. Only the copied receipts are needed.
+    fn check_delivery_handoff(
+        db: &State,
+        source: &Epoch,
+        producer: &Order,
+        a: &replay::Archive,
+        drain: &str,
+    ) -> Result<()> {
+        let mut e = source.clone();
+        let n = e.epoch;
+        let id = Uuid::new_v4();
+        let dest = r2::Destination {
+            account: "1".repeat(32),
+            bucket: r2::BUCKET.into(),
+            public_origin: r2::PUBLIC_ORIGIN.into(),
+        };
+        let publisher = r2::Bound {
+            path: db.dir.join("publisher"),
+            sha256: sha("publisher"),
+        };
+        let action = Action::Deliver {
+            publisher: publisher.clone(),
+            verify: false,
+            plan: Box::new(r2::SupervisorPlan {
+                epoch: n,
+                attempt_id: format!("{n}-1"),
+                operation_id: id.to_string(),
+                generation: db.generation as u64,
+                destination: dest.clone(),
+                delivery: r2::Delivery {
+                    epoch: n,
+                    directory: producer.plan.output_dir(),
+                    receipt_directory: db.dir.join("ops").join(id.to_string()).join("receipts"),
+                    reader_plan: publisher.clone(),
+                    part_size_mib: 64,
+                    concurrency: 4,
+                },
+                archive_length: a.bytes,
+                archive_sha256: a.sha256.clone(),
+                staged_etag: None,
+                replace_archive: None,
+                uploader_sha256: publisher.sha256,
+            }),
+        };
+        let (order, _) = make_operation(db, id, producer.plan.clone(), action)?;
+        e.operation = Some(id);
+        let check = |order: &Order| delivery_drain(db, &e, order, &dest);
+        assert_eq!(check(&order)?.as_deref(), Some(drain));
+        for mutate in [
+            (|p: &mut r2::SupervisorPlan| p.archive_sha256 = sha("wrong"))
+                as fn(&mut r2::SupervisorPlan),
+            |p| p.archive_length += 1,
+            |p| p.staged_etag = Some("staged".into()),
+            |p| p.delivery.directory.push("foreign"),
+            |p| p.operation_id = Uuid::new_v4().to_string(),
+        ] {
+            let mut bad = order.clone();
+            let Action::Deliver { plan, .. } = &mut bad.action else {
+                unreachable!()
+            };
+            mutate(plan);
+            assert!(check(&bad)?.is_none());
+        }
+        let mut bad = order.clone();
+        bad.plan.storage.as_mut().unwrap().cache.push("other");
+        assert!(check(&bad).is_err());
+        let path = producer.dir.join("drain.json");
+        let raw = fs::read(&path)?;
+        fs::write(&path, b"{}")?;
+        assert!(check(&order).is_err());
+        fs::write(path, raw)?;
+        assert_eq!(check(&order)?.as_deref(), Some(drain));
         Ok(())
     }
 

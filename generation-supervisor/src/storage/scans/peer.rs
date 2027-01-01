@@ -6,9 +6,9 @@ use super::{Batch, SCAN};
 use crate::{
     executor::{Action, Order},
     state::{self, Epoch, State},
-    storage::{Artifact, Kind, Phase, Store, local},
+    storage::{Artifact, Gate, Kind, Phase, Store, local},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rusqlite::params;
 use std::{
     fs::File,
@@ -34,6 +34,60 @@ struct Hashing {
     epoch: u64,
     id: Uuid,
     kind: Kind,
+    input: Option<Input>,
+}
+
+// Capture only the input identity under the worker's flock. Fetching a
+// retained cache manifest on the controller thread can stall every poll.
+struct Input {
+    parent: local::Identity,
+    dir: local::Identity,
+    version: u64,
+    drain: Option<String>,
+}
+
+impl Input {
+    fn capture(a: &Artifact) -> Option<Self> {
+        if a.creator != format!("e{}-a1", a.epoch)
+            || a.before.is_some()
+            || a.after.is_some()
+            || a.version == 0
+        {
+            return None;
+        }
+        let drain = match (a.kind, a.phase) {
+            (Kind::Cache, Phase::Writing)
+                if a.manifest.0.is_empty()
+                    && a.proofs.is_empty()
+                    && a.consumers.len() == 1
+                    && a.consumers.contains(&a.creator)
+                    && a.released.is_empty() =>
+            {
+                None
+            }
+            (Kind::Cache | Kind::Snapshot, Phase::Retained)
+                if !a.manifest.0.is_empty() && a.blocker(false).is_none() =>
+            {
+                let drain = a.proofs.get(&Gate::Obsolete)?;
+                if a.proofs.get(&Gate::NoStagedUsers) != Some(drain)
+                    || !a.released.contains(&a.creator)
+                    || (a.kind == Kind::Cache && a.proofs.get(&Gate::Drained) != Some(drain))
+                    || (a.kind == Kind::Snapshot
+                        && !a.released.contains(&format!("replay-{}-1", a.epoch)))
+                {
+                    return None;
+                }
+                Some(drain.clone())
+            }
+            _ => return None,
+        };
+        Some(Self {
+            parent: a.epoch_dir.clone()?,
+            dir: a.dir.clone()?,
+            version: a.version,
+            drain,
+        })
+    }
 }
 
 struct End<'a>(&'a Window);
@@ -84,6 +138,7 @@ pub(in crate::storage) fn fingerprint<T>(
                 epoch: a.epoch,
                 id: a.id,
                 kind: a.kind,
+                input: Input::capture(a),
             });
         }
         let end = End(window);
@@ -98,6 +153,7 @@ pub(in crate::storage) fn fingerprint<T>(
 pub(crate) struct Peer<'a> {
     active: MutexGuard<'a, Option<Hashing>>,
     batch: &'a Batch,
+    delivery: Option<String>,
 }
 
 impl Batch {
@@ -107,6 +163,7 @@ impl Batch {
         Some(Peer {
             active,
             batch: self,
+            delivery: None,
         })
     }
 }
@@ -133,10 +190,56 @@ impl Peer<'_> {
         (h.epoch, h.id, h.kind)
     }
 
+    // The engine has verified the producer's terminal receipts. Bind the
+    // exception to this guard and its exact live delivery order only.
+    pub(crate) fn allow_delivery(
+        &mut self,
+        db: &State,
+        e: &Epoch,
+        order: &Order,
+        drain: &str,
+    ) -> Result<()> {
+        let h = self.hash();
+        let input = h.input.as_ref().context("not a replay input hash")?;
+        crate::storage::check_hash(drain)?;
+        ensure!(
+            self.delivery.is_none()
+                && h.epoch == e.epoch
+                && matches!(order.action, Action::Deliver { verify: false, .. })
+                && input.drain.as_deref().is_none_or(|d| d == drain),
+            "wrong input disposal or delivery"
+        );
+        if input.drain.is_none() {
+            ensure!(
+                db.conn.query_row::<bool, _, _>(
+                    "SELECT EXISTS(SELECT 1 FROM storage_journal WHERE id=? AND version=?
+                 AND event='Agave cache aliases checked' AND json_extract(proof,'$.drain')=?)",
+                    params![h.id.to_string(), input.version, drain],
+                    |r| r.get(0)
+                )?,
+                "missing Agave cache alias check"
+            );
+        }
+        let digest = order.digest()?;
+        self.claims(db, e, order, Some(&digest))?;
+        self.delivery = Some(digest);
+        Ok(())
+    }
+
     // A duplicate of the original directory descriptor is held by this
     // window. Never flock or unlock it here. Check both name and identity
     // against the active storage generation on every measurement.
     pub(crate) fn check(&self, db: &State, e: &Epoch, order: &Order) -> Result<[String; 2]> {
+        self.claims(db, e, order, self.delivery.as_deref())
+    }
+
+    fn claims(
+        &self,
+        db: &State,
+        e: &Epoch,
+        order: &Order,
+        delivery: Option<&str>,
+    ) -> Result<[String; 2]> {
         let h = self.hash();
         let c = &db.conn;
         let n = e.epoch;
@@ -150,7 +253,6 @@ impl Peer<'_> {
                 && h.generation == u64::try_from(db.generation)?
                 && c.is_autocommit()
                 && state::get::<i64>(c, "generation")? == Some(db.generation)
-                && n != h.epoch
                 && e.attempt == 1
                 && order.attempt == 1
                 && order.plan.epoch == n
@@ -160,7 +262,8 @@ impl Peer<'_> {
                 && output != cache
                 && cache != snapshot
                 && output != snapshot
-                && e.artifacts.iter().all(|id| !id.is_nil() && *id != h.id),
+                && e.artifacts.iter().all(|id| !id.is_nil())
+                && (n == h.epoch || !e.artifacts.contains(&h.id)),
             "status outside active peer hash"
         );
         let id = local::identity(&h.root)?;
@@ -178,6 +281,29 @@ impl Peer<'_> {
             "changed peer epoch directory"
         );
         let creator = format!("e{n}-a1");
+        if n == h.epoch {
+            let input = h.input.as_ref().context("not a replay input hash")?;
+            let expected = root.join(&name);
+            ensure!(
+                delivery == Some(order.digest()?.as_str())
+                    && e.archive_bytes > 0
+                    && matches!(&order.action, Action::Deliver { verify: false, plan, .. }
+                        if plan.archive_length == e.archive_bytes && plan.delivery.directory == order.plan.output_dir())
+                    && match h.kind {
+                        Kind::Snapshot => h.id == *snapshot,
+                        Kind::Cache => h.id == *cache,
+                        _ => false,
+                    }
+                    && order.plan.snapshot_dir() == expected.join(snapshot.to_string())
+                    && order.plan.cache_path() == expected.join(cache.to_string())
+                    && input.parent == parent
+                    && local::identity(&local::open_dir(&dir, &h.id.to_string())?)? == input.dir
+                    && c.query_row::<bool,_,_>(
+                        "SELECT EXISTS(SELECT 1 FROM storage_artifacts WHERE node=? AND id=? AND version=?)",
+                        params![h.node, h.id.to_string(), input.version], |r| r.get(0))?,
+                "delivery does not own a distinct sibling of the hashed input"
+            );
+        }
         let member = |id: &Uuid, kind: Kind, path: PathBuf| -> Result<String> {
             let (version, raw): (u64, String) = c.query_row(
                 "SELECT version,data FROM storage_artifacts WHERE node=? AND id=?",
@@ -201,6 +327,10 @@ impl Peer<'_> {
                     && (1..=u64::try_from(order.generation)?).contains(&a.generation)
                     && a.epoch_dir.as_ref() == Some(&parent)
                     && a.dir == Some(local::identity(&file)?)
+                    && (n != h.epoch
+                        || h.input
+                            .as_ref()
+                            .is_some_and(|i| a.dir.as_ref() != Some(&i.dir)))
                     && a.lane.is_none()
                     && a.checkout.is_none()
                     && a.set.is_none()

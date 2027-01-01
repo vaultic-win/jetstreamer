@@ -478,6 +478,21 @@ limits unchanged. Admission still checks host resources. After adoption,
 check each original worker and its fresh authenticated publication before
 resuming.
 
+During a V5 delivery, a paced hash of the same attempt's replay inputs
+can overlap STATUS reporting. The controller verifies the successful
+producer, physical drain and sealed archive against the delivery order.
+It checks every live owner and counts that delivery once against the
+lane limit. A changed input claim, shared output or unrelated operation
+prevents concurrent reporting. A pending write for this delivery must
+match the same live owner, operation, generation and sealed file before
+the normal publication journal can reconcile it.
+
+The storage worker keeps its exclusive lock. Only the separate archive
+can be measured for this delivery while the worker hashes the normalized
+cache or rechecks an obsolete input. The report must finish before the
+worker can commit the manifest or start removal. Admission still waits
+for maintenance to finish.
+
 ### Qualify the E1005 producer
 
 Use the same build procedure with `--e1005` and the
