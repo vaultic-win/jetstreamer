@@ -5,6 +5,26 @@ use super::*;
 mod parallel;
 pub(super) mod status;
 
+// Only forecast the sequential extension policy for a reviewed parallel
+// campaign. Use the issued limits before the planner scales active lanes.
+pub(crate) fn forecast_prefix(
+    db: &State,
+    limits: &Limits,
+    assigned: Option<&BTreeSet<u64>>,
+    intake: &Intake,
+) -> Result<Option<u64>> {
+    if db.config.first != 1000 || !db.config.track_tip || !intake.follows_growth() {
+        return Ok(None);
+    }
+    let Some(group) = assigned.and_then(|a| parallel::Cohort::configured(limits, a)) else {
+        return Ok(None);
+    };
+    if group.last() >= db.config.last {
+        return Ok(None);
+    }
+    Ok(group.approved(db)?.then_some(group.last()))
+}
+
 // Called for an assigned epoch with a replay cleanup receipt.
 pub(super) fn cache(
     db: &State,

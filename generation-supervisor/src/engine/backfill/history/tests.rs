@@ -283,6 +283,47 @@ fn pending_binding_cannot_absorb_a_late_replay() -> Result<()> {
 }
 
 #[test]
+fn forecast_uses_the_issued_prefix_only_after_the_final_binding() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut cfg = Campaign::new(node()?, FIRST, START + 1, tmp.path().join("data"))?;
+    cfg.track_tip = true;
+    let mut db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    record(&db, START + 1, |_| {})?;
+    db.generation = 100;
+    put(&db.conn, "generation", &db.generation)?;
+    let scope = executor::SystemLimits {
+        cpu_quota_percent: 200,
+        devices: vec![executor::DeviceLimit {
+            path: "/dev/mapper/storage".into(),
+            major: 252,
+            minor: 1,
+            read_bps: 1 << 20,
+            write_bps: 1 << 20,
+        }],
+        snapshot_io_pause_bp: None,
+    };
+    let limits = Limits {
+        max_lanes: 4,
+        system_scope_budget: Some(scope.aggregate(4)?),
+        system_scope: Some(scope),
+        ..Default::default()
+    };
+    let assigned = (FIRST..=START).collect();
+    let check = |db: &State| {
+        crate::engine::defer::forecast_prefix(
+            db,
+            &limits,
+            Some(&assigned),
+            &Intake::full(&db.config),
+        )
+    };
+    assert_eq!(check(&db)?, Some(START));
+    put(&db.conn, routes::RESTORE_PENDING, &pin(START))?;
+    assert_eq!(check(&db)?, None);
+    Ok(())
+}
+
+#[test]
 fn scheduling_requires_the_whole_bound_chain_and_the_current_approval() -> Result<()> {
     for n in [START, START + 1, LAST] {
         let (_tmp, mut db) = stopped_state()?;

@@ -429,7 +429,11 @@ pub(super) fn review(db: &State, cfg: &Config) -> Result<Review> {
     let mut e = db.epoch(NEXT)?;
     e.inventory = "missing".into();
     db.save(&mut e, "missing")?;
-    put(&db.conn, "inventory", &[row, pair(NEXT)?])?;
+    let mut inventory = vec![row];
+    for n in NEXT..=db.config.last {
+        inventory.push(pair(n)?);
+    }
+    put(&db.conn, "inventory", &inventory)?;
     put(&db.conn, "inventory_at", &at)?;
     put(&db.conn, "status_inventory_at", &at)?;
     let (inventory_sha256, predecessor, _) = retired_prefix(db, &cfg.destination, NEXT)?;

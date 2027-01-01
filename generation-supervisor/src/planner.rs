@@ -732,6 +732,34 @@ impl Task<'_> {
     fn current(&self) -> Option<Use> {
         self.stages.first().map(|s| self.needs[window(s.phase)])
     }
+    // A first production replay can overlap the next review. Project the
+    // move from intake to that replay, but keep retries and nonlocal work
+    // ineligible until their projected completion.
+    fn retainable(&self) -> bool {
+        let e = self.epoch;
+        e.epoch > 1000
+            && e.attempt <= 1
+            && !e.imported
+            && !e.audit
+            && !e.prior_verified
+            && !e.held
+            && e.private_tail.is_none()
+            && e.archive_bytes == 0
+            && e.inventory == "missing"
+            && e.owner.as_ref().is_none_or(|owner| !owner.remote)
+            && matches!(
+                e.phase,
+                Phase::Reconcile
+                    | Phase::Planned
+                    | Phase::Preflight
+                    | Phase::Acquire
+                    | Phase::Warmup
+                    | Phase::Generate
+            )
+            && (e.attempt == 0 || e.profile == crate::replay::AGAVE_V3)
+            && e.sample.local_scan.is_none_or(|s| s.archive.is_none())
+    }
+
     fn peak_disk(&self) -> u64 {
         self.needs.iter().map(|n| n.disk).max().unwrap_or(0)
     }
@@ -986,6 +1014,7 @@ fn lifetime(e: &Epoch, limits: &Limits, jet: u64, cache: u64, snapshot: Option<u
 
 #[derive(Default)]
 struct StageEstimates {
+    reviewed_through: Option<u64>,
     ram: BTreeMap<u64, u64>,
     repairs: BTreeMap<u64, repair::Wait>,
     reuse: BTreeSet<uuid::Uuid>,
@@ -1766,6 +1795,49 @@ impl Calendar {
         start
     }
 }
+
+// A new assignment may be reviewed while earlier Agave workers replay, or
+// after they retire. A download, the guardian's snapshot scan and delivery
+// cannot serve as retained replays. Use the end of commit as the forecast
+// proxy for retirement. Live approval still requires actual compact proofs.
+struct Reviews {
+    earliest: i64,
+    deliveries: BTreeMap<i64, i64>,
+}
+
+impl Reviews {
+    fn new(release: i64) -> Self {
+        Self {
+            earliest: release,
+            deliveries: BTreeMap::new(),
+        }
+    }
+
+    fn predecessor(&mut self, replay: Option<(i64, i64)>, finish: i64) {
+        let Some((ready, end)) = replay else {
+            self.earliest = self.earliest.max(finish);
+            return;
+        };
+        self.earliest = self.earliest.max(ready);
+        self.deliveries
+            .entry(end)
+            .and_modify(|t| *t = (*t).max(finish))
+            .or_insert(finish);
+    }
+
+    // Reviews are sequential. Each delivery can delay the next review
+    // once, including when it overlaps another delivery.
+    fn next(&mut self) -> i64 {
+        while let Some((&end, &finish)) = self.deliveries.first_key_value()
+            && end <= self.earliest
+        {
+            self.earliest = self.earliest.max(finish);
+            self.deliveries.pop_first();
+        }
+        self.earliest
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Inputs<'a> {
     cfg: &'a Campaign,
@@ -1777,6 +1849,7 @@ struct Inputs<'a> {
     map_ok: bool,
     pinned: &'a [bool],
     handoffs: Use,
+    sequential: bool,
 }
 fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> Vec<Forecast> {
     let Inputs {
@@ -1789,7 +1862,9 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         map_ok,
         pinned,
         handoffs,
+        sequential,
     } = inputs;
+    let mut reviews = sequential.then(|| Reviews::new(release));
     let mut calendar = Calendar {
         points: BTreeMap::new(),
         cap,
@@ -1835,7 +1910,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
             time = time.max(e.restart_after);
             if j.outside_assignment {
                 reasons.push("Requires execution assignment".into());
-                time = time.max(release);
+                time = time.max(reviews.as_mut().map_or(release, Reviews::next));
             }
             if j.blocked && j.repair.is_none() {
                 reasons.push(if proof_only(e) && !e.held {
@@ -1854,6 +1929,7 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
         }
         let mut stages = Vec::with_capacity(secs.len());
         let mut offset = 0;
+        let mut replay = None;
         while offset < secs.len() {
             let group = window(j.stages[offset].phase);
             // Start a fresh production attempt only after the private
@@ -1955,7 +2031,12 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                     } else {
                         at
                     };
-                    time = time.max(earliest + restore);
+                    let reviewed = if j.outside_assignment {
+                        reviews.as_ref().map_or(earliest, |r| r.earliest)
+                    } else {
+                        earliest
+                    };
+                    time = time.max(reviewed + restore);
                     loop {
                         time = calendar.replay_start(time, duration, startup, need, running);
                         let fetch = calendar.earliest(time - restore, restore, restoring);
@@ -1993,6 +2074,15 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                 calendar.book(time, time + startup, need);
                 calendar.book(time + startup, time + duration, running);
             }
+            if sequential && group == REPLAY && j.retainable() {
+                let step = &j.stages[offset];
+                let scan = if step.phase == Phase::Warmup {
+                    step.scan_secs.ceil() as i64
+                } else {
+                    0
+                };
+                replay = Some((time + scan, time + duration));
+            }
             for (step, seconds) in j.stages[offset..end].iter().zip(&secs[offset..end]) {
                 stages.push(Stage {
                     phase: step.phase,
@@ -2002,6 +2092,9 @@ fn simulate(jobs: &[Task<'_>], order: &[usize], inputs: Inputs<'_>, q: f64) -> V
                 time += seconds;
             }
             offset = end;
+        }
+        if let Some(reviews) = &mut reviews {
+            reviews.predecessor(replay, time);
         }
         let start = stages.first().map_or(at, |s| s.start);
         result.push(Forecast {
@@ -2203,10 +2296,22 @@ fn scoped_forecast(
             j
         })
         .collect::<Vec<_>>();
+    // Preserve normal priority and capacity placement for all issued
+    // claims. Only the conditional tail must follow the next review.
+    let sequential = estimates
+        .reviewed_through
+        .is_some_and(|last| last < cfg.last);
     let mut order: Vec<_> = (0..jobs.len()).collect();
     order.sort_by_key(|&i| {
         let j = &jobs[i];
-        (j.priority(), j.epoch.since, j.peak_disk(), j.epoch.epoch)
+        let extension = (sequential && j.outside_assignment).then_some(j.epoch.epoch);
+        (
+            extension,
+            j.priority(),
+            j.epoch.since,
+            j.peak_disk(),
+            j.epoch.epoch,
+        )
     });
     let disk_free = h
         .free
@@ -2319,6 +2424,7 @@ fn scoped_forecast(
         map_ok,
         pinned: &pinned,
         handoffs,
+        sequential,
     };
     let mut epochs = simulate(&jobs, &order, input, 0.5);
     // Bounded local search. Prioritize the range finish and then the sum of
@@ -2328,6 +2434,7 @@ fn scoped_forecast(
         let (a, b) = (&jobs[order[i - 1]], &jobs[order[i]]);
         if a.live()
             || b.live()
+            || (sequential && (a.outside_assignment || b.outside_assignment))
             || a.priority() != b.priority()
             || a.stages.is_empty()
             || b.stages.is_empty()
@@ -2592,6 +2699,7 @@ pub(crate) fn replan_for(db: &State, l: &Limits, assigned: Option<&BTreeSet<u64>
     let mut effective = l.clone();
     effective.max_lanes = scale.limit(l);
     let prior = latest(&db.conn)?;
+    let intake = Intake::load(&db.conn, &db.config)?;
     let mut p = scoped_forecast(
         &db.config,
         &rows,
@@ -2601,7 +2709,7 @@ pub(crate) fn replan_for(db: &State, l: &Limits, assigned: Option<&BTreeSet<u64>
         db.paused()?,
         at,
         &storage,
-        &Intake::load(&db.conn, &db.config)?,
+        &intake,
         assigned,
         &mut history,
         scale.proven,
@@ -2609,6 +2717,7 @@ pub(crate) fn replan_for(db: &State, l: &Limits, assigned: Option<&BTreeSet<u64>
             ram: crate::memory::history::load(&db.conn)?,
             repairs: repair::estimates(&db.conn, &rows, &effective, at)?,
             reuse: reused_archives(&db.conn, &rows)?,
+            reviewed_through: crate::engine::defer::forecast_prefix(db, l, assigned, &intake)?,
         },
         prior.as_ref().map(|p| &p.measurements),
     )?;
@@ -4482,6 +4591,180 @@ mod tests {
         assert_eq!(p.mean_lanes(), Some(0.5));
         p.eta = AT;
         assert_eq!(p.mean_lanes(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_review_can_precede_dispatch_but_must_avoid_previous_deliveries() {
+        let mut reviews = Reviews::new(60);
+        reviews.predecessor(Some((5, 70)), 100);
+        reviews.predecessor(Some((10, 70)), 120);
+        reviews.predecessor(Some((20, 115)), 135);
+        assert_eq!(reviews.next(), 60);
+        reviews.predecessor(Some((70, 400)), 420);
+        assert_eq!(reviews.next(), 135);
+        reviews.predecessor(None, 410);
+        assert_eq!(reviews.next(), 420);
+    }
+
+    #[test]
+    fn reviewed_tip_models_sequential_extensions_without_serializing_the_four_replays() -> Result<()>
+    {
+        let (mut c, _, mut l, mut h) = scoped_snapshot();
+        c.track_tip = true;
+        c.last = 1130;
+        l.max_lanes = 4;
+        l.cpu_per_lane = 4;
+        l.system_scope_budget = Some(l.system_scope.as_ref().unwrap().aggregate(4)?);
+        h.ram = 1800 * GIB;
+        let mut rows = (c.first..=c.last)
+            .map(|n| {
+                // Neither age nor a hole in the capacity calendar can authorize
+                // a later epoch before the preceding assignment.
+                let mut e = Epoch::new(n, AT - (n - c.first) as i64);
+                e.inventory = "missing".into();
+                e
+            })
+            .collect::<Vec<_>>();
+        rows[0].phase = Phase::Landed;
+        rows[0].landed = Some(AT - 60);
+        rows[0].inventory = "ready-pair".into();
+        for e in &mut rows[1..=4] {
+            e.profile = crate::replay::AGAVE_V3.into();
+            e.snapshot_bytes = 108 * GB;
+            e.attempt = 1;
+            generating(e, &l);
+        }
+        rows[5].restart_after = AT + 5 * 86400;
+        let assigned = (1000..=1004).collect();
+        let build = |rows: &[Epoch], paused, reviewed_through| {
+            scoped_forecast(
+                &c,
+                rows,
+                &l,
+                &h,
+                &[],
+                paused,
+                AT,
+                &[],
+                &Intake::full(&c),
+                Some(&assigned),
+                &mut ratio::History::default(),
+                4,
+                &StageEstimates {
+                    reviewed_through,
+                    ..Default::default()
+                },
+                None,
+            )
+        };
+        for paused in [false, true] {
+            let free = build(&rows, paused, None)?;
+            let plan = build(&rows, paused, Some(1004))?;
+            assert_eq!((plan.growth, plan.slots), (free.growth, 4));
+            assert!(plan.conditional);
+            for (live, old) in plan.epochs[1..=4].iter().zip(&free.epochs[1..=4]) {
+                assert_eq!(
+                    (live.start, live.phase_eta, live.eta),
+                    (AT, old.phase_eta, old.eta)
+                );
+            }
+            assert!(
+                free.epochs[6..]
+                    .iter()
+                    .any(|f| f.start < free.epochs[5].start)
+            );
+            let tail = &plan.epochs[5..];
+            let first = tail.iter().min_by_key(|f| f.start).unwrap();
+            assert_eq!(first.epoch, 1005);
+            assert!(first.start >= rows[5].restart_after);
+            for pair in tail.windows(2) {
+                let warmup = pair[0]
+                    .stages
+                    .iter()
+                    .find(|s| s.phase == Phase::Warmup)
+                    .unwrap();
+                assert!(
+                    pair[1].start > warmup.start,
+                    "E{} started too soon",
+                    pair[1].epoch
+                );
+            }
+            let together = tail[3]
+                .stages
+                .iter()
+                .find(|s| s.phase == Phase::Generate)
+                .unwrap()
+                .start;
+            assert!(tail[..4].iter().all(|f| end(f, Phase::Generate) > together));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn extensions_wait_for_the_assigned_scan_or_delivery_without_moving_the_owner() -> Result<()> {
+        let (mut c, mut e, mut l, h) = scoped_snapshot();
+        c.track_tip = true;
+        c.last = 1005;
+        l.max_lanes = 4;
+        l.system_scope_budget = Some(l.system_scope.as_ref().unwrap().aggregate(4)?);
+        l.assume_unblock_secs = 60;
+        let mut rows = (1000..=1005).map(|n| Epoch::new(n, AT)).collect::<Vec<_>>();
+        for prior in &mut rows[..4] {
+            prior.phase = Phase::Landed;
+            prior.landed = Some(AT - 1);
+        }
+        rows[5].inventory = "missing".into();
+        e.epoch = 1004;
+        e.attempt = 1;
+        e.inventory = "missing".into();
+        e.profile = crate::replay::AGAVE_V3.into();
+        active(&mut e, 4 * GIB);
+        let calendar = |peer: &Epoch| {
+            let mut rows = rows.clone();
+            rows[4] = peer.clone();
+            scoped_forecast(
+                &c,
+                &rows,
+                &l,
+                &h,
+                &[],
+                false,
+                AT,
+                &[],
+                &Intake::full(&c),
+                Some(&(1000..=1004).collect()),
+                &mut ratio::History::default(),
+                4,
+                &StageEstimates {
+                    reviewed_through: Some(1004),
+                    ..Default::default()
+                },
+                None,
+            )
+        };
+        let p = calendar(&e)?;
+        let peer = &p.epochs[4];
+        let next = &p.epochs[5];
+        let scan = e.snapshot_bytes.div_ceil(16 << 20) as i64;
+        assert_eq!(peer.start, AT);
+        assert_eq!(next.start, end(peer, Phase::Acquire) + scan);
+        assert!(next.start < end(peer, Phase::Warmup));
+        for change in [
+            |e: &mut Epoch| e.prior_verified = true,
+            |e: &mut Epoch| e.attempt = 2,
+            |e: &mut Epoch| e.audit = true,
+            |e: &mut Epoch| e.owner.as_mut().unwrap().remote = true,
+            |e: &mut Epoch| {
+                e.phase = Phase::LocalChecks;
+                e.archive_bytes = 180 * GB;
+            },
+        ] {
+            let mut other = e.clone();
+            change(&mut other);
+            let p = calendar(&other)?;
+            assert!(p.epochs[5].start >= p.epochs[4].eta);
+        }
         Ok(())
     }
 

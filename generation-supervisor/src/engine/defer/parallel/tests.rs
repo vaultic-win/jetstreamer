@@ -158,7 +158,7 @@ fn queued_delivery(group: Cohort) -> Result<()> {
         Cohort::V5 { .. } => unreachable!("legacy fixture"),
     };
     let tmp = tempfile::tempdir()?;
-    let mut campaign = Campaign::new(node()?, 1000, n, tmp.path().join("data"))?;
+    let mut campaign = Campaign::new(node()?, 1000, n + 1, tmp.path().join("data"))?;
     campaign.track_tip = true;
     let db = State::open(&tmp.path().join("state"), Some(campaign), true)?;
     let c = &db.conn;
@@ -212,6 +212,14 @@ fn queued_delivery(group: Cohort) -> Result<()> {
     assert!(!check()?);
     event(c, None, "backfill_extension_bound", &config)?;
     assert!(!check()?);
+    let open = Intake::full(&db.config);
+    let selected = Intake::parse(&db.config, "1000-1001")?;
+    assert_eq!(forecast_prefix(&db, &l, Some(&assigned), &open)?, Some(n));
+    assert_eq!(forecast_prefix(&db, &l, Some(&assigned), &selected)?, None);
+    assert_eq!(forecast_prefix(&db, &l, None, &open)?, None);
+    let mut disjoint = assigned.clone();
+    disjoint.remove(&1001);
+    assert_eq!(forecast_prefix(&db, &l, Some(&disjoint), &open)?, None);
     assert!(group.approved(&db)?);
     if group == Cohort::V4 {
         // An unchanged three-lane ceiling cannot carry V4 authority to E1004.
@@ -219,6 +227,7 @@ fn queued_delivery(group: Cohort) -> Result<()> {
         assert!(!matches!(extended.approved(&db), Ok(true)));
     }
     put(c, &prior_key, &sha("other review"))?;
+    assert_eq!(forecast_prefix(&db, &l, Some(&assigned), &open)?, None);
     assert!(!group.approved(&db)?);
     put(c, &prior_key, &previous)?;
     put(c, routes::RESTORE_PENDING, &approval)?;
