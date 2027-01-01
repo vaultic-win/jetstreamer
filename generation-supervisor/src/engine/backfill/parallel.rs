@@ -18,6 +18,19 @@ pub(super) fn budget(allowed: &mut Config, next: &Config, n: u64) -> Result<()> 
         {
             3
         }
+        START_V5..=LAST_V5 => {
+            let before = l.max_lanes;
+            let after = next.limits.max_lanes;
+            ensure!(
+                (3..=MAX_PEERS).contains(&before)
+                    && (before..=before + 1).contains(&after)
+                    && after <= MAX_PEERS
+                    && (before as u64) < n - FIRST
+                    && l.system_scope_budget.as_ref() == Some(&lane.aggregate(before as u32)?),
+                "expected an unchanged historical budget or exactly one new allowance"
+            );
+            after as u32
+        }
         _ => bail!("changed previous historical scope budget"),
     };
     let total = lane.aggregate(count)?;
@@ -184,8 +197,8 @@ pub(super) fn prefix(
         let (cut, digest, done) = retired_prefix(db, destination, n)?;
         return Ok((cut, digest, Some(done)));
     };
-    if n == third::NEW {
-        return third::prefix(db, destination, pin);
+    if (third::NEW..=LAST_V5).contains(&n) {
+        return third::prefix(db, destination, pin, n);
     }
     let cut = get::<Vec<r2::Observation>>(&db.conn, "inventory")?.context("missing paired cut")?;
     ensure!(

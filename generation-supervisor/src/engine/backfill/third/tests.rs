@@ -2,7 +2,7 @@ use super::*;
 use crate::engine::backfill::tests::{configs, pair, retire, review as fixture, stopped_state};
 
 #[test]
-fn v4_is_limited_to_one_more_original_allowance() -> Result<()> {
+fn successive_budgets_preserve_all_prior_producers_and_lane_limits() -> Result<()> {
     use crate::executor::{DeviceLimit, SystemLimits};
     let (_, _, mut earlier, mut owner) = configs()?;
     earlier.replay.nodes.insert(
@@ -22,7 +22,7 @@ fn v4_is_limited_to_one_more_original_allowance() -> Result<()> {
     };
     earlier.limits.system_scope = Some(lane.clone());
     owner.source_revision = "a".repeat(40);
-    for (epoch, revision) in [(TWO, "b"), (NEW, "c")] {
+    for (epoch, revision) in [(TWO, "b"), (NEW, "c"), (START_V5, "d")] {
         let mut grant = owner.clone();
         grant.source_revision = revision.repeat(40);
         grant.exclusive.insert(epoch);
@@ -48,14 +48,25 @@ fn v4_is_limited_to_one_more_original_allowance() -> Result<()> {
         next.limits.max_lanes = count;
         next.limits.system_scope_budget = Some(lane.aggregate(count as u32)?);
         assert_eq!(policy(&earlier, &owner, &next, &grant, true)?, epoch);
-        if epoch == NEW {
+        if epoch == START_V5 {
+            let mut same = next.clone();
+            same.limits = earlier.limits.clone();
+            assert_eq!(policy(&earlier, &owner, &same, &grant, true)?, epoch);
+            for wrong in [1, 2, 5, 24] {
+                let mut bad = next.clone();
+                bad.limits.max_lanes = wrong;
+                bad.limits.system_scope_budget = Some(lane.aggregate(wrong as u32)?);
+                assert!(policy(&earlier, &owner, &bad, &grant, true).is_err());
+            }
+        }
+        if epoch >= NEW {
             assert!(policy(&earlier, &owner, &next, &grant, false).is_err());
-            for n in FIRST..NEW {
+            for n in FIRST..epoch {
                 let prior = &earlier.replay.nodes[&n];
                 let mut bad = next.clone();
                 bad.replay
                     .nodes
-                    .get_mut(&NEW)
+                    .get_mut(&epoch)
                     .unwrap()
                     .path
                     .clone_from(&prior.path);
@@ -63,14 +74,14 @@ fn v4_is_limited_to_one_more_original_allowance() -> Result<()> {
                 let mut bad = next.clone();
                 bad.replay
                     .nodes
-                    .get_mut(&NEW)
+                    .get_mut(&epoch)
                     .unwrap()
                     .sha256
                     .clone_from(&prior.sha256);
                 assert!(policy(&earlier, &owner, &bad, &grant, true).is_err());
             }
             for change in [
-                |l: &mut Limits| l.max_lanes = 4,
+                |l: &mut Limits| l.max_lanes += 1,
                 |l: &mut Limits| l.ram_per_lane -= 1,
                 |l: &mut Limits| l.system_scope_budget.as_mut().unwrap().devices[0].write_bps += 1,
                 |l: &mut Limits| l.system_scope_budget.as_mut().unwrap().cpu_quota_percent -= 1,
@@ -175,45 +186,55 @@ fn both_replay_claims_must_be_disjoint_and_settled() -> Result<()> {
 }
 
 #[test]
-fn v4_prefix_does_not_credit_active_peers_or_ignore_a_changed_marker() -> Result<()> {
+fn prefix_does_not_credit_active_peers_or_ignore_a_changed_marker() -> Result<()> {
+    for target in [NEW, START_V5, START_V5 + 1] {
+        check_prefix(target)?;
+    }
+    Ok(())
+}
+
+fn check_prefix(target: u64) -> Result<()> {
     let tmp = tempfile::tempdir()?;
-    let mut c = Campaign::new(node()?, FIRST, NEW, tmp.path().join("epochs"))?;
+    let mut c = Campaign::new(node()?, FIRST, target, tmp.path().join("epochs"))?;
     c.track_tip = true;
     let db = State::open(&tmp.path().join("state"), Some(c), true)?;
     let (done, _) = retire(&db)?;
-    for n in ONE..=NEW {
+    for n in ONE..=target {
         let mut e = db.epoch(n)?;
         e.inventory = "missing".into();
-        if n != NEW {
+        if n != target {
             e.phase = Phase::Generate;
             e.operation = Some(Uuid::new_v4());
         }
         db.save(&mut e, "fixture")?;
     }
     let dest = done.destination.clone();
-    let mut rows = vec![done, pair(ONE)?, pair(TWO)?, pair(NEW)?];
+    let mut rows = vec![done];
+    for n in ONE..=target {
+        rows.push(pair(n)?);
+    }
     let check = |cut: &[r2::Observation]| -> Result<_> {
         put(&db.conn, "inventory", &cut)?;
-        parallel::prefix(&db, &dest, NEW, Some(&sha("both")))
+        parallel::prefix(&db, &dest, target, Some(&sha("both")))
     };
     let (_, anchor, done) = check(&rows)?;
     assert_eq!(anchor, completed(&db, &rows[0])?.0);
     assert!(done.is_none());
-    assert!(parallel::prefix(&db, &dest, NEW, None).is_err());
+    assert!(parallel::prefix(&db, &dest, target, None).is_err());
     assert!(check(&rows[..3]).is_err());
-    for i in 0..4 {
+    for i in 0..rows.len() {
         let mut after = rows[i].clone();
         after.pair.checksum = if i == 0 {
             None
         } else {
             rows[0].pair.checksum.clone()
         };
-        assert!(current(&rows[i], None, &after).is_err());
+        assert!(current(target, &rows[i], None, &after).is_err());
         let old = std::mem::replace(&mut rows[i], after);
         assert!(check(&rows).is_err());
         rows[i] = old;
     }
-    for row in &rows[1..=2] {
+    for row in &rows[1..rows.len() - 1] {
         let mut new = row.clone();
         let owned = r2::Object {
             etag: sha("new"),
@@ -221,11 +242,12 @@ fn v4_prefix_does_not_credit_active_peers_or_ignore_a_changed_marker() -> Result
             version: Some("live".into()),
         };
         new.status = Some(owned.clone());
-        current(row, Some(&owned), &new)?;
-        assert!(current(row, None, &new).is_err());
+        current(target, row, Some(&owned), &new)?;
+        assert!(current(row.pair.epoch, row, Some(&owned), &new).is_err());
+        assert!(current(target, row, None, &new).is_err());
         new.status.as_mut().unwrap().version = None;
-        assert!(current(row, Some(&owned), &new).is_err());
-        assert!(current(row, Some(&owned), row).is_err());
+        assert!(current(target, row, Some(&owned), &new).is_err());
+        assert!(current(target, row, Some(&owned), row).is_err());
     }
     Ok(())
 }

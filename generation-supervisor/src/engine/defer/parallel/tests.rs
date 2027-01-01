@@ -31,6 +31,61 @@ fn sample(at: i64) -> Result<planner::Plan> {
     )?)
 }
 
+fn forecast(db: &State) -> Result<planner::Plan> {
+    let mut p = sample(now())?;
+    for n in db.config.first..=db.config.last {
+        p.epochs.push(planner::Forecast {
+            epoch: n,
+            host: db.config.node.clone(),
+            lane: 0,
+            start: p.at,
+            eta: p.at + 10,
+            phase_eta: p.at + 10,
+            plan_only: false,
+            reserve: 5,
+            pct: 0.,
+            epoch_pct: 0.,
+            assumption: String::new(),
+            stages: vec![planner::Stage {
+                phase: Phase::LocalChecks,
+                start: p.at,
+                end: p.at + 10,
+            }],
+        });
+    }
+    db.conn.execute(
+        "INSERT INTO plans VALUES(?,?,?)",
+        params![p.id, p.at, serde_json::to_string(&p)?],
+    )?;
+    Ok(p)
+}
+
+fn replay_order(db: &State, l: &Limits, n: u64, cpus: Vec<usize>, budget: u64) -> Result<Order> {
+    let (_tmp, mut plan) = crate::replay::tests::fixture();
+    plan.epoch = n;
+    let id = Uuid::new_v4();
+    Ok(Order {
+        id,
+        generation: db.generation,
+        attempt: 1,
+        plan,
+        action: Action::Replay,
+        node: db.config.node.clone(),
+        boot: boot()?,
+        dir: db.dir.join("ops").join(id.to_string()),
+        issued: now(),
+        cpus,
+        memory: l.ram_per_lane,
+        runtime: l.runtime(Phase::Warmup),
+        disk_floor: l.floor,
+        budget,
+        image: sha("controller"),
+        system_scope: l.system_scope.clone(),
+        host_ram_floor: l.scope_ram_floor(),
+        trace_sender: None,
+    })
+}
+
 #[test]
 fn counts_live_growth_remaining_reserve_and_new_staging_once() -> Result<()> {
     let l = limits(2);
@@ -100,6 +155,7 @@ fn queued_delivery(group: Cohort) -> Result<()> {
     let (schema, lanes) = match group {
         Cohort::V3 => ("generation-supervisor-backfill-extension-v3", 2),
         Cohort::V4 => ("generation-supervisor-backfill-extension-v4", 3),
+        Cohort::V5 { .. } => unreachable!("legacy fixture"),
     };
     let tmp = tempfile::tempdir()?;
     let mut campaign = Campaign::new(node()?, 1000, n, tmp.path().join("data"))?;
@@ -157,66 +213,26 @@ fn queued_delivery(group: Cohort) -> Result<()> {
     event(c, None, "backfill_extension_bound", &config)?;
     assert!(!check()?);
     assert!(group.approved(&db)?);
+    if group == Cohort::V4 {
+        // An unchanged three-lane ceiling cannot carry V4 authority to E1004.
+        let extended = Cohort::configured(&l, &(1000..=1004).collect()).unwrap();
+        assert!(!matches!(extended.approved(&db), Ok(true)));
+    }
     put(c, &prior_key, &sha("other review"))?;
     assert!(!group.approved(&db)?);
     put(c, &prior_key, &previous)?;
     put(c, routes::RESTORE_PENDING, &approval)?;
     assert!(!group.approved(&db)?);
     c.execute("DELETE FROM settings WHERE k=?", [routes::RESTORE_PENDING])?;
-    let mut p = sample(now())?;
-    for n in 1000..=n {
-        p.epochs.push(planner::Forecast {
-            epoch: n,
-            host: db.config.node.clone(),
-            lane: 0,
-            start: p.at,
-            eta: p.at + 10,
-            phase_eta: p.at + 10,
-            plan_only: false,
-            reserve: 5,
-            pct: 0.,
-            epoch_pct: 0.,
-            assumption: String::new(),
-            stages: vec![planner::Stage {
-                phase: Phase::LocalChecks,
-                start: p.at,
-                end: p.at + 10,
-            }],
-        });
-    }
-    c.execute(
-        "INSERT INTO plans VALUES(?,?,?)",
-        params![p.id, p.at, serde_json::to_string(&p)?],
-    )?;
+    forecast(&db)?;
     assert!(check()?);
     assert!(inputs(&db, &l, &assigned)?.is_none());
     // E1002 is generating while E1001 waits for delivery. Price the live
     // order even when the last forecast predates its start.
     c.execute_batch("SAVEPOINT live_peer")?;
     let mut peer = db.epoch(1002)?;
-    let (_tmp, mut plan) = crate::replay::tests::fixture();
-    plan.epoch = peer.epoch;
-    let id = Uuid::new_v4();
-    let mut job = Order {
-        id,
-        generation: db.generation,
-        attempt: 1,
-        plan,
-        action: Action::Replay,
-        node: db.config.node.clone(),
-        boot: boot()?,
-        dir: db.dir.join("ops").join(id.to_string()),
-        issued: now(),
-        cpus: vec![1],
-        memory: l.ram_per_lane,
-        runtime: l.runtime(Phase::Warmup),
-        disk_floor: l.floor,
-        budget: 80,
-        image: sha("controller"),
-        system_scope: l.system_scope.clone(),
-        host_ram_floor: l.scope_ram_floor(),
-        trace_sender: None,
-    };
+    let mut job = replay_order(&db, &l, peer.epoch, vec![1], 80)?;
+    let id = job.id;
     peer.profile = replay::AGAVE_V3.into();
     peer.phase = Phase::Generate;
     peer.attempt = job.attempt;
@@ -328,10 +344,12 @@ fn three_lanes_require_the_complete_v4_prefix_and_exact_aggregate() {
     for prefix in [
         BTreeSet::from([1000, 1001, 1002]),
         BTreeSet::from([1000, 1001, 1003]),
-        BTreeSet::from([1000, 1001, 1002, 1003, 1004]),
+        BTreeSet::from([1000, 1001, 1002, 1004]),
     ] {
         assert!(Cohort::configured(&l, &prefix).is_none());
     }
+    let extended = (1000..=1004).collect();
+    assert_ne!(Cohort::configured(&l, &extended), Some(Cohort::V4));
     for change in [
         (|l: &mut Limits| l.max_lanes = 4) as fn(&mut Limits),
         |l| l.system_scope = None,
@@ -358,4 +376,203 @@ fn three_lanes_require_the_complete_v4_prefix_and_exact_aggregate() {
     assert!(!Cohort::V3.eligible(&last));
     last.epoch += 1;
     assert!(!Cohort::V4.eligible(&last));
+}
+
+#[test]
+fn v5_assignments_can_grow_while_the_lane_cap_stays_fixed() {
+    for last in 1004..=1034 {
+        let assigned = (1000..=last).collect::<BTreeSet<_>>();
+        for count in 2..=25 {
+            let l = limits(count);
+            let lanes = l.max_lanes;
+            let group = Cohort::configured(&l, &assigned);
+            if (3..=24).contains(&lanes) && lanes < assigned.len() {
+                assert_eq!(group, Some(Cohort::V5 { last, lanes }));
+            } else {
+                assert_eq!(group, None);
+            }
+        }
+    }
+    let l = limits(3);
+    let mut assigned = (1000..=1035).collect::<BTreeSet<_>>();
+    assert!(Cohort::configured(&l, &assigned).is_none());
+    assigned.remove(&1035);
+    for n in [1000, 1001, 1003, 1011, 1033] {
+        assigned.remove(&n);
+        assert!(Cohort::configured(&l, &assigned).is_none());
+        assigned.insert(n);
+    }
+    for change in [
+        (|l: &mut Limits| l.system_scope_budget = limits(4).system_scope_budget) as fn(&mut Limits),
+        |l| l.system_scope_budget = limits(2).system_scope_budget,
+        |l| l.system_scope_budget = None,
+        |l| l.system_scope.as_mut().unwrap().devices[0].write_bps += 1,
+        |l| l.system_scope.as_mut().unwrap().snapshot_io_pause_bp = Some(10),
+    ] {
+        let mut bad = l.clone();
+        change(&mut bad);
+        assert!(Cohort::configured(&bad, &assigned).is_none());
+    }
+}
+
+#[test]
+fn v5_prices_a_queued_delivery_with_every_lane_busy() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut cfg = Campaign::new(node()?, 1000, 1005, tmp.path().join("data"))?;
+    cfg.track_tip = true;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let c = &db.conn;
+    let mut l = limits(3);
+    l.cpu_per_lane = 2;
+    let assigned = (1000..=1005).collect();
+    let group = Cohort::configured(&l, &assigned).unwrap();
+    let p = forecast(&db)?;
+    let mut queued = db.epoch(1005)?;
+    queued.phase = Phase::LocalChecks;
+    queued.attempt = 1;
+    queued.archive_bytes = 40;
+    queued.profile = replay::AGAVE_V3.into();
+    queued.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
+    db.save(&mut queued, "queued")?;
+    let check = || affordable(&db, &l, group, &queued, &p);
+    let add = |n, cpus, budget| -> Result<Order> {
+        let job = replay_order(&db, &l, n, cpus, budget)?;
+        let mut e = db.epoch(n)?;
+        e.operation = Some(job.id);
+        e.phase = Phase::Generate;
+        e.profile = replay::AGAVE_V3.into();
+        e.attempt = 1;
+        e.artifacts = (0..3).map(|_| Uuid::new_v4()).collect();
+        crate::state::record(c, &mut e, "generate")?;
+        c.execute(
+            "INSERT INTO effects VALUES(?,?,?,?,'warmup',?,NULL)",
+            params![
+                job.id.to_string(),
+                n,
+                job.generation,
+                job.issued,
+                serde_json::to_string(&job)?
+            ],
+        )?;
+        Ok(job)
+    };
+    add(1001, vec![0, 1], 55)?;
+    add(1002, vec![2, 3], 55)?;
+    let job = add(1004, vec![4, 5], 61)?;
+    // Floor 20 + max(growth 30, 3 stages of 9) + unspent reserves
+    // (46 + 46 + 52) + queued stage 5 leaves exactly one byte free.
+    assert!(check()?);
+    put(c, "storage_overlap_bytes", &1u64)?;
+    assert!(!check()?);
+    put(c, "storage_overlap_bytes", &0u64)?;
+    let write = |o: &Order| -> Result<()> {
+        c.execute(
+            "UPDATE effects SET spec=? WHERE id=?",
+            params![serde_json::to_string(o)?, o.id.to_string()],
+        )?;
+        Ok(())
+    };
+    for change in [
+        (|o: &mut Order| o.budget += 1) as fn(&mut Order),
+        |o| o.cpus = vec![1, 5],
+        |o| o.cpus = vec![5, 4],
+        |o| o.cpus = vec![4, 4],
+        |o| o.cpus = vec![4],
+        |o| o.memory -= 1,
+        |o| o.runtime += 1,
+        |o| o.disk_floor += 1,
+        |o| o.host_ram_floor = None,
+        |o| o.system_scope.as_mut().unwrap().devices[0].read_bps += 1,
+        |o| o.boot.clear(),
+        |o| o.attempt += 1,
+        |o| o.plan.private_tail = Some(1005),
+    ] {
+        let mut bad = job.clone();
+        change(&mut bad);
+        write(&bad)?;
+        assert!(!check()?);
+    }
+    let mut smaller = job;
+    smaller.budget = 9;
+    write(&smaller)?;
+    assert!(check()?);
+    add(1003, vec![6, 7], 9)?;
+    assert!(!check()?);
+    // This fourth scope fits only under a distinct four-lane release.
+    let mut four = limits(4);
+    four.cpu_per_lane = 2;
+    assert!(affordable(
+        &db,
+        &four,
+        Cohort::configured(&four, &assigned).unwrap(),
+        &queued,
+        &p
+    )?);
+    Ok(())
+}
+
+#[test]
+fn v5_preserves_the_issued_budget_and_guardian_affinity() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let cfg = Campaign::new(node()?, 1000, 1004, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let mut l = limits(3);
+    l.cpu_per_lane = 2;
+    let o = replay_order(&db, &l, 1001, vec![2, 5], 35)?;
+    let mut e = db.epoch(1001)?;
+    e.attempt = 1;
+    e.operation = Some(o.id);
+    e.phase = Phase::Generate;
+    let owner = Owner {
+        host: o.node.clone(),
+        unit: o.unit(),
+        boot: o.boot.clone(),
+        iid: "c".repeat(32),
+        pid: 1234,
+        ticks: 15,
+        cgroup: format!("/system.slice/{}", o.unit()),
+        exe: "guardian".into(),
+        ram: o.memory,
+        cpus: "2,5".into(),
+        phase: Phase::Warmup.name().into(),
+        observed: now(),
+        matched: true,
+        remote: false,
+    };
+    db.conn.execute(
+        "INSERT INTO effects VALUES(?,1001,?,?,'warmup',?,NULL)",
+        params![
+            o.id.to_string(),
+            o.generation,
+            o.issued,
+            serde_json::to_string(&o)?
+        ],
+    )?;
+    let group = Cohort::V5 {
+        last: 1004,
+        lanes: 3,
+    };
+    let check = |owner: Owner, busy: &mut BTreeSet<usize>| {
+        let mut peer = e.clone();
+        peer.owner = Some(owner);
+        group.valid_order(&db, &l, &peer, &o, busy)
+    };
+    let mut busy = BTreeSet::new();
+    assert!(check(owner.clone(), &mut busy)?);
+    assert_eq!(busy, BTreeSet::from([2, 5]));
+    assert!(!check(owner.clone(), &mut busy)?);
+    for change in [
+        (|v: &mut Owner| v.cpus = "5,2".into()) as fn(&mut Owner),
+        |v| v.ram -= 1,
+        |v| v.pid = 1,
+        |v| v.ticks = 0,
+        |v| v.iid = "0".repeat(32),
+        |v| v.cgroup.clear(),
+        |v| v.phase = Phase::Generate.name().into(),
+    ] {
+        let mut bad = owner.clone();
+        change(&mut bad);
+        assert!(!check(bad, &mut BTreeSet::new())?);
+    }
+    Ok(())
 }

@@ -254,6 +254,53 @@ fn v4_replaces_only_the_terminal_e1002_image() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn v5_requires_exclusive_e1004_with_a_new_producer_after_e1003() -> Result<()> {
+    let (_, _, _, mut active) = configs()?;
+    active.exclusive.extend([E1002, E1003]);
+    let mut grant = active.clone();
+    grant.source_revision = "e".repeat(40);
+    grant.exclusive.insert(E1004);
+    let prior = replay::Bound {
+        path: "/e1003".into(),
+        sha256: sha("e1003"),
+    };
+    let node = replay::Bound {
+        path: "/e1004".into(),
+        sha256: sha("e1004"),
+    };
+    replacement(E1004, &active, &grant, &prior, &node)?;
+    for stale in [
+        replay::Bound {
+            path: prior.path.clone(),
+            ..node.clone()
+        },
+        replay::Bound {
+            sha256: prior.sha256.clone(),
+            ..node.clone()
+        },
+    ] {
+        assert!(replacement(E1004, &active, &grant, &prior, &stale).is_err());
+    }
+    let mut bad = grant.clone();
+    bad.source_revision.clone_from(&active.source_revision);
+    assert!(replacement(E1004, &active, &bad, &prior, &node).is_err());
+    bad = grant.clone();
+    bad.exclusive.remove(&E1004);
+    assert!(replacement(E1004, &active, &bad, &prior, &node).is_err());
+    for last in [E1002, E1004] {
+        let mut wrong = active.clone();
+        wrong.exclusive = (FIRST..=last).collect();
+        assert!(replacement(E1004, &wrong, &grant, &prior, &node).is_err());
+    }
+    let mut later = grant.clone();
+    later.source_revision = "f".repeat(40);
+    later.exclusive.insert(E1004 + 1);
+    // The new schema does not qualify any other producer on this evidence.
+    assert!(replacement(E1004 + 1, &grant, &later, &prior, &node).is_err());
+    Ok(())
+}
+
 fn suite_log(tests: &[&str]) -> String {
     let count = tests.len();
     let mut log = format!("\nrunning {count} tests\n");
@@ -265,18 +312,22 @@ fn suite_log(tests: &[&str]) -> String {
 }
 
 fn node_log(epoch: u64) -> String {
-    let mut log = String::from("\nrunning 10 tests\n");
+    let passed = if epoch == E1004 { 10 } else { 9 };
+    let mut log = format!("\nrunning {} tests\n", passed + 1);
     log.push_str("test live_rooted::manifest::rooted_test::directory_loader_child ... ignored, invoked in a child by the full archive test\n");
     log.push_str("test live_rooted::manifest::rooted_test::full_archive_restores_rooted_bank_and_rejects_inconsistent_fields ... \nrunning 1 test\n");
     log.push_str("test live_rooted::manifest::rooted_test::directory_loader_child ... ok\n");
-    log.push_str("\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.01s\n\nok\n");
+    log.push_str(&format!("\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; {passed} filtered out; finished in 0.01s\n\nok\n"));
     for test in &SELECTORS[1..] {
         log.push_str(&format!(
             "test live_rooted::{} ... ok\n",
             test.replace("e1001", &format!("e{epoch}"))
         ));
     }
-    log.push_str("\ntest result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.77s\n\n");
+    if epoch == E1004 {
+        log.push_str("test live_rooted::manifest::successor::tests::e1004_refuses_pending_commission_or_new_features_on_the_frozen_parent ... ok\n");
+    }
+    log.push_str(&format!("\ntest result: ok. {passed} passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.77s\n\n"));
     log
 }
 
@@ -293,6 +344,31 @@ fn v4_requires_the_activated_node_and_independent_vote_and_reward_suites() -> Re
     check_node(E1003)?;
     assert!(node_transcript(node_log(E1002).as_bytes(), E1003).is_err());
     assert!(node_transcript(node_log(E1003).as_bytes(), E1002).is_err());
+    Ok(())
+}
+
+#[test]
+fn v5_requires_the_frozen_parent_test_in_the_complete_e1004_node_suite() -> Result<()> {
+    check_node(E1004)?;
+    let current = node_log(E1004);
+    let old = node_log(E1003);
+    let relabeled = old.replace("e1003", "e1004");
+    for bad in [
+        old,
+        relabeled,
+        current.replace(FROZEN_PARENT, "other"),
+        current.replace(
+            FROZEN_PARENT,
+            &format!("{FROZEN_PARENT} ... ok\ntest live_rooted::{FROZEN_PARENT}"),
+        ),
+        current.replace(
+            &format!("{FROZEN_PARENT} ... ok"),
+            &format!("{FROZEN_PARENT} ... ignored"),
+        ),
+    ] {
+        assert!(node_transcript(bad.as_bytes(), E1004).is_err());
+    }
+    assert!(node_transcript(current.as_bytes(), E1003).is_err());
     Ok(())
 }
 
@@ -329,10 +405,11 @@ fn check_node(epoch: u64) -> Result<()> {
         let bad = node.replace(&name.replace("e1001", &format!("e{epoch}")), "foreign");
         assert!(node_transcript(bad.as_bytes(), epoch).is_err(), "{name}");
     }
+    let passed = if epoch == E1004 { 10 } else { 9 };
     for bad in [
-        node.replace("running 10 tests", "running 9 tests"),
-        node.replace("9 passed", "8 passed"),
-        node.replace("9 filtered", "8 filtered"),
+        node.replace(&format!("running {} tests", passed + 1), "running 9 tests"),
+        node.replace(&format!("{passed} passed"), "8 passed"),
+        node.replace(&format!("{passed} filtered"), "8 filtered"),
         node.replace("0 filtered", "1 filtered"),
         node.replace("0 failed", "1 failed"),
         node.replace(" ... ok", " ... FAILED"),
@@ -366,6 +443,17 @@ fn real_e1003_transcripts_and_overlay_in_a_synthetic_enrollment() -> Result<()> 
     exercise_later(E1003, true)
 }
 
+#[test]
+fn v5_checks_the_e1003_terminal_root_and_all_four_transcripts() -> Result<()> {
+    exercise_later(E1004, false)
+}
+
+#[test]
+#[ignore = "requires the E1004 node, loader, vote and rewards stdout and private Proof overlay lock"]
+fn real_e1004_transcripts_and_overlay_in_a_synthetic_enrollment() -> Result<()> {
+    exercise_later(E1004, true)
+}
+
 fn exercise_later(n: u64, real: bool) -> Result<()> {
     let t = tempfile::tempdir()?;
     let d = t.path();
@@ -388,6 +476,14 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             MANIFEST_1003,
             ROUTE_1003,
         ),
+        E1004 => (
+            433_688_166,
+            "2YatncGhiVfcAAVCit2z1svuVNwtMg3Uidv2Ghs3bxsS",
+            1784581536008652,
+            107786131830,
+            "sha256:16fc9871c5a20926532d17fd280da4da065a0caee60c509a13b52f35aeacc2d0",
+            "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1004",
+        ),
         _ => unreachable!(),
     };
     // Recompute the prior manifest, including the exact terminal object.
@@ -402,17 +498,21 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             "md5_hash":null,"extension":".tar.zst"
         })
     };
-    if n == E1003 {
-        prior.epoch = E1002;
-        prior.snapshot.name = format!("{SLOT_1002}/snapshot-{SLOT_1002}-{HASH_1002}.tar.zst");
-        prior.snapshot.generation = "1784222594075132".into();
-        prior.snapshot.size = 108524744355;
+    if matches!(n, E1003 | E1004) {
+        let (root, hash, version, bytes) = if n == E1004 {
+            (SLOT_1003, HASH_1003, 1784401069322364, 108284812129)
+        } else {
+            (SLOT_1002, HASH_1002, 1784222594075132, 108524744355)
+        };
+        prior.epoch = n - 1;
+        prior.snapshot.name = format!("{root}/snapshot-{root}-{hash}.tar.zst");
+        prior.snapshot.generation = version.to_string();
+        prior.snapshot.size = bytes;
         for field in ["first_epoch", "last_epoch"] {
-            m[field] = json!(E1002);
-            m["verification_cohorts"][0][field] = json!(E1002);
+            m[field] = json!(prior.epoch);
+            m["verification_cohorts"][0][field] = json!(prior.epoch);
         }
-        m["verification_cohorts"][0]["bootstrap"] =
-            object(SLOT_1002, HASH_1002, 1784222594075132, 108524744355);
+        m["verification_cohorts"][0]["bootstrap"] = object(root, hash, version, bytes);
     }
     m["verification_cohorts"][0]["root_checkpoints"][0] =
         object(slot, accounts_hash, generation, size);
@@ -475,7 +575,7 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
         "provenance_sha256":hash,"provenance_input":save(d,"input",&recipe)?,
         "provenance_output":write("output",format!("{hash}\n").as_bytes())?,
         "exit":0,"physically_drained":true,"production":false});
-    if n == E1003 {
+    if matches!(n, E1003 | E1004) {
         q["vote_transcript"] = json!(receipt("vote", "VOTE_LOG", &suite_log(&VOTE_TESTS))?);
         q["rewards_transcript"] = json!(receipt(
             "rewards",
@@ -500,6 +600,23 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
         assert!(enrollment(&pin, &prev, &plan, &grant, &edge).is_err());
     }
     assert!(enrollment(&pin, &plan, &prior, &grant, &edge).is_err());
+    if n == E1004 {
+        let mut unassigned = grant.clone();
+        unassigned.exclusive.remove(&n);
+        assert!(enrollment(&pin, &prior, &plan, &unassigned, &edge).is_err());
+        let mut extended = plan.clone();
+        extended.private_tail = Some(n + 1);
+        assert!(enrollment(&pin, &prior, &extended, &grant, &edge).is_err());
+        for replace in [
+            |node: &mut replay::Bound| node.path = "/e1004".into(),
+            |node: &mut replay::Bound| node.sha256 = sha("e1004"),
+        ] {
+            let mut reused = prior.clone();
+            replace(&mut reused.node);
+            reused.worker = reused.node.clone();
+            assert!(enrollment(&pin, &reused, &plan, &grant, &edge).is_err());
+        }
+    }
     let mut wrong_plan = plan.clone();
     wrong_plan.manifest_fingerprint = format!("sha256:{}", sha("another manifest"));
     let mut wrong_q = q.clone();
@@ -591,7 +708,11 @@ fn exercise_later(n: u64, real: bool) -> Result<()> {
             "generation_profile",
             json!(format!(
                 "jetstreamer-node/0.9.0/{}@{revision}",
-                if n == E1003 { ROUTE_1002 } else { ROUTE }
+                match n {
+                    E1004 => ROUTE_1003,
+                    E1003 => ROUTE_1002,
+                    _ => ROUTE,
+                }
             )),
         ),
     ] {

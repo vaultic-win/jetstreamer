@@ -3,6 +3,7 @@
 //! This command never starts a controller, allocates an attempt or publishes.
 use super::*;
 use crate::tip;
+mod history;
 mod parallel;
 mod retained;
 mod settled;
@@ -10,6 +11,10 @@ mod successor;
 mod third;
 
 const FIRST: u64 = 1000;
+const START_V5: u64 = third::NEW + 1;
+pub(super) const LAST_V5: u64 = 1034;
+pub(super) const MAX_PEERS: usize = 24;
+const SCHEMA_V5: &str = "generation-supervisor-backfill-extension-v5";
 const SCHEMA: &str = "generation-supervisor-backfill-extension-v1";
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +60,7 @@ impl Review {
         match self.schema.as_str() {
             successor::SCHEMA_V3 => return x.epoch == FIRST + 2 && self.parallel_pins(),
             successor::SCHEMA_V4 => return x.epoch == FIRST + 3 && self.parallel_pins(),
+            SCHEMA_V5 => return (START_V5..=LAST_V5).contains(&x.epoch) && self.parallel_pins(),
             _ => (),
         }
         x.retained_replay.is_none()
@@ -126,7 +132,13 @@ fn policy(
         old.assigned.iter().copied().eq(FIRST..=last)
             && !old.repairs.enabled
             && old.limits.system_scope.is_some()
-            && old.limits.max_lanes == if qualified && n == FIRST + 3 { 2 } else { 1 }
+            && match (qualified, n) {
+                (true, third::NEW) => old.limits.max_lanes == 2,
+                (true, START_V5..=LAST_V5) =>
+                    (3..=MAX_PEERS).contains(&old.limits.max_lanes)
+                        && old.limits.max_lanes as u64 <= last - FIRST,
+                _ => old.limits.max_lanes == 1,
+            }
             && active.exclusive == old.assigned
             && active.offload.is_none()
             && active.tip.is_none()
@@ -143,7 +155,7 @@ fn policy(
     let node = extension_node(next, n)?;
     if qualified {
         successor::replacement(n, active, proposed, prior, node)?;
-        if n == third::NEW {
+        if n >= third::NEW {
             for epoch in FIRST..last {
                 let earlier = old.replay.nodes.get(&epoch).unwrap_or(&old.replay.node);
                 ensure!(
@@ -469,17 +481,24 @@ fn observe(
     let n = policy(&old, &active, &next, &proposed, producer.is_some())?;
     let v3 = n == FIRST + 2 && producer.is_some();
     let v4 = n == FIRST + 3 && producer.is_some();
-    let keep = if v4 {
+    let v5 = (START_V5..=LAST_V5).contains(&n) && producer.is_some();
+    let keep = if v5 {
+        db.epochs()?
+            .iter()
+            .any(|e| (FIRST + 1..n).contains(&e.epoch) && e.operation.is_some())
+    } else if v4 {
         db.epoch(FIRST + 1)?.operation.is_some() || db.epoch(FIRST + 2)?.operation.is_some()
     } else {
         v3 && next.limits.max_lanes == 2 && db.epoch(FIRST + 1)?.operation.is_some()
     };
-    if v4 {
+    if v5 {
+        settled::prefix(db, None, keep, n)?;
+    } else if v4 {
         settled::check(db, None, keep)?;
     } else {
         parallel::settled(db, None, keep)?;
     }
-    if n > FIRST + 1 && !v3 && !v4 {
+    if n > FIRST + 1 && !v3 && !v4 && !v5 {
         successor::check_prior(db)?;
     }
     let c = &db.conn;
@@ -503,7 +522,10 @@ fn observe(
                 >= i64::try_from(next.limits.runtime(Phase::Warmup))?.saturating_add(125),
         "missing current runtime approval, inventory, personal login, CAR coverage or lease"
     );
-    let (previous_review, retained_replay) = if v4 {
+    let (previous_review, retained_replay) = if v5 {
+        let (id, peers) = history::review(db, &old, &approved_config, generation, true, n)?;
+        (Some(id), peers)
+    } else if v4 {
         let (id, peers) = third::review(db, &old, &approved_config, generation, true)?;
         (Some(id), peers)
     } else if v3 {
@@ -596,6 +618,35 @@ pub fn inspect_backfill_producer(
     )
 }
 
+// Check the durable chain before deferring a scan or doing concurrent reporting.
+// This is not permission to admit an operation or to advance a binding.
+pub(super) fn approved_prefix(db: &State, n: u64) -> Result<bool> {
+    if !(START_V5..=LAST_V5).contains(&n)
+        || get::<Value>(&db.conn, routes::RESTORE_PENDING)?.is_some()
+    {
+        return Ok(false);
+    }
+    let (Some(id), Some(config), Some(runtime)) = (
+        get::<String>(&db.conn, &key(n))?,
+        get::<String>(&db.conn, "approved_config")?,
+        get::<String>(&db.conn, "approved_runtime")?,
+    ) else {
+        return Ok(false);
+    };
+    let proof = diagnostic::receipt(&db.conn, 0, "backfill_extension", &id)?;
+    let doc: Review = serde_json::from_value(proof)?;
+    let x = &doc.extension;
+    if doc.schema != SCHEMA_V5
+        || x.epoch != n
+        || x.replacement.sha256 != config
+        || x.next_runtime != runtime
+    {
+        return Ok(false);
+    }
+    let chain = history::through(db, &x.replacement, db.generation, n)?;
+    Ok(chain.last().is_some_and(|a| a.id == id))
+}
+
 fn key(n: u64) -> String {
     format!("approved-backfill:{n}")
 }
@@ -648,7 +699,9 @@ fn record_approval(db: &State, pin: &r2::Bound, doc: &Review) -> Result<()> {
 
 fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<()> {
     let keep = doc.extension.retained_replay.is_some();
-    if doc.schema == successor::SCHEMA_V4 {
+    if doc.schema == SCHEMA_V5 {
+        settled::prefix(db, Some(pin), keep, doc.extension.epoch)?;
+    } else if doc.schema == successor::SCHEMA_V4 {
         settled::check(db, Some(pin), keep)?;
     } else {
         parallel::settled(db, Some(pin), keep)?;
@@ -681,6 +734,8 @@ fn committed(db: &State, pin: &r2::Bound, doc: &Review, cfg: &Config) -> Result<
         parallel::recover(db, x, cfg)?;
     } else if doc.schema == successor::SCHEMA_V4 {
         third::recover(db, x, cfg)?;
+    } else if doc.schema == SCHEMA_V5 {
+        history::recover(db, x, cfg)?;
     }
     let (cut, predecessor, _) =
         parallel::prefix(db, &cfg.destination, x.epoch, x.retained_replay.as_deref())?;
@@ -725,8 +780,8 @@ pub fn approve_backfill_extension(path: &Path, pin: &r2::Bound, finish_only: boo
             doc.check(&actual, now())?;
         }
         locks = leases(db, &cfg.destination)?;
-        if !finish_only && doc.schema == successor::SCHEMA_V4 {
-            third::remote(db, &cfg)?;
+        if !finish_only && matches!(doc.schema.as_str(), successor::SCHEMA_V4 | SCHEMA_V5) {
+            third::remote(db, &cfg, x.epoch)?;
         } else if !finish_only && x.retained_replay.is_some() {
             parallel::remote(db, &cfg)?;
         }

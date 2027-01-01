@@ -1,4 +1,4 @@
-//! One V3 peer or up to two V4 peers may report during one local hash.
+//! Only active peers in the approved prefix may report during a local hash.
 //! No idle-turn work (admission, takeover, recovery) runs on this path.
 use super::*;
 use parallel::Cohort;
@@ -90,7 +90,7 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
     if !peers.iter().all(|e| pair(group, &source, e, id, kind, at))
         || (source.phase == Phase::LocalChecks
             && get::<String>(c, &format!("cleanup:{n}:1"))?.is_none())
-        || !isolated(c, &source, &peers)?
+        || !isolated(c, group, &source, &peers)?
     {
         return Ok(false);
     }
@@ -102,10 +102,10 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
     {
         return Ok(false);
     }
+    let mut cpus = BTreeSet::new();
     for active in &peers {
         let job = effect(db, active.operation.context("missing peer operation")?)?;
-        if job.system_scope != cfg.limits.system_scope
-            || !group.valid_order(db, active, &job)?
+        if !group.valid_order(db, &cfg.limits, active, &job, &mut cpus)?
             || !matches!(
                 job.action,
                 Action::Replay | Action::Deliver { verify: false, .. }
@@ -122,32 +122,35 @@ pub(in crate::engine) fn ready(db: &State, r: &routes::Runtime, window: &Peer<'_
 // The full inventory audit can see a queued source's earlier STATUS. Only
 // these peers may write, including retries of pending publications. Match
 // every open effect by both epoch and operation before the first write.
-fn isolated(c: &Connection, source: &Epoch, peers: &[Epoch]) -> Result<bool> {
-    match peers {
-        [_] => {}
-        [a, b] => {
-            let (Some(x), Some(y)) = (&a.owner, &b.owner) else {
-                return Ok(false);
-            };
-            if a.epoch == b.epoch
-                || a.operation == b.operation
-                || x.pid == y.pid
-                || x.iid == y.iid
-                || x.unit == y.unit
-                || x.cgroup == y.cgroup
-                || a.artifacts.iter().any(|id| b.artifacts.contains(id))
-            {
-                return Ok(false);
-            }
-        }
-        _ => return Ok(false),
-    }
-    let live = peers
-        .iter()
-        .filter_map(|e| e.operation.map(|id| (e.epoch, id)))
-        .collect::<BTreeMap<_, _>>();
-    if live.len() != peers.len() || live.contains_key(&source.epoch) {
+fn isolated(c: &Connection, group: Cohort, source: &Epoch, peers: &[Epoch]) -> Result<bool> {
+    // The hash source is idle. A longer prefix can have every lane busy
+    // elsewhere, so count active operations separately from assigned epochs.
+    if peers.is_empty() || peers.len() > group.lanes() || !group.contains(source.epoch) {
         return Ok(false);
+    }
+    let mut live = BTreeMap::new();
+    let mut ids = source.artifacts.iter().copied().collect::<BTreeSet<_>>();
+    let mut pids = BTreeSet::new();
+    let mut iids = BTreeSet::new();
+    let mut units = BTreeSet::new();
+    let mut groups = BTreeSet::new();
+    for e in peers {
+        let (Some(id), Some(owner)) = (e.operation, &e.owner) else {
+            return Ok(false);
+        };
+        if !group.contains(e.epoch)
+            || e.epoch == source.epoch
+            || live.insert(e.epoch, id).is_some()
+            || id.is_nil()
+            || !ids.insert(id)
+            || e.artifacts.iter().any(|a| !ids.insert(*a))
+            || !pids.insert(owner.pid)
+            || !iids.insert(&owner.iid)
+            || !units.insert(&owner.unit)
+            || !groups.insert(&owner.cgroup)
+        {
+            return Ok(false);
+        }
     }
     Ok(c.query_row(
         "WITH peers(epoch,id) AS (SELECT CAST(key AS INTEGER),value FROM json_each(?1))

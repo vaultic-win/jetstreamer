@@ -12,13 +12,19 @@ mod tests;
 pub(super) enum Cohort {
     V3,
     V4,
+    // From V5 on, the approved prefix can grow without adding a lane.
+    V5 { last: u64, lanes: usize },
 }
 
 impl Cohort {
     pub(super) fn configured(l: &Limits, assigned: &BTreeSet<u64>) -> Option<Self> {
-        let group = match l.max_lanes {
-            2 => Self::V3,
-            3 => Self::V4,
+        let last = *assigned.last()?;
+        let group = match (last, l.max_lanes) {
+            (1002, 2) => Self::V3,
+            (1003, 3) => Self::V4,
+            (1004..=1034, lanes @ 3..=24) if lanes as u64 <= last - 1000 => {
+                Self::V5 { last, lanes }
+            }
             _ => return None,
         };
         let one = l.system_scope.as_ref()?;
@@ -26,12 +32,10 @@ impl Cohort {
         if !assigned.iter().copied().eq(1000..=group.last()) {
             return None;
         }
-        if group == Self::V4 {
-            if one.aggregate(3).ok()?.ne(total) {
-                return None;
-            }
-        } else {
+        if group == Self::V3 {
             one.check_budget(l.max_lanes, total).ok()?;
+        } else if one.aggregate(group.lanes() as u32).ok()?.ne(total) {
+            return None;
         }
         Some(group)
     }
@@ -40,6 +44,15 @@ impl Cohort {
         match self {
             Self::V3 => 1002,
             Self::V4 => 1003,
+            Self::V5 { last, .. } => last,
+        }
+    }
+
+    pub(super) fn lanes(self) -> usize {
+        match self {
+            Self::V3 => 2,
+            Self::V4 => 3,
+            Self::V5 { lanes, .. } => lanes,
         }
     }
 
@@ -47,9 +60,19 @@ impl Cohort {
         (1001..=self.last()).contains(&n)
     }
 
-    // Every V4 order must still be the original reservation. The guardian
-    // may predate the current writer, as it can survive two handovers.
-    pub(super) fn valid_order(self, db: &State, e: &Epoch, job: &Order) -> Result<bool> {
+    // Every V4 or later order must still be the original reservation.
+    // An older guardian can survive several changes of writer.
+    pub(super) fn valid_order(
+        self,
+        db: &State,
+        limits: &Limits,
+        e: &Epoch,
+        job: &Order,
+        cpus: &mut BTreeSet<usize>,
+    ) -> Result<bool> {
+        if job.system_scope != limits.system_scope {
+            return Ok(false);
+        }
         if self == Self::V3 {
             return Ok(true);
         }
@@ -82,6 +105,7 @@ impl Cohort {
                     && o.unit == job.unit()
                     && job.matches_group(&o.cgroup)
             })
+            && (self == Self::V4 || lane(limits, e, job, cpus))
             && db.conn.query_row::<bool, _, _>(
                 "SELECT EXISTS(SELECT 1 FROM effects WHERE id=? AND epoch=? AND generation=?
                     AND started=? AND kind=? AND result IS NULL)",
@@ -122,6 +146,7 @@ impl Cohort {
         let schema = match self {
             Self::V3 => "generation-supervisor-backfill-extension-v3",
             Self::V4 => "generation-supervisor-backfill-extension-v4",
+            Self::V5 { .. } => return backfill::approved_prefix(db, n),
         };
         let (Some(id), Some(previous), Some(runtime), Some(config)) = (
             get::<String>(c, &format!("approved-backfill:{n}"))?,
@@ -149,6 +174,43 @@ impl Cohort {
                 |r| r.get(0),
             )?)
     }
+}
+
+// V5 can carry older reservations across several budget changes. Their
+// individual caps stay fixed. SMT placement still uses disjoint logical CPUs.
+fn lane(l: &Limits, e: &Epoch, job: &Order, cpus: &mut BTreeSet<usize>) -> bool {
+    let initial = job.action.initial();
+    let ram = match initial {
+        Phase::Preflight | Phase::Acquire => l.ram_per_lane.min(4 * planner::GIB),
+        Phase::Warmup => l.ram_per_lane,
+        Phase::LocalChecks => l.ram_per_lane.min(32 * planner::GIB),
+        _ => return false,
+    };
+    job.host_ram_floor == l.scope_ram_floor()
+        && job.disk_floor == l.floor
+        && job.budget > 0
+        && job.memory == ram
+        && job.runtime == l.runtime(initial)
+        && job.plan.private_tail.is_none()
+        && job.plan.bootstrap_handoff.is_none()
+        && !job.cpus.is_empty()
+        && job.cpus.len() == l.cpu_per_lane
+        && job.cpus.windows(2).all(|p| p[0] < p[1])
+        && e.owner.as_ref().is_none_or(|o| {
+            o.ram == job.memory
+                && o.cpus
+                    == job
+                        .cpus
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                && o.pid > 1
+                && o.ticks > 0
+                && repair::digest(&o.iid, 32)
+                && o.iid.bytes().any(|c| c != b'0')
+        })
+        && job.cpus.iter().all(|cpu| cpus.insert(*cpu))
 }
 
 // No alias normalization, relinquished pin or partial removal can be
@@ -262,6 +324,17 @@ pub(super) fn delivery(
     let Some(plan) = planner::latest(c)? else {
         return Ok(false);
     };
+    affordable(db, l, group, e, &plan)
+}
+
+fn affordable(
+    db: &State,
+    l: &Limits,
+    group: Cohort,
+    e: &Epoch,
+    plan: &planner::Plan,
+) -> Result<bool> {
+    let c = &db.conn;
     let epochs = db.epochs()?;
     if !plan
         .epochs
@@ -274,6 +347,7 @@ pub(super) fn delivery(
     let mut price = Cost::default();
     let mut count = 0;
     let mut artifacts = BTreeSet::new();
+    let mut cpus = BTreeSet::new();
     for (row, f) in epochs.iter().zip(&plan.epochs) {
         if row.epoch == e.epoch
             && (row.artifacts != e.artifacts
@@ -315,7 +389,7 @@ pub(super) fn delivery(
         {
             return Ok(false);
         }
-        if group == Cohort::V4
+        if group != Cohort::V3
             && (row.operation.is_some() || row.epoch == e.epoch)
             && (row.artifacts.len() != 3
                 || row
@@ -331,9 +405,8 @@ pub(super) fn delivery(
             if job.node != db.config.node
                 || job.plan.epoch != row.epoch
                 || job.attempt != row.attempt
-                || job.system_scope != l.system_scope
                 || job.budget == 0
-                || !group.valid_order(db, row, &job)?
+                || !group.valid_order(db, l, row, &job, &mut cpus)?
                 || matches!(job.action, Action::DiagnosticReplay { .. })
                 || (row.epoch == e.epoch && !matches!(job.action, Action::Deliver { .. }))
                 || !c.query_row::<bool, _, _>(
@@ -345,6 +418,9 @@ pub(super) fn delivery(
                 return Ok(false);
             }
             count += 1;
+            if count > group.lanes() {
+                return Ok(false);
+            }
             reserve = reserve.max(job.budget);
         }
         let request = repair::resource_request(db, row)?.unwrap_or_default();
@@ -357,7 +433,7 @@ pub(super) fn delivery(
     let other = u128::from(stream::reserve(db)?.disk)
         + u128::from(get::<u64>(c, "storage_overlap_bytes")?.unwrap_or_default());
     let free = fs2::available_space(&db.config.root)?;
-    Ok(price.fits(&plan, l, free, other, now())
+    Ok(price.fits(plan, l, free, other, now())
         && c.query_row::<bool, _, _>(
             "SELECT (SELECT count(*) FROM effects WHERE result IS NULL)=?
             AND EXISTS(SELECT 1 FROM plans WHERE id=? AND at=? AND id=(SELECT max(id) FROM plans))",

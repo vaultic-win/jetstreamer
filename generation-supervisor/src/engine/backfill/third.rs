@@ -7,7 +7,7 @@ const TWO: u64 = ONE + 1;
 pub(super) const NEW: u64 = TWO + 1;
 
 #[derive(Default)]
-struct Reservations {
+pub(super) struct Reservations {
     ids: BTreeSet<Uuid>,
     pids: BTreeSet<u32>,
     invocations: BTreeSet<String>,
@@ -15,7 +15,7 @@ struct Reservations {
 }
 
 impl Reservations {
-    fn add(&mut self, e: &Epoch, o: &Order) -> Result<()> {
+    pub(super) fn add(&mut self, e: &Epoch, o: &Order) -> Result<()> {
         let owner = e.owner.as_ref().context("missing producer")?;
         ensure!(
             e.operation == Some(o.id)
@@ -56,11 +56,17 @@ fn chronology(
     Ok(())
 }
 
-fn inventory(db: &State, destination: &r2::Destination) -> Result<Vec<r2::Observation>> {
+fn inventory(
+    db: &State,
+    destination: &r2::Destination,
+    target: u64,
+) -> Result<Vec<r2::Observation>> {
     let cut = get::<Vec<r2::Observation>>(&db.conn, "inventory")?.context("missing paired cut")?;
     ensure!(
-        db.config.last >= NEW && complete_inventory(db, &cut, destination),
-        "incomplete E1003 inventory"
+        (NEW..=LAST_V5).contains(&target)
+            && db.config.last >= target
+            && complete_inventory(db, &cut, destination),
+        "incomplete E{target} inventory"
     );
     Ok(cut)
 }
@@ -94,7 +100,7 @@ pub(super) fn review(
         v2.bound < v3.decision && x.previous_review.as_ref() == Some(&v2.id),
         "historical review order changed"
     );
-    let cut = inventory(db, &old.destination)?;
+    let cut = inventory(db, &old.destination, NEW)?;
     let anchor = if x.retained_replay.is_some() { 0 } else { 1 };
     ensure!(
         completed(db, &cut[anchor])?.0 == x.predecessor,
@@ -150,13 +156,15 @@ pub(super) fn prefix(
     db: &State,
     destination: &r2::Destination,
     pin: &str,
+    target: u64,
 ) -> Result<(String, String, Option<Value>)> {
-    let cut = inventory(db, destination)?;
-    vacant(db, &cut[3])?;
+    let cut = inventory(db, destination, target)?;
+    let index = (target - FIRST) as usize;
+    vacant(db, &cut[index])?;
     let (anchor, _) = completed(db, &cut[0])?;
     let mut retained = false;
     let mut terminal = None;
-    for row in &cut[1..=2] {
+    for row in &cut[1..index] {
         if db.epoch(row.pair.epoch)?.operation.is_some() {
             ensure!(
                 row.pair.classify()?.state == r2::InventoryState::Missing,
@@ -165,7 +173,7 @@ pub(super) fn prefix(
             retained = true;
         } else {
             let (_, done) = completed(db, row)?;
-            if row.pair.epoch == TWO {
+            if row.pair.epoch == target - 1 {
                 terminal = Some(done);
             }
         }
@@ -178,13 +186,14 @@ pub(super) fn prefix(
 }
 
 fn current(
+    target: u64,
     row: &r2::Observation,
     latest: Option<&r2::Object>,
     seen: &r2::Observation,
 ) -> Result<()> {
     if let Some(owned) = latest {
         ensure!(
-            (ONE..=TWO).contains(&row.pair.epoch)
+            (ONE..target).contains(&row.pair.epoch)
                 && seen.destination == row.destination
                 && seen.pair == row.pair
                 && seen.pair.classify()?.state == r2::InventoryState::Missing
@@ -202,10 +211,10 @@ fn current(
 
 // Called under the campaign leases. Reading the pairing and the current
 // owned STATUS never claims an object or permits a conditional overwrite.
-pub(super) fn remote(db: &State, cfg: &Config) -> Result<()> {
-    let cut = inventory(db, &cfg.destination)?;
+pub(super) fn remote(db: &State, cfg: &Config, target: u64) -> Result<()> {
+    let cut = inventory(db, &cfg.destination, target)?;
     let client = r2::LiveR2::from_env(&cfg.destination)?;
-    for row in &cut[..=3] {
+    for row in &cut[..=(target - FIRST) as usize] {
         let n = row.pair.epoch;
         let e = db.epoch(n)?;
         let latest = if e.operation.is_some() {
@@ -216,7 +225,7 @@ pub(super) fn remote(db: &State, cfg: &Config) -> Result<()> {
         } else {
             None
         };
-        current(row, latest.as_ref(), &client.inspect(n)?)?;
+        current(target, row, latest.as_ref(), &client.inspect(n)?)?;
     }
     Ok(())
 }

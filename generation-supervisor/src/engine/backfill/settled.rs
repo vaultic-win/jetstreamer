@@ -6,6 +6,23 @@ pub(super) fn check(db: &State, pending: Option<&r2::Bound>, keep: bool) -> Resu
         stopped(db)?;
         return diagnostic::follow::settled_with_binding(db, pending);
     }
+    diagnostic::follow::with_predecessors(db, pending, &peers(db, third::NEW)?)
+}
+
+// V5 admits only earlier producers in this specific extension. With no
+// retained claim, require the same complete stop as the earlier reviews.
+pub(super) fn prefix(db: &State, pending: Option<&r2::Bound>, keep: bool, n: u64) -> Result<()> {
+    ensure!(
+        (START_V5..=LAST_V5).contains(&n) && n <= db.config.last,
+        "unsupported V5 target E{n}"
+    );
+    if !keep {
+        return check(db, pending, false);
+    }
+    diagnostic::follow::with_prefix(db, pending, &peers(db, n)?, n)
+}
+
+fn peers(db: &State, target: u64) -> Result<BTreeMap<u64, Uuid>> {
     let c = &db.conn;
     ensure!(
         get::<Value>(c, "controller")?.is_none()
@@ -15,12 +32,12 @@ pub(super) fn check(db: &State, pending: Option<&r2::Bound>, keep: bool) -> Resu
         "cleanly stop a paused historical follower first"
     );
     let mut peers = BTreeMap::new();
-    for n in FIRST + 1..=FIRST + 2 {
+    for n in FIRST + 1..target {
         if let Some(op) = db.epoch(n)?.operation {
             peers.insert(n, op);
         }
     }
-    diagnostic::follow::with_predecessors(db, pending, &peers)
+    Ok(peers)
 }
 
 #[cfg(test)]
@@ -28,8 +45,12 @@ mod tests {
     use super::*;
 
     fn paused(active: &[u64]) -> Result<(tempfile::TempDir, State)> {
+        paused_through(active, third::NEW)
+    }
+
+    fn paused_through(active: &[u64], last: u64) -> Result<(tempfile::TempDir, State)> {
         let tmp = tempfile::tempdir()?;
-        let mut cfg = Campaign::new("test".into(), FIRST, FIRST + 3, tmp.path().join("data"))?;
+        let mut cfg = Campaign::new("test".into(), FIRST, last, tmp.path().join("data"))?;
         cfg.track_tip = true;
         let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
         put(&db.conn, "mode", &"execute")?;
@@ -65,6 +86,94 @@ mod tests {
             )?;
         }
         Ok((tmp, db))
+    }
+
+    #[test]
+    fn v5_retains_only_producers_before_the_assigned_target() -> Result<()> {
+        // The observed tip can be far beyond the qualified assignment.
+        let (_tmp, db) = paused_through(&[], 1100)?;
+        for n in [1004, 1034] {
+            prefix(&db, None, false, n)?;
+            assert!(prefix(&db, None, true, n).is_err());
+        }
+        for n in [0, 1003, 1035, u64::MAX] {
+            assert!(prefix(&db, None, false, n).is_err());
+            assert!(prefix(&db, None, true, n).is_err());
+        }
+        let (_tmp, db) = paused_through(&[1001, 1003], 1100)?;
+        prefix(&db, None, true, 1004)?;
+        assert!(prefix(&db, None, false, 1004).is_err());
+        assert!(check(&db, None, true).is_err());
+        assert!(diagnostic::follow::with_predecessors(&db, None, &peers(&db, 1004)?).is_err());
+        for extra in [1000, 1004, 1010, 1035] {
+            let (_tmp, db) = paused_through(&[1003, extra], 1100)?;
+            assert!(prefix(&db, None, true, 1004).is_err(), "E{extra}");
+        }
+        let (_tmp, db) = paused(&[1001])?;
+        assert!(prefix(&db, None, true, 1004).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn v5_caps_the_active_set_even_at_the_last_supported_target() -> Result<()> {
+        let active: Vec<_> = (1010..=1033).collect();
+        let (_tmp, db) = paused_through(&active, 1034)?;
+        prefix(&db, None, true, 1034)?;
+        assert!(prefix(&db, None, true, 1033).is_err());
+        let mut active = active;
+        active.push(1001);
+        let (_tmp, db) = paused_through(&active, 1034)?;
+        assert!(prefix(&db, None, true, 1034).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn v5_checks_the_whole_pending_set_and_each_publication() -> Result<()> {
+        let (_tmp, db) = paused_through(&[1001, 1003, 1033], 1050)?;
+        let pin = r2::Bound {
+            path: db.dir.join("binding"),
+            sha256: sha("v5"),
+        };
+        put(&db.conn, routes::RESTORE_PENDING, &pin)?;
+        let check = || prefix(&db, Some(&pin), true, 1034);
+        check()?;
+        assert!(prefix(&db, None, true, 1034).is_err());
+        let expected = peers(&db, 1034)?;
+        for op in [Uuid::nil(), expected[&1001], Uuid::new_v4()] {
+            let mut wrong = expected.clone();
+            wrong.insert(1033, op);
+            assert!(diagnostic::follow::with_prefix(&db, Some(&pin), &wrong, 1034).is_err());
+        }
+        for sql in [
+            "UPDATE epochs SET data=json_remove(data,'$.owner') WHERE epoch=1033",
+            "UPDATE epochs SET data=json_set(data,'$.status.owner_iid','other') WHERE epoch=1003",
+            "UPDATE epochs SET data=json_set(data,'$.status',json('{}')) WHERE epoch=1034",
+            "UPDATE effects SET kind='diagnostic' WHERE epoch=1003",
+            "UPDATE effects SET result='{}' WHERE epoch=1033",
+            "INSERT INTO tickets VALUES('id',1020,'incident','{}',NULL)",
+            "INSERT INTO effects VALUES('extra',1040,1,100,'warmup','{}',NULL)",
+        ] {
+            let tx = db.conn.unchecked_transaction()?;
+            assert_eq!(tx.execute(sql, [])?, 1);
+            assert!(check().is_err(), "{sql}");
+            tx.rollback()?;
+        }
+        for (key, value) in [
+            ("controller", json!({})),
+            ("drain", json!(true)),
+            ("pause", json!(false)),
+            ("capture_owner", json!({})),
+            ("report_pending", json!(true)),
+            ("pending_status_1033", json!({})),
+            ("orphan_status:1042", json!("orphan")),
+            ("lane-retry-pending:1003", json!("retry")),
+        ] {
+            let tx = db.conn.unchecked_transaction()?;
+            put(&tx, key, &value)?;
+            assert!(check().is_err(), "{key}");
+            tx.rollback()?;
+        }
+        check()
     }
 
     #[test]

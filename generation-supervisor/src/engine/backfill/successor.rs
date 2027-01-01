@@ -25,6 +25,13 @@ const ROUTE_1003: &str =
 // Reviewed E1003 manifest, including the E1002 terminal snapshot as its bootstrap.
 const MANIFEST_1003: &str =
     "sha256:c5bd63c7de22811dc337a299e1651426f024e9fb91f79a769fff397732befe05";
+const E1004: u64 = E1003 + 1;
+const HASH_1004: &str = "2YatncGhiVfcAAVCit2z1svuVNwtMg3Uidv2Ghs3bxsS";
+const SLOT_1004: u64 = 433_688_166;
+const ROUTE_1004: &str =
+    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1004";
+const MANIFEST_1004: &str =
+    "sha256:16fc9871c5a20926532d17fd280da4da065a0caee60c509a13b52f35aeacc2d0";
 const RUSTC: &str = "rustc 1.98.0 (88d9e12ae 2026-08-18); commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea; host: x86_64-unknown-linux-gnu";
 
 fn digest(s: &str, n: usize) -> bool {
@@ -41,7 +48,10 @@ pub(super) fn replacement(
     ensure!(
         (n == NEXT
             || (n == E1002 && active.exclusive.last() == Some(&NEXT))
-            || (n == E1003 && active.exclusive.last() == Some(&E1002)))
+            || (n == E1003 && active.exclusive.last() == Some(&E1002))
+            || (n == E1004
+                && active.exclusive.last() == Some(&E1003)
+                && proposed.exclusive.last() == Some(&E1004)))
             && digest(&active.source_revision, 40)
             && digest(&proposed.source_revision, 40)
             && active.source_revision != proposed.source_revision
@@ -131,6 +141,7 @@ const SELECTORS: [&str; 9] = [
     "manifest::successor::tests::permit_skips_inside_epochs_only",
     "source::tests::e1001_only_image_refuses_the_live_transfer",
 ];
+const FROZEN_PARENT: &str = "manifest::successor::tests::e1004_refuses_pending_commission_or_new_features_on_the_frozen_parent";
 
 fn transcript(raw: &[u8]) -> Result<()> {
     node_transcript(raw, NEXT)
@@ -138,7 +149,8 @@ fn transcript(raw: &[u8]) -> Result<()> {
 
 fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
     let log = std::str::from_utf8(raw)?;
-    for name in SELECTORS {
+    let extra = (epoch == E1004).then_some(FROZEN_PARENT);
+    for name in SELECTORS.into_iter().chain(extra) {
         let name = name.replace("e1001", &format!("e{epoch}"));
         let line = format!("test live_rooted::{name} ... ok");
         ensure!(
@@ -161,7 +173,7 @@ fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
             && !log.lines().any(|l| l.ends_with(" ... FAILED")),
         "expected a complete passing node unit test transcript"
     );
-    if matches!(epoch, E1002 | E1003) {
+    if matches!(epoch, E1002 | E1003 | E1004) {
         complete_node_suite(log, results[0], results[1])?;
     }
     Ok(())
@@ -322,6 +334,25 @@ fn enrollment(
                 ROUTE_1003,
             )
         }
+        E1004 => {
+            ensure!(
+                plan.private_tail.is_none() && plan.manifest_fingerprint == MANIFEST_1004,
+                "expected the reviewed E1004 singleton manifest"
+            );
+            ensure!(
+                proposed.exclusive.contains(&E1004)
+                    && previous.node.path != plan.node.path
+                    && previous.node.sha256 != plan.node.sha256,
+                "missing exclusive E1004 assignment or reused E1003 producer"
+            );
+            (
+                SLOT_1004,
+                HASH_1004,
+                107_786_131_830,
+                "1784581536008652",
+                ROUTE_1004,
+            )
+        }
         _ => bail!("unsupported producer qualification for E{n}"),
     };
     ensure!(
@@ -352,9 +383,9 @@ fn enrollment(
     ensure!(
         q.schema == format!("generation-supervisor-e{n}-producer-v1")
             && q.epoch == n
-            && q.loader_transcript.is_some() == matches!(n, E1002 | E1003)
-            && q.vote_transcript.is_some() == (n == E1003)
-            && q.rewards_transcript.is_some() == (n == E1003)
+            && q.loader_transcript.is_some() == matches!(n, E1002 | E1003 | E1004)
+            && q.vote_transcript.is_some() == matches!(n, E1003 | E1004)
+            && q.rewards_transcript.is_some() == matches!(n, E1003 | E1004)
             && q.source_revision == *revision
             && digest(revision, 40)
             && q.generation_profile == format!("jetstreamer-node/0.9.0/{route}@{revision}")

@@ -108,16 +108,43 @@ pub(in crate::engine) fn with_predecessors(
     peers: &BTreeMap<u64, Uuid>,
 ) -> Result<()> {
     ensure!(
-        (1..=2).contains(&peers.len())
-            && peers.keys().all(|n| (N + 1..=N + 2).contains(n))
-            && peers.values().all(|op| !op.is_nil())
+        (1..=2).contains(&peers.len()) && peers.keys().all(|n| (N + 1..=N + 2).contains(n)),
+        "expected E1001 or E1002 replays"
+    );
+    retained_replays(db, pending, peers)
+}
+
+pub(in crate::engine) fn with_prefix(
+    db: &State,
+    pending: Option<&r2::Bound>,
+    peers: &BTreeMap<u64, Uuid>,
+    target: u64,
+) -> Result<()> {
+    use crate::engine::backfill::{LAST_V5, MAX_PEERS};
+    ensure!(
+        (N + 4..=LAST_V5).contains(&target)
+            && target <= db.config.last
+            && (1..=MAX_PEERS).contains(&peers.len())
+            && peers.keys().all(|n| (N + 1..target).contains(n)),
+        "expected retained producers before E{target}"
+    );
+    retained_replays(db, pending, peers)
+}
+
+fn retained_replays(
+    db: &State,
+    pending: Option<&r2::Bound>,
+    peers: &BTreeMap<u64, Uuid>,
+) -> Result<()> {
+    ensure!(
+        peers.values().all(|op| !op.is_nil())
             && peers.values().collect::<BTreeSet<_>>().len() == peers.len()
             && !db.conn.query_row::<bool, _, _>(
                 "SELECT EXISTS(SELECT 1 FROM tickets WHERE result IS NULL)",
                 [],
                 |r| r.get(0)
             )?,
-        "expected distinct E1001 or E1002 replays with no open tickets"
+        "expected distinct retained replays with no open tickets"
     );
     for (&n, &op) in peers {
         let e = db.epoch(n)?;

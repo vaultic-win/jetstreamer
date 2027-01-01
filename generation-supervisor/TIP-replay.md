@@ -201,8 +201,8 @@ its reservation. A mismatch freezes retirement. Let the supervisor issue
 
 ## 5. Extend a reviewed historical follower by one epoch
 
-Use this procedure only for a paused, single-lane historical campaign
-starting at E1000 with a persisted runtime approval. A change to a reader
+Pause the single-lane E1000 historical campaign and verify that the
+coordinator has recorded its runtime approval. A change to a reader
 or manifest changes the approved runtime hash. Ordinary lease renewal
 cannot authorize it. Each extension requires a new review. The transition
 keeps the UUID, requires a system scope and stops before E1035.
@@ -444,3 +444,36 @@ the V3 pause and recovery procedure with these additional checks.
   up to two other owners can refresh STATUS. A pending source write,
   overlapping assignment or unrelated effect blocks that exception.
   Live capture stays disabled. Only verified delivery counts as a landing.
+
+### Qualify the E1004 producer
+
+Build from a clean revision with the E1003 overlay options, replacing
+`--e1003` with `--e1004`. The E1003 terminal snapshot at slot 433688166
+has generation 1784581536008652 and length 107786131830 bytes.
+Check the versioned object and the E1004 terminal archive against the SDK.
+Require the E1004 manifest fingerprint
+`sha256:16fc9871c5a20926532d17fd280da4da065a0caee60c509a13b52f35aeacc2d0`.
+Compare finalized headers across 433727999 to 433728000 and 434159999 to
+434160000. The two terminal heights differ by 431106 blocks.
+
+Use [the E1004 provenance recipe](../tools/compare-tip/PROVENANCE.md)
+and `generation-supervisor-e1004-producer-v1`. Supply the same four
+complete transcripts as E1003. The node suite must also cover refusal
+of a pending commission or a new feature on the frozen parent. During
+replay the restored Bank and the first E1004 Bank must agree that
+commission in basis points has been active since slot 433296000.
+
+Use `generation-supervisor-backfill-extension-v5` to extend the V4
+assignment. Follow the same pause, inspection, approval and recovery
+procedure. Each extension adds one vacant epoch. The supervisor checks
+every earlier review against its original binding and qualification,
+then checks all current owners and remote pairs. Preserve the original
+files after each upgrade. A replay in progress must have started under
+its own release and have a current authenticated STATUS. Otherwise the
+epoch needs a verified landing with cleanup complete.
+
+For E1004, keep three lanes or authorize a fourth. Multiply the original
+per-lane CPU quota and device rates by the chosen count. Keep the individual
+limits unchanged. Admission still checks host resources. After adoption,
+check each original worker and its fresh authenticated publication before
+resuming. This release has no qualified producer beyond E1004.

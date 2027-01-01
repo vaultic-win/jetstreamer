@@ -345,10 +345,15 @@ const SECOND: u64 = N + 1;
 
 pub(in crate::engine::backfill) fn two_issuers()
 -> Result<(tempfile::TempDir, State, Config, Order, Order)> {
+    retained_pair(SECOND, SECOND)
+}
+
+fn retained_pair(last: u64, tip: u64) -> Result<(tempfile::TempDir, State, Config, Order, Order)> {
     let tmp = tempfile::tempdir()?;
     let path = tmp.path().join("state");
-    let cfg = config(tmp.path(), SECOND)?;
-    let mut campaign = Campaign::new(node()?, FIRST, SECOND, tmp.path().join("managed"))?;
+    let mut cfg = config(tmp.path(), last)?;
+    cfg.limits.max_lanes = cfg.limits.max_lanes.min(MAX_PEERS);
+    let mut campaign = Campaign::new(node()?, FIRST, tip, tmp.path().join("managed"))?;
     campaign.track_tip = true;
     let db = State::open(&path, Some(campaign), true)?;
     put(&db.conn, "mode", &"execute")?;
@@ -357,7 +362,7 @@ pub(in crate::engine::backfill) fn two_issuers()
     // The intermediate approval writer never owned a replay or publication.
     drop(State::open(&path, None, true)?);
     let db = State::open(&path, None, true)?;
-    let next = issue(&db, &cfg, SECOND)?;
+    let next = issue(&db, &cfg, last)?;
     assert_eq!(next.generation, first.generation + 2);
     // Both orders are still current, but only the newer lane has a current
     // publication until the follower refreshes the first one.
@@ -367,6 +372,66 @@ pub(in crate::engine::backfill) fn two_issuers()
     e.status = Some(publication(&db, &cfg, &e, &first, owner)?);
     db.save(&mut e, "refresh")?;
     Ok((tmp, db, cfg, first, next))
+}
+
+fn expected_pair_pin(db: &State, cfg: &Config, o: &Order, tag: &str) -> Result<String> {
+    let n = o.plan.epoch;
+    let raw: String = db
+        .conn
+        .query_row("SELECT data FROM epochs WHERE epoch=?", [n], |row| {
+            row.get(0)
+        })?;
+    let e = db.epoch(n)?;
+    let follower = db.generation;
+    let spawn: Value = executor::read(&o.dir.join("spawn.json"))?;
+    Ok(sha(serde_json::to_vec(&(
+        tag,
+        db.config.id,
+        n,
+        o.generation,
+        follower,
+        2_u64,
+        cfg,
+        sha("original"),
+        sha(raw),
+        o.digest()?,
+        e.owner.as_ref().unwrap(),
+        spawn,
+        artifacts::claims(db, &e, o, follower)?,
+    ))?))
+}
+
+#[test]
+fn v5_uses_each_original_issuer_even_after_later_reviews() -> Result<()> {
+    for target in [1004, 1034] {
+        let (tmp, db, cfg, first, last) = retained_pair(target - 1, 1100)?;
+        let follower = db.generation;
+        let claims = |db: &State, cfg: &Config| -> Result<_> {
+            settled::prefix(db, None, true, target)?;
+            Ok((
+                peer(db, cfg, follower, false, N, first.generation, 2)?,
+                peer(db, cfg, follower, false, target - 1, last.generation, 2)?,
+            ))
+        };
+        let expected = claims(&db, &cfg)?;
+        let tag = "historical-retained-peer-v1";
+        assert_eq!(expected.0, expected_pair_pin(&db, &cfg, &first, tag)?);
+        assert_eq!(expected.1, expected_pair_pin(&db, &cfg, &last, tag)?);
+        assert!(settled::check(&db, None, true).is_err());
+        assert!(peer(&db, &cfg, follower, false, N, last.generation, 2).is_err());
+        assert!(peer(&db, &cfg, follower, false, target - 1, first.generation, 2).is_err());
+        let mut wrong = cfg.clone();
+        wrong.assigned.remove(&SECOND);
+        assert!(claims(&db, &wrong).is_err());
+        let mut wrong = cfg.clone();
+        wrong.limits.max_lanes = 1;
+        assert!(claims(&db, &wrong).is_err());
+        drop(db);
+        let db = State::open(&tmp.path().join("state"), None, true)?;
+        assert!(db.generation > follower);
+        assert_eq!(db.transaction(|_| claims(&db, &cfg))?, expected);
+    }
+    Ok(())
 }
 
 #[test]
@@ -380,6 +445,9 @@ fn both_original_issuers_survive_stopped_review_and_recovery() -> Result<()> {
         ))
     };
     let expected = pins(&db)?;
+    let tag = "e1003-retained-peer-v1";
+    assert_eq!(expected.0, expected_pair_pin(&db, &cfg, &first, tag)?);
+    assert_eq!(expected.1, expected_pair_pin(&db, &cfg, &second, tag)?);
     assert_ne!(expected.0, expected.1);
     assert!(pin(&db, &cfg, follower, false).is_err());
     assert!(peer(&db, &cfg, follower, false, N, second.generation, 2).is_err());

@@ -19,6 +19,7 @@ pub(super) fn pin(db: &State, old: &Config, review_generation: i64, live: bool) 
 }
 
 struct Peer {
+    tag: &'static str,
     epoch: u64,
     issuer: i64,
     active_count: u64,
@@ -33,8 +34,28 @@ pub(super) fn peer(
     expected_issuer: i64,
     active_count: u64,
 ) -> Result<String> {
+    let target = old
+        .assigned
+        .last()
+        .and_then(|last| last.checked_add(1))
+        .context("missing predecessor assignment")?;
+    // A replay can survive several extensions. Select the commitment by
+    // the review's full assignment, never by the replay's epoch or issuer.
+    let tag = if target == third::NEW {
+        "e1003-retained-peer-v1"
+    } else {
+        ensure!(
+            (START_V5..=LAST_V5).contains(&target)
+                && target <= db.config.last
+                && (3..=MAX_PEERS).contains(&old.limits.max_lanes)
+                && old.limits.max_lanes as u64 <= target - N
+                && (1..=old.limits.max_lanes).contains(&usize::try_from(active_count)?),
+            "unexpected retained replay count or V5 target"
+        );
+        "historical-retained-peer-v1"
+    };
     ensure!(
-        (N..=N + 1).contains(&epoch) && old.assigned == BTreeSet::from([FIRST, N, N + 1]),
+        (N..target).contains(&epoch) && old.assigned.iter().copied().eq(FIRST..target),
         "unexpected predecessor assignment"
     );
     review(
@@ -43,6 +64,7 @@ pub(super) fn peer(
         review_generation,
         live,
         Some(Peer {
+            tag,
             epoch,
             issuer: expected_issuer,
             active_count,
@@ -179,9 +201,9 @@ fn review(
     }
     // No progress.json, running process state or growing file sizes belong
     // in the commitment. The stopped epoch row includes the exact publication.
-    if peer.is_some() {
+    if let Some(p) = peer {
         return Ok(sha(serde_json::to_vec(&(
-            "e1003-retained-peer-v1",
+            p.tag,
             db.config.id,
             n,
             original_generation,

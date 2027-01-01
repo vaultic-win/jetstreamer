@@ -138,7 +138,7 @@ fn a_prior_download_status_can_be_audited_but_never_replaced_during_a_hash() -> 
         e.version = db.epoch(e.epoch)?.version;
         db.save(e, "fixture")?;
     }
-    let check = || isolated(c, &source, std::slice::from_ref(&active));
+    let check = || isolated(c, Cohort::V3, &source, std::slice::from_ref(&active));
     assert!(pair(
         Cohort::V3,
         &source,
@@ -252,7 +252,7 @@ fn v4_matches_one_or_two_open_effects_and_only_their_pending_writes() -> Result<
         )?;
         Ok(())
     };
-    let check = |peers: &[Epoch]| isolated(c, &source, peers);
+    let check = |peers: &[Epoch]| isolated(c, Cohort::V4, &source, peers);
     assert!(!check(&[])?);
     open(&mut peers[0])?;
     assert!(check(&peers[..1])?);
@@ -318,5 +318,78 @@ fn v4_matches_one_or_two_open_effects_and_only_their_pending_writes() -> Result<
     put(c, "pending_status_1002", &Value::Null)?;
     assert!(check(&peers[..1])?);
     assert_eq!(db.epoch(1003)?.status, source.status);
+    Ok(())
+}
+
+#[test]
+fn v5_checks_the_entire_set_of_live_peers_even_when_the_source_is_idle() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let last = 1034;
+    let cfg = Campaign::new("test".into(), 1000, last, tmp.path().join("data"))?;
+    let db = State::open(&tmp.path().join("state"), Some(cfg), true)?;
+    let c = &db.conn;
+    let group = Cohort::V5 { last, lanes: 24 };
+    let mut source = attempt(last);
+    source.version = db.epoch(last)?.version;
+    db.save(&mut source, "source")?;
+
+    let mut peers = Vec::new();
+    for n in (1001..=1023).chain([1033]) {
+        let mut e = live(n);
+        e.version = db.epoch(n)?.version;
+        let owner = e.owner.as_mut().unwrap();
+        owner.pid = n as u32;
+        owner.iid = format!("{n:032x}");
+        owner.unit = format!("guardian-{n}.scope");
+        owner.cgroup = format!("/system.slice/{}", owner.unit);
+        owner.cpus = (n - 1001).to_string();
+        db.save(&mut e, "peer")?;
+        c.execute(
+            "INSERT INTO effects VALUES(?,?,1,1,'warmup','{}',NULL)",
+            params![e.operation.unwrap().to_string(), n],
+        )?;
+        peers.push(e);
+    }
+    let check = |rows: &[Epoch]| isolated(c, group, &source, rows);
+    let fresh = |at| {
+        peers
+            .iter()
+            .all(|e| pair(group, &source, e, source.artifacts[0], Kind::Snapshot, at))
+    };
+    assert!(fresh(120));
+    assert!(!fresh(121));
+    assert!(check(&peers)?);
+    assert!(!check(&peers[..23])?);
+    assert!(!isolated(
+        c,
+        Cohort::V5 { last, lanes: 23 },
+        &source,
+        &peers
+    )?);
+    for change in [
+        (|e: &mut Epoch, first: &Epoch| e.operation = first.operation) as fn(&mut Epoch, &Epoch),
+        |e, first| e.artifacts[0] = first.artifacts[2],
+        |e, first| e.artifacts[2] = first.operation.unwrap(),
+        |e, first| e.owner.as_mut().unwrap().pid = first.owner.as_ref().unwrap().pid,
+        |e, first| e.owner.as_mut().unwrap().iid = first.owner.as_ref().unwrap().iid.clone(),
+        |e, first| e.owner.as_mut().unwrap().unit = first.owner.as_ref().unwrap().unit.clone(),
+        |e, first| e.owner.as_mut().unwrap().cgroup = first.owner.as_ref().unwrap().cgroup.clone(),
+    ] {
+        let mut bad = peers.clone();
+        change(bad.last_mut().unwrap(), &peers[0]);
+        assert!(!check(&bad)?);
+    }
+    put(c, "pending_status_1033", &json!(["retry"]))?;
+    assert!(check(&peers)?);
+    for key in [
+        "orphan_status:1033",
+        "pending_status_1034",
+        "pending_status_1028",
+    ] {
+        put(c, key, &json!(["unresolved"]))?;
+        assert!(!check(&peers)?);
+        put(c, key, &Value::Null)?;
+    }
+    assert!(check(&peers)?);
     Ok(())
 }
