@@ -542,3 +542,23 @@ after processing the final transactions.
 Follow the V5 procedure, retaining the assignments and producer reviews
 through E1006. Add E1007 alone. The E1008 header proves continuity but
 does not qualify the next runtime.
+
+### Qualify the E1008 producer
+
+Use `--e1008` with the [LTDS overlay](../jetstreamer-node/snapshot-compat/ltds/README.md)
+and the [E1008 recipe](../tools/compare-tip/PROVENANCE.md#e1008-and-fees-only-transactions).
+Verify the E1007 terminal root at 435441013 (generation 1785310206786031,
+108317951967 bytes) and the E1008 checkpoint at 435841528 (generation
+1785493349213869, 108485662072 bytes) against authenticated SDK metadata.
+The manifest fingerprint must be
+`sha256:1fb508b35f7a07f68c04ec6f3f8fd64ad6f52580f9d638f9bd8fbd3ca5001779`.
+Verify finalized parent and child links at 435455999 → 435456000 and
+435887999 → 435888000. The parent heights are 413514974 and 413946422.
+The difference covers 431448 blocks over 432000 positions.
+
+Use `generation-supervisor-e1008-producer-v1`. Keep the five E1007 suite
+requirements and add `ltds_transcript` from [both Bank tests](../jetstreamer-node/snapshot-compat/ltds/tests.rs).
+Run all six suites against the new build. The producer checks the stored
+LTDS activation at 435456000 and the pending block limit request on the
+final frozen Bank. Preserve the V5 history through E1007 and add E1008
+alone. E1009 requires its own runtime review.

@@ -54,6 +54,13 @@ const ROUTE_1007: &str =
     "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1007";
 const MANIFEST_1007: &str =
     "sha256:a6b4f4a80494073f96865cc15d77f31172e3bd8ed5c240b1fd8de8874c9ceeb7";
+const E1008: u64 = E1007 + 1;
+const HASH_1008: &str = "6Tcrey6oFxDpH16v8w9GCH9kAbqwC8erKPpPv3XzMwku";
+const SLOT_1008: u64 = 435_441_013;
+const ROUTE_1008: &str =
+    "old-faithful-to-horizon-v2-rooted-snapshot-v1-sbpf-v3-vote-v1-proof-v1-e1008";
+const MANIFEST_1008: &str =
+    "sha256:1fb508b35f7a07f68c04ec6f3f8fd64ad6f52580f9d638f9bd8fbd3ca5001779";
 const RUSTC: &str = "rustc 1.98.0 (88d9e12ae 2026-08-18); commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea; host: x86_64-unknown-linux-gnu";
 
 fn digest(s: &str, n: usize) -> bool {
@@ -74,7 +81,7 @@ pub(super) fn replacement(
             || (n == E1004
                 && active.exclusive.last() == Some(&E1003)
                 && proposed.exclusive.last() == Some(&E1004))
-            || (matches!(n, E1005..=E1007)
+            || (matches!(n, E1005..=E1008)
                 && active.exclusive.iter().copied().eq(FIRST..n)
                 && proposed.exclusive.iter().copied().eq(FIRST..=n)))
             && digest(&active.source_revision, 40)
@@ -145,6 +152,8 @@ struct Qualification {
     rewards_transcript: Option<r2::Bound>,
     #[serde(default, deserialize_with = "transcript_pin")]
     admission_transcript: Option<r2::Bound>,
+    #[serde(default, deserialize_with = "transcript_pin")]
+    ltds_transcript: Option<r2::Bound>,
     exit: i32,
     physically_drained: bool,
     production: bool,
@@ -184,6 +193,12 @@ const RETAINED_ADMISSION: [&str; 2] = [
     "manifest::successor::tests::e1007_requires_pending_ltds_at_the_frozen_terminal",
 ];
 
+const LTDS_ACTIVATION: [&str; 3] = [
+    "manifest::successor::tests::e1008_restore_accepts_absent_or_pending_request_only",
+    "manifest::successor::tests::e1008_requires_exactly_one_canonical_request_on_the_frozen_parent",
+    "manifest::successor::tests::e1008_activates_ltds_and_requires_pending_block_limit_at_the_frozen_terminal",
+];
+
 fn transcript(raw: &[u8]) -> Result<()> {
     node_transcript(raw, NEXT)
 }
@@ -195,6 +210,7 @@ fn node_transcript(raw: &[u8], epoch: u64) -> Result<()> {
         E1005 => &SHRED_ACTIVATION,
         E1006 => &ADMISSION_ACTIVATION,
         E1007 => &RETAINED_ADMISSION,
+        E1008 => &LTDS_ACTIVATION,
         NEXT..=E1003 => &[],
         _ => bail!("unknown node test policy for E{epoch}"),
     };
@@ -308,6 +324,11 @@ const ADMISSION_TESTS: [&str; 3] = [
     "pending_admission_filters_points_and_payouts_but_keeps_the_live_cache",
 ];
 
+const LTDS_TESTS: [&str; 2] = [
+    "fee_only_load_size_changes_at_pending_activation",
+    "missing_request_keeps_rollback_size_after_boundary",
+];
+
 fn standalone_transcript(raw: &[u8], suite: &str, tests: &[&str]) -> Result<()> {
     let mut lines = std::str::from_utf8(raw)?.lines().filter(|s| !s.is_empty());
     let count = tests.len();
@@ -410,6 +431,14 @@ fn enrollment(
             ROUTE_1007,
             Some(MANIFEST_1007),
         ),
+        E1008 => (
+            SLOT_1008,
+            HASH_1008,
+            108_317_951_967,
+            "1785310206786031",
+            ROUTE_1008,
+            Some(MANIFEST_1008),
+        ),
         _ => bail!("unsupported producer qualification for E{n}"),
     };
     if let Some(manifest) = manifest {
@@ -456,10 +485,15 @@ fn enrollment(
             && right["child_slot"] == end,
         "unexpected E{n} boundaries"
     );
-    if n == E1007 {
+    let heights = match n {
+        E1007 => Some((413_083_304, 413_514_974)),
+        E1008 => Some((413_514_974, 413_946_422)),
+        _ => None,
+    };
+    if let Some((opening, closing)) = heights {
         ensure!(
-            left["height"] == 413_083_304 && right["height"] == 413_514_974,
-            "unexpected E1007 finalized block heights"
+            left["height"] == opening && right["height"] == closing,
+            "unexpected E{n} finalized block heights"
         );
     }
     let q: Qualification = serde_json::from_slice(&pin.read()?)?;
@@ -471,6 +505,7 @@ fn enrollment(
             && q.vote_transcript.is_some() == (n >= E1003)
             && q.rewards_transcript.is_some() == (n >= E1003)
             && q.admission_transcript.is_some() == (n >= E1006)
+            && q.ltds_transcript.is_some() == (n == E1008)
             && q.source_revision == *revision
             && digest(revision, 40)
             && q.generation_profile == format!("jetstreamer-node/0.9.0/{route}@{revision}")
@@ -508,6 +543,7 @@ fn enrollment(
     .chain(q.vote_transcript.as_ref())
     .chain(q.rewards_transcript.as_ref())
     .chain(q.admission_transcript.as_ref())
+    .chain(q.ltds_transcript.as_ref())
     {
         ensure!(
             seen.insert(part.sha256.clone()),
@@ -531,6 +567,9 @@ fn enrollment(
     }
     if let Some(admission) = q.admission_transcript {
         standalone_transcript(&admission.read()?, "admission", &ADMISSION_TESTS)?;
+    }
+    if let Some(ltds) = q.ltds_transcript {
+        standalone_transcript(&ltds.read()?, "LTDS", &LTDS_TESTS)?;
     }
     let raw = q.provenance_input.read()?;
     ensure!(
